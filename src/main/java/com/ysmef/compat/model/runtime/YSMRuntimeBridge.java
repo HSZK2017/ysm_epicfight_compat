@@ -84,8 +84,9 @@ public final class YSMRuntimeBridge {
         if (YSMBattleMode.isBattleMode(entity)) {
             if (model != null) {
                 if (entity instanceof Player player) {
-                    // Honor the model's v.* and v.roaming.* customization choices.
-                    model.applyEntityVisibility(mesh, player);
+                    // Honor the model's v.* and v.roaming.* customization choices and
+                    // the props of a playing wheel animation.
+                    model.applyEntityVisibility(mesh, player, Minecraft.getInstance().getFrameTime());
                 } else {
                     model.applyDefaultVisibility(mesh);
                 }

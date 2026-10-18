@@ -77,8 +77,13 @@ public final class ManifestStore {
      * under the current rules, which is exactly the reported "the shoes are not on the feet"; the
      * cached Nahobino mesh mis-sided 46 parts / 53028 vertices. Bumping this regenerates both the
      * mesh JSON and the runtime JSON of every model, so the new rules reach the game at all.
+     *
+     * <p>16 -&gt; 17 for the variant controllers: the runtime JSON now carries the animation
+     * controllers that switch on a model variable (and the animations their states play), parsed
+     * by {@code ysm/} code outside the fingerprinted set. Without the bump a cached runtime JSON
+     * keeps lacking the section, and a toggled transformation stays invisible in battle mode.
      */
-    public static final int GENERATOR_VERSION = 16;
+    public static final int GENERATOR_VERSION = 17;
 
     /**
      * The hand-maintained half of the cache key, for changes outside the fingerprinted set.

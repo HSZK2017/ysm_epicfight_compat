@@ -6,6 +6,11 @@ Release highlights only. See the [development history](docs/development-history.
 
 ## 未发布 / Unreleased
 
+- 战斗模式下支持更多 YSM 模型自定义：由动画控制器切换的形态（如变身开关）会停在所选状态并显示对应姿势；头部/模型大小等缩放滑块与部分表情的缩放生效；随装备显示的部件（如戴头盔时显示的帽子）按玩家当前装备显示；其他玩家的 `v.roaming.*` 选择也能读取。首次捕获模型的自定义选项时会在日志中记录一行，便于排查。
+- Combat mode honours more YSM model customization: animation-controller variants (such as a transformation toggle) settle in the selected state with its pose; scale controls (head or model size) and scaled expression parts apply; parts tied to equipment (a hat shown while a helmet is worn) follow the player's gear; other players' `v.roaming.*` choices are read as well. The first captured customization of each model is logged once to help diagnose reports.
+- 战斗模式下播放动作轮动画时，动画中出现的道具（如勺子、雪糕、玫瑰）会按动画进度显示、隐藏并跟随其自身的位移/旋转/缩放；不含身体骨骼的配饰骨骼同样跟随动作轮动画，带物理的头发与布料仍由物理驱动。
+- Wheel animations in combat mode now bring out their props (a spoon, an ice cream, roses): they appear, disappear, move, turn and scale with the animation's progress. Accessory bones without body joints follow the wheel animation as well; physics-driven hair and cloth stay physics-driven.
+
 ## v1.10.3 — 2026-10-16
 
 - 启动时检测运行环境：识别安卓启动器（Pojav/FCL/Zalith 等）、32 位 JVM、过低的内存上限，以及 GLES 版本不足、gl4es/ANGLE/Zink 转换层和软件渲染器等不满足运行要求的情况，并在日志中打印警告；可用 `-Dysm_ef_compat.disable_env_check` 关闭。

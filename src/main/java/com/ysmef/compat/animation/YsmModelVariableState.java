@@ -33,6 +33,7 @@ public final class YsmModelVariableState {
     private record ModelVars(String modelId, Map<String, Float> values) {}
 
     private static final Map<UUID, ModelVars> PLAYER_VARS = new ConcurrentHashMap<>();
+    private static final java.util.Set<String> FIRST_CAPTURE_LOGGED = ConcurrentHashMap.newKeySet();
     private static final Pattern VARIABLE_NAME = Pattern.compile(
             "\\b(?:v|variable)\\.[A-Za-z_][A-Za-z0-9_.]*", Pattern.CASE_INSENSITIVE);
     /** Bumped on world leave; in-flight tasks of the old world discard their results. */
@@ -155,6 +156,13 @@ public final class YsmModelVariableState {
                     return;
                 }
                 publishVariables(uuid, modelId, updated, generation);
+                if (FIRST_CAPTURE_LOGGED.add(modelId)) {
+                    // One line per model: enough to tell from a user's log whether YSM's
+                    // controls reach battle mode at all, without logging every click.
+                    YSMEpicFightCompat.LOGGER.info(
+                            "YSM-EF Compat: [customization] tracking model variables of '{}' from {}: {}",
+                            modelId, label, updated);
+                }
             } catch (Throwable t) {
                 YSMEpicFightCompat.LOGGER.warn(
                         "YSM-EF Compat: failed to track model variables for {}", label, t);

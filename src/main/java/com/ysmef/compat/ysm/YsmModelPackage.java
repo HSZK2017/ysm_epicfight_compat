@@ -283,6 +283,12 @@ public final class YsmModelPackage {
      */
     public final Map<String, List<String>> animationControllers;
     /**
+     * The same controllers as state machines (states, played animations, transition
+     * conditions). Battle mode settles the ones that switch on model variables - a
+     * variant such as a transformation the user toggles - without YSM's controller runtime.
+     */
+    public final List<com.ysmef.compat.ysm.script.ScriptController> controllers;
+    /**
      * Wheel-selectable extra animations declared by the model properties:
      * animation name -> description (often empty). Entries whose key starts
      * with '#' are wheel sub-menus, not animations.
@@ -297,7 +303,7 @@ public final class YsmModelPackage {
     private YsmModelPackage(String modelId, YSMGeoModel geometry, Map<String, byte[]> textures,
                             Map<String, int[]> textureInfo, float widthScale, float heightScale, String defaultTexture) {
         this(modelId, geometry, textures, textureInfo, java.util.Collections.emptyMap(), java.util.Collections.emptyMap(),
-                java.util.Collections.emptyMap(), java.util.Collections.emptyMap(),
+                java.util.Collections.emptyMap(), java.util.Collections.emptyMap(), java.util.Collections.emptyList(),
                 widthScale, heightScale, defaultTexture, -1L);
     }
 
@@ -305,7 +311,8 @@ public final class YsmModelPackage {
                             Map<String, int[]> textureInfo, Map<String, com.ysmef.compat.ysm.script.ScriptAnim> scriptAnims,
                             float widthScale, float heightScale, String defaultTexture) {
         this(modelId, geometry, textures, textureInfo, scriptAnims, scriptAnims, java.util.Collections.emptyMap(),
-                java.util.Collections.emptyMap(), widthScale, heightScale, defaultTexture, -1L);
+                java.util.Collections.emptyMap(), java.util.Collections.emptyList(),
+                widthScale, heightScale, defaultTexture, -1L);
     }
 
     private YsmModelPackage(String modelId, YSMGeoModel geometry, Map<String, byte[]> textures,
@@ -313,6 +320,7 @@ public final class YsmModelPackage {
                             Map<String, com.ysmef.compat.ysm.script.ScriptAnim> allScriptAnims,
                             Map<String, String> extraAnimations,
                             Map<String, List<String>> animationControllers,
+                            List<com.ysmef.compat.ysm.script.ScriptController> controllers,
                             float widthScale, float heightScale, String defaultTexture, long contentFingerprint) {
         this.modelId = modelId;
         this.geometry = geometry;
@@ -322,6 +330,7 @@ public final class YsmModelPackage {
         this.allScriptAnims = allScriptAnims;
         this.extraAnimations = extraAnimations;
         this.animationControllers = animationControllers;
+        this.controllers = controllers;
         this.widthScale = widthScale;
         this.heightScale = heightScale;
         this.defaultTexture = defaultTexture;
@@ -414,6 +423,7 @@ public final class YsmModelPackage {
             Map<String, byte[]> textures = new LinkedHashMap<>();
             Map<String, com.ysmef.compat.ysm.script.ScriptAnim> allScriptAnims = new LinkedHashMap<>();
             Map<String, List<String>> animationControllers = new LinkedHashMap<>();
+            List<com.ysmef.compat.ysm.script.ScriptController> controllers = new ArrayList<>();
             if (json.has("files")) {
                 JsonObject files = json.getAsJsonObject("files");
                 if (files.has("player")) {
@@ -460,17 +470,17 @@ public final class YsmModelPackage {
                         }
                     }
                     if (player.has("animation_controllers")) {
-                        JsonElement controllers = player.get("animation_controllers");
-                        Iterable<JsonElement> controllerFiles = controllers.isJsonArray()
-                                ? controllers.getAsJsonArray()
-                                : java.util.Collections.singletonList(controllers);
+                        JsonElement declared = player.get("animation_controllers");
+                        Iterable<JsonElement> controllerFiles = declared.isJsonArray()
+                                ? declared.getAsJsonArray()
+                                : java.util.Collections.singletonList(declared);
                         for (JsonElement elem : controllerFiles) {
                             if (!elem.isJsonPrimitive()) {
                                 continue;
                             }
                             Path controllerPath = resolveInside(modelDir, elem.getAsString());
                             if (controllerPath != null && isRegularFileInside(controllerPath, modelDir)) {
-                                loadAnimationControllers(controllerPath, animationControllers);
+                                loadAnimationControllers(controllerPath, animationControllers, controllers);
                             }
                         }
                     }
@@ -479,7 +489,8 @@ public final class YsmModelPackage {
 
             if (geometry != null) {
                 return assemble(modelId, geometry, textures, java.util.Collections.emptyMap(), allScriptAnims,
-                        extraAnimations, animationControllers, widthScale, heightScale, defaultTexture, -1L);
+                        extraAnimations, animationControllers, controllers,
+                        widthScale, heightScale, defaultTexture, -1L);
             }
         }
         return null;
@@ -508,6 +519,7 @@ public final class YsmModelPackage {
                                             Map<String, com.ysmef.compat.ysm.script.ScriptAnim> allScriptAnims,
                                             Map<String, String> extraAnimations,
                                             Map<String, List<String>> animationControllers,
+                                            List<com.ysmef.compat.ysm.script.ScriptController> controllers,
                                             float widthScale, float heightScale, String defaultTexture,
                                             long contentFingerprint) {
         Map<String, com.ysmef.compat.ysm.script.ScriptAnim> scriptAnims = new LinkedHashMap<>();
@@ -534,7 +546,7 @@ public final class YsmModelPackage {
             }
         }
         return new YsmModelPackage(modelId, geometry, textures, textureInfo, scriptAnims,
-                allScriptAnims, extraAnimations, animationControllers,
+                allScriptAnims, extraAnimations, animationControllers, controllers,
                 widthScale, heightScale, defaultTexture, contentFingerprint);
     }
 
@@ -600,9 +612,14 @@ public final class YsmModelPackage {
      * ({@code "animations": ["Hair_Physics", ...]}), and the object form is what the same
      * file uses everywhere else.
      */
-    private static void loadAnimationControllers(Path controllerPath, Map<String, List<String>> out) {
+    private static void loadAnimationControllers(Path controllerPath, Map<String, List<String>> out,
+                                                 List<com.ysmef.compat.ysm.script.ScriptController> machines) {
         try {
-            controllerAnimationsOf(JsonParser.parseString(readStringBounded(controllerPath)).getAsJsonObject(), out);
+            JsonObject root = JsonParser.parseString(readStringBounded(controllerPath)).getAsJsonObject();
+            controllerAnimationsOf(root, out);
+            if (machines != null) {
+                machines.addAll(com.ysmef.compat.ysm.script.ScriptController.fromBedrockFile(root));
+            }
         } catch (Exception e) {
             // One broken controller file must not abort the package: the mesh still has to
             // convert. The physics classification then simply falls back to bone names.
@@ -786,7 +803,7 @@ public final class YsmModelPackage {
                     }
                     Path controllerPath = resolveInside(dir, elem.getAsString());
                     if (controllerPath != null && isRegularFileInside(controllerPath, dir)) {
-                        loadAnimationControllers(controllerPath, controllers);
+                        loadAnimationControllers(controllerPath, controllers, null);
                     }
                 }
             }
@@ -884,7 +901,7 @@ public final class YsmModelPackage {
             // and would otherwise decrypt the whole package a second time.
             long contentFingerprint = contentFingerprintOfBinary(root, modelId, decrypted);
             return new YsmModelPackage(modelId, geometry, binary.textures, binary.textureInfo, binary.animations,
-                    binary.allAnimations, binary.extraAnimations, binary.animationControllers,
+                    binary.allAnimations, binary.extraAnimations, binary.animationControllers, binary.controllers,
                     binary.widthScale, binary.heightScale, binary.defaultTexture, contentFingerprint);
         }
         return null;
@@ -964,7 +981,7 @@ public final class YsmModelPackage {
         }
 
         return assemble(modelId, geometry, textures, java.util.Collections.emptyMap(), allScriptAnims,
-                legacyExtraAnimations(files, mainData), java.util.Collections.emptyMap(),
+                legacyExtraAnimations(files, mainData), java.util.Collections.emptyMap(), java.util.Collections.emptyList(),
                 0.7f, 0.7f, textures.keySet().iterator().next(),
                 contentFingerprintOfLegacy(root, modelId, files));
     }

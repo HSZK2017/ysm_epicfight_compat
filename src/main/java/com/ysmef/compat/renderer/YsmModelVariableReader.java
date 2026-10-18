@@ -70,16 +70,24 @@ public final class YsmModelVariableReader {
             Method getter = animatable.getClass().getMethod(obfuscated ? OBF_CONTAINER : "getServerVarContainer");
             Object roaming = getter.invoke(animatable);
             if (roaming != null) {
-                Method forEach = roaming.getClass().getMethod(
-                        obfuscated ? OBF_GET_PROPERTY : "forEachVar", Consumer.class);
-                Set<String> present = new HashSet<>();
-                forEach.invoke(roaming, (Consumer<String>) present::add);
+                // Only the local player's container can enumerate its names. Another
+                // player's synced copy (YSM 2.6.5) is a bare map whose missing entries
+                // read as 0, the value YSM's own scripts see for them as well.
+                Set<String> present = null;
+                try {
+                    Method forEach = roaming.getClass().getMethod(
+                            obfuscated ? OBF_GET_PROPERTY : "forEachVar", Consumer.class);
+                    present = new HashSet<>();
+                    forEach.invoke(roaming, (Consumer<String>) present::add);
+                } catch (NoSuchMethodException ignored) {
+                    // read every referenced leaf directly
+                }
                 Method getProperty = roaming.getClass().getMethod(
                         obfuscated ? OBF_GET_PROPERTY : "getProperty", int.class);
                 for (String name : names) {
                     String leaf = roamingLeaf(name);
                     if (leaf == null) continue;
-                    if (present.contains(leaf)) {
+                    if (present == null || present.contains(leaf)) {
                         Float value = numericProperty(roaming, getProperty, getName, leaf);
                         if (value != null) {
                             values.put(name, value);

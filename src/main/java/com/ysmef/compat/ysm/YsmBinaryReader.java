@@ -45,6 +45,11 @@ public class YsmBinaryReader {
          */
         public final Map<String, List<String>> animationControllers = new LinkedHashMap<>();
         /**
+         * The main entity's controllers as state machines (states, played animations and
+         * transition conditions), for the variant controllers battle mode settles statically.
+         */
+        public final List<com.ysmef.compat.ysm.script.ScriptController> controllers = new ArrayList<>();
+        /**
          * Wheel-selectable extra animations parsed from model properties
          * (animation name -> description / empty string).
          */
@@ -172,7 +177,7 @@ public class YsmBinaryReader {
         }
 
         if (format > 9) {
-            readAnimationControllers(r, format, false, model.animationControllers);
+            readAnimationControllers(r, format, false, model.animationControllers, model.controllers);
             int animationControllerTableSize = r.readVarInt();
             for (int i = 0; i < animationControllerTableSize; ++i) {
                 r.readString();
@@ -283,7 +288,7 @@ public class YsmBinaryReader {
             readAnimations(r, format, model.allAnimations);
         }
 
-        readAnimationControllers(r, format, true, model.animationControllers);
+        readAnimationControllers(r, format, true, model.animationControllers, model.controllers);
 
         int textureCount = r.readVarInt();
         if (textureCount < 0 || textureCount > 1_000_000) {
@@ -842,7 +847,7 @@ public class YsmBinaryReader {
 
     /** Parse a controller section whose contents are of no interest (sub-entities). */
     private static void skipAnimationControllers(Reader r, int format, boolean readName) {
-        readAnimationControllers(r, format, readName, new LinkedHashMap<>());
+        readAnimationControllers(r, format, readName, new LinkedHashMap<>(), null);
     }
 
     /**
@@ -857,9 +862,11 @@ public class YsmBinaryReader {
      *
      * @param out controller name -&gt; the animations its states play; for the legacy
      *            formats, which carry only a numeric controller id, the id becomes the key
+     * @param machines receives every controller entry as a state machine, or null to drop them
      */
     private static void readAnimationControllers(Reader r, int format, boolean readName,
-                                                 Map<String, List<String>> out) {
+                                                 Map<String, List<String>> out,
+                                                 List<com.ysmef.compat.ysm.script.ScriptController> machines) {
         int controllerCount = r.readVarInt();
         for (int i = 0; i < controllerCount; i++) {
             String controllerName;
@@ -876,14 +883,22 @@ public class YsmBinaryReader {
             for (int animIndex = 0; animIndex < animationCount; ++animIndex) {
                 // (animationName, initialState) of this controller entry.
                 String entryName = r.readString();
-                r.readString();
+                com.ysmef.compat.ysm.script.ScriptController machine =
+                        new com.ysmef.compat.ysm.script.ScriptController(entryName, r.readString());
+                if (machines != null) {
+                    machines.add(machine);
+                }
                 int statesCount = r.readVarInt();
                 for (int s = 0; s < statesCount; s++) {
-                    r.readString();
+                    com.ysmef.compat.ysm.script.ScriptController.State state =
+                            new com.ysmef.compat.ysm.script.ScriptController.State();
+                    machine.states.put(r.readString(), state);
                     int animationsSize = r.readVarInt();
                     for (int j = 0; j < animationsSize; j++) {
                         String animation = r.readString();
-                        r.readString();
+                        String condition = r.readString();
+                        state.animations.add(new com.ysmef.compat.ysm.script.ScriptController.Played(
+                                animation == null ? "" : animation, condition == null ? "" : condition));
                         if (animation != null && !animation.isEmpty()) {
                             List<String> list = out.computeIfAbsent(
                                     controllerName.isEmpty() ? entryName : controllerName,
@@ -895,16 +910,18 @@ public class YsmBinaryReader {
                     }
                     int transitionsSize = r.readVarInt();
                     for (int j = 0; j < transitionsSize; j++) {
-                        r.readString();
-                        r.readString();
+                        String target = r.readString();
+                        String condition = r.readString();
+                        state.transitions.add(new com.ysmef.compat.ysm.script.ScriptController.Transition(
+                                target == null ? "" : target, condition == null ? "" : condition));
                     }
                     int onEntryCount = r.readVarInt();
                     for (int j = 0; j < onEntryCount; j++) {
-                        r.readString();
+                        state.scripts.add(r.readString());
                     }
                     int onExitCount = r.readVarInt();
                     for (int j = 0; j < onExitCount; j++) {
-                        r.readString();
+                        state.scripts.add(r.readString());
                     }
                     if (r.readVarInt() != 0) {
                         r.readFloat();

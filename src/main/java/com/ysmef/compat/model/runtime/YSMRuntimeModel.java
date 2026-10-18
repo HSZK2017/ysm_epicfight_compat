@@ -316,6 +316,14 @@ public final class YSMRuntimeModel {
      * to the neutral default form when no selected values are available.
      */
     public void applyEntityVisibility(YSMMesh mesh, Player player) {
+        applyEntityVisibility(mesh, player, 0.0f);
+    }
+
+    /**
+     * As {@link #applyEntityVisibility(YSMMesh, Player)}, plus the props of the wheel
+     * animation the player is playing, sampled at its current time.
+     */
+    public void applyEntityVisibility(YSMMesh mesh, Player player, float partialTick) {
         ensureDefaultPartMap(mesh);
         java.util.Map<String, Float> values = new java.util.TreeMap<>(
                 YsmModelVariableReader.read(player, modelVariableNames));
@@ -327,19 +335,29 @@ public final class YSMRuntimeModel {
                 values.put(entry.getKey(), entry.getValue());
             }
         }
+        boolean variablesExposed = !values.isEmpty();
+        // Queries the static scripts read and the player state can answer (a hat shown
+        // only while a helmet is worn). They join the fingerprint like any variable.
+        for (String query : staticQueryNames) {
+            values.put(query, staticQueryValue(player, query));
+        }
+        WheelSample wheel = sampleWheel(player, values, partialTick);
         boolean[] hidden;
-        if (values.isEmpty()) {
-            if (VARIABLES_EMPTY_LOGGED.add(modelId)) {
-                YSMEpicFightCompat.LOGGER.info(
-                        "YSM-EF Compat: [visibility] no model variables exposed for '{}' (using default form)",
-                        modelId);
-            }
+        if (!variablesExposed && VARIABLES_EMPTY_LOGGED.add(modelId) && !modelVariableNames.isEmpty()) {
+            YSMEpicFightCompat.LOGGER.info(
+                    "YSM-EF Compat: [visibility] no model variables exposed for '{}' (using default form)",
+                    modelId);
+        }
+        if (values.isEmpty() && wheel == null) {
             hidden = defaultHidden();
         } else {
             long fingerprint = variableFingerprint(values);
+            if (wheel != null) {
+                fingerprint = fingerprint * 31L + wheel.visibilityKey;
+            }
             hidden = variableHiddenCache.get(fingerprint);
             if (hidden == null) {
-                hidden = computeHiddenWithVariables(values);
+                hidden = computeHiddenWithVariables(values, wheel);
                 if (variableHiddenCache.size() >= VARIABLE_HIDDEN_CACHE_MAX) {
                     variableHiddenCache.clear();
                 }
@@ -353,7 +371,7 @@ public final class YSMRuntimeModel {
         if (customizationTransforms == null) {
             customizationTransforms = new YsmStaticCustomizationTransforms(this);
         }
-        customizationTransforms.apply(mesh, values, hidden, defaultPartNames, defaultPartBoneIdx);
+        customizationTransforms.apply(mesh, values, hidden, defaultPartNames, defaultPartBoneIdx, wheel);
     }
 
     private static final java.util.Set<String> VARIABLES_EMPTY_LOGGED = ConcurrentHashMap.newKeySet();
@@ -368,12 +386,62 @@ public final class YSMRuntimeModel {
     }
 
     private boolean[] computeHiddenWithVariables(java.util.Map<String, Float> values) {
-        Molang.Env env = newDefaultEnv();
-        for (java.util.Map.Entry<String, Float> entry : values.entrySet()) {
-            env.setVar(entry.getKey(), entry.getValue());
-        }
-        return computeHidden(env);
+        return computeHiddenWithVariables(values, null);
     }
+
+    private boolean[] computeHiddenWithVariables(java.util.Map<String, Float> values, WheelSample wheel) {
+        Map<Integer, Double> queries = new HashMap<>();
+        return computeHidden(newStaticEnv(values, queries), queries,
+                wheel == null ? null : wheel.visibilityScales);
+    }
+
+    /**
+     * The neutral environment with the given model values: v.* names become variables, any
+     * other name ({@code ysm.has_helmet}) answers as a query through {@code queries}, which the
+     * caller keeps so the controller settling can add its own per-state queries.
+     */
+    static Molang.Env newStaticEnv(java.util.Map<String, Float> values, Map<Integer, Double> queries) {
+        Molang.Env env = newDefaultEnv(queries);
+        for (java.util.Map.Entry<String, Float> entry : values.entrySet()) {
+            if (isVariableName(entry.getKey())) {
+                env.setVar(entry.getKey(), entry.getValue());
+            } else {
+                queries.put(Molang.queryIdOf(entry.getKey()), (double) entry.getValue());
+            }
+        }
+        return env;
+    }
+
+    private static boolean isVariableName(String name) {
+        return name.startsWith("v.") || name.startsWith("variable.")
+                || name.startsWith("t.") || name.startsWith("temp.");
+    }
+
+    /** Player state answers for the queries in {@link #STATIC_QUERIES}. */
+    private static float staticQueryValue(Player player, String query) {
+        net.minecraft.world.item.ItemStack chest =
+                player.getItemBySlot(net.minecraft.world.entity.EquipmentSlot.CHEST);
+        boolean present = switch (query) {
+            case "ysm.has_helmet" -> !player.getItemBySlot(net.minecraft.world.entity.EquipmentSlot.HEAD).isEmpty();
+            case "ysm.has_chest_plate" -> !chest.isEmpty();
+            case "ysm.has_leggings" -> !player.getItemBySlot(net.minecraft.world.entity.EquipmentSlot.LEGS).isEmpty();
+            case "ysm.has_boots" -> !player.getItemBySlot(net.minecraft.world.entity.EquipmentSlot.FEET).isEmpty();
+            case "ysm.has_elytra" -> chest.is(net.minecraft.world.item.Items.ELYTRA);
+            case "ysm.has_mainhand" -> !player.getMainHandItem().isEmpty();
+            case "ysm.has_offhand" -> !player.getOffhandItem().isEmpty();
+            default -> false;
+        };
+        return present ? 1.0f : 0.0f;
+    }
+
+    /**
+     * Queries a battle-mode variant may depend on that are a plain function of the player's
+     * equipment. Anything time- or motion-driven (blinking, walking) keeps its neutral value:
+     * a static form cannot follow it, and the default form is the right resting answer.
+     */
+    static final Set<String> STATIC_QUERIES = Set.of(
+            "ysm.has_helmet", "ysm.has_chest_plate", "ysm.has_leggings", "ysm.has_boots",
+            "ysm.has_elytra", "ysm.has_mainhand", "ysm.has_offhand");
 
     /**
      * Apply the default-form visibility to every per-bone part of the mesh.
@@ -442,7 +510,8 @@ public final class YSMRuntimeModel {
     }
 
     private boolean[] computeDefaultHidden() {
-        return computeHidden(newDefaultEnv());
+        Map<Integer, Double> queries = new HashMap<>();
+        return computeHidden(newDefaultEnv(queries), queries, null);
     }
 
     /**
@@ -492,12 +561,23 @@ public final class YSMRuntimeModel {
         return out;
     }
 
-    private boolean[] computeHidden(Molang.Env env) {
+    /**
+     * @param wheelScales scales of the playing wheel animation, or null. YSM plays it on the
+     *                    main layer, between the pre_parallel and the parallel animations,
+     *                    which is how a wheel animation brings out a prop the pre_parallel
+     *                    scripts collapse.
+     */
+    private boolean[] computeHidden(Molang.Env env, Map<Integer, Double> queries, float[][] wheelScales) {
         int n = bones.length;
         // evaluate each parallel anim's t=0 scale channels; later anims override
         // earlier ones per bone, mirroring the animator's shared scratch arrays
         float[][] scales = new float[n][];
+        boolean wheelApplied = wheelScales == null;
         for (CompiledAnim anim : parallels) {
+            if (!wheelApplied && !anim.name.startsWith("pre_parallel")) {
+                overlay(scales, wheelScales);
+                wheelApplied = true;
+            }
             for (CompiledTimeline timeline : anim.timelines) {
                 if (timeline.time <= 0) {
                     for (Molang.Expr expr : timeline.code) {
@@ -509,6 +589,18 @@ public final class YSMRuntimeModel {
                 CompiledChannel channel = entry.getValue().scale;
                 if (channel != null) {
                     scales[entry.getKey()] = evalChannelAtZero(channel, env);
+                }
+            }
+        }
+        if (!wheelApplied) {
+            overlay(scales, wheelScales);
+        }
+        // Variant controllers come after the parallels, as the controller layer does in YSM.
+        for (SettledAnim settled : settleVariantControllers(env, queries)) {
+            for (Map.Entry<Integer, CompiledChannels> entry : settled.anim().bones.entrySet()) {
+                CompiledChannel channel = entry.getValue().scale;
+                if (channel != null) {
+                    scales[entry.getKey()] = evalChannelAt(channel, settled.time(), env);
                 }
             }
         }
@@ -545,9 +637,14 @@ public final class YSMRuntimeModel {
     }
 
     static float[] evalChannelAtZero(CompiledChannel channel, Molang.Env env) {
+        return evalChannelAt(channel, 0.0f, env);
+    }
+
+    /** The channel's value at the last keyframe at or before {@code time} (no interpolation). */
+    static float[] evalChannelAt(CompiledChannel channel, float time, Molang.Env env) {
         int idx = 0;
         for (int i = 0; i < channel.times.length; i++) {
-            if (channel.times[i] <= 0) {
+            if (channel.times[i] <= time) {
                 idx = i;
             }
         }
@@ -559,6 +656,11 @@ public final class YSMRuntimeModel {
     }
 
     static Molang.Env newDefaultEnv() {
+        return newDefaultEnv(Map.of());
+    }
+
+    /** The neutral environment; {@code queries} answers first for the queries it holds. */
+    static Molang.Env newDefaultEnv(Map<Integer, Double> queries) {
         return new Molang.Env() {
             private final java.util.Map<Integer, Double> vars = new HashMap<>();
             private final java.util.Set<Integer> varSet = new HashSet<>();
@@ -581,6 +683,10 @@ public final class YSMRuntimeModel {
 
             @Override
             public double getQueryById(int id) {
+                Double override = queries.get(id);
+                if (override != null) {
+                    return override;
+                }
                 // Neutral query defaults for the model's default form: full health
                 // (so damage-driven variants like low-HP bodies collapse away),
                 // standing on the ground, idle state, everything else unset.
@@ -676,6 +782,304 @@ public final class YSMRuntimeModel {
     private static final int Q_ON_GROUND = Molang.idOf("query.is_on_ground");
     private static final int Q_ALIVE = Molang.idOf("query.is_alive");
     private static final int Q_IDLE = Molang.idOf("ctrl.idle");
+
+    private static void overlay(float[][] target, float[][] source) {
+        for (int i = 0; i < target.length && i < source.length; i++) {
+            if (source[i] != null) {
+                target[i] = source[i];
+            }
+        }
+    }
+
+    // ------------------------------------------------------------------
+    // Wheel animation props (battle mode)
+    // ------------------------------------------------------------------
+
+    /**
+     * The prop channels of each wheel animation (see EFMeshJsonWriter#wheelPropSection),
+     * by animation name. Set once by compile.
+     */
+    Map<String, ScriptAnim> wheelAnims = Map.of();
+    /** Per bone: no directly mapped bone at or below it. Set once by compile. */
+    boolean[] accessoryBones = new boolean[0];
+
+    /** One frame of a playing wheel animation's props. */
+    static final class WheelSample {
+        /** Per bone, for the visibility pass: 0 or 1 by whether the sampled scale collapses it. */
+        final float[][] visibilityScales;
+        /** Per accessory bone: the sampled position (pixels), rotation (degrees), scale. */
+        final float[][] positions;
+        final float[][] rotations;
+        final float[][] scales;
+        /** Identifies {@link #visibilityScales} for the hidden-mask cache. */
+        long visibilityKey;
+
+        WheelSample(int count) {
+            visibilityScales = new float[count][];
+            positions = new float[count][];
+            rotations = new float[count][];
+            scales = new float[count][];
+        }
+    }
+
+    private static final float[] SCALE_SHOWN = {1.0f, 1.0f, 1.0f};
+    private static final float[] SCALE_COLLAPSED = {0.0f, 0.0f, 0.0f};
+    private static final int Q_ANIM_TIME = Molang.queryIdOf("query.anim_time");
+    private static final int Q_PLAYING_EXTRA = Molang.queryIdOf("ctrl.playing_extra_animation");
+
+    private WheelSample sampleWheel(Player player, java.util.Map<String, Float> values, float partialTick) {
+        if (wheelAnims.isEmpty()) {
+            return null;
+        }
+        com.ysmef.compat.animation.YsmActiveWheels.Active active =
+                com.ysmef.compat.animation.YsmActiveWheels.of(player);
+        ScriptAnim anim = active == null ? null : wheelAnims.get(active.animation());
+        if (anim == null) {
+            return null;
+        }
+        float elapsed = Math.max(0.0f, (player.tickCount - active.startTick() + partialTick) / 20.0f);
+        return sampleWheel(anim, wheelTime(anim, elapsed), values);
+    }
+
+    /** Where in the animation {@code elapsed} seconds of playback land. */
+    static float wheelTime(ScriptAnim anim, float elapsed) {
+        float length = anim.length;
+        if (!(length > 0.0f) || !Float.isFinite(length)) {
+            return elapsed;
+        }
+        return anim.loop == ScriptAnim.LOOP_REPEAT ? elapsed % length : Math.min(elapsed, length);
+    }
+
+    /** Package-visible for tests: the props of {@code anim} at time {@code t}. */
+    WheelSample sampleWheel(ScriptAnim anim, float t, java.util.Map<String, Float> values) {
+        Map<Integer, Double> queries = new HashMap<>();
+        queries.put(Q_ANIM_TIME, (double) t);
+        queries.put(Q_PLAYING_EXTRA, 1.0);
+        Molang.Env env = newStaticEnv(values, queries);
+        com.ysmef.compat.model.YsmWheelSampler.fireTimelines(anim, t, new int[anim.timelines.size()], env);
+        WheelSample sample = new WheelSample(bones.length);
+        long key = anim.name == null ? 0L : anim.name.hashCode();
+        for (Map.Entry<String, ScriptAnim.BoneChannels> entry : anim.bones.entrySet()) {
+            Integer index = boneIndex.get(entry.getKey());
+            if (index == null) {
+                continue;
+            }
+            ScriptAnim.BoneChannels channels = entry.getValue();
+            boolean accessory = index < accessoryBones.length && accessoryBones[index];
+            if (channels.scale != null) {
+                float[] scale = new float[3];
+                com.ysmef.compat.model.YsmWheelSampler.evalChannel(channels.scale, t, env, scale);
+                boolean collapsed = Math.min(scale[0], Math.min(scale[1], scale[2])) < HIDE_SCALE_EPSILON;
+                sample.visibilityScales[index] = collapsed ? SCALE_COLLAPSED : SCALE_SHOWN;
+                key = key * 31L + (index * 2L + (collapsed ? 0L : 1L));
+                if (accessory && !collapsed) {
+                    sample.scales[index] = scale;
+                }
+            }
+            if (accessory && channels.position != null) {
+                float[] position = new float[3];
+                com.ysmef.compat.model.YsmWheelSampler.evalChannel(channels.position, t, env, position);
+                sample.positions[index] = position;
+            }
+            if (accessory && channels.rotation != null) {
+                float[] rotation = new float[3];
+                com.ysmef.compat.model.YsmWheelSampler.evalChannel(channels.rotation, t, env, rotation);
+                sample.rotations[index] = rotation;
+            }
+        }
+        sample.visibilityKey = key;
+        return sample;
+    }
+
+    private static Map<String, ScriptAnim> compileWheelAnims(JsonObject root) {
+        if (!root.has("wheel") || !root.get("wheel").isJsonObject()) {
+            return Map.of();
+        }
+        Map<String, ScriptAnim> out = new HashMap<>();
+        for (Map.Entry<String, JsonElement> entry : root.getAsJsonObject("wheel").entrySet()) {
+            try {
+                out.put(entry.getKey(), ScriptJson.animationsFromJson(entry.getKey(), entry.getValue().getAsJsonObject()));
+            } catch (Exception e) {
+                YSMEpicFightCompat.LOGGER.warn("YSM-EF Compat: skipped broken wheel prop animation '{}': {}",
+                        entry.getKey(), e.toString());
+            }
+        }
+        return out;
+    }
+
+    private static boolean[] accessoryBonesOf(BoneRt[] bones) {
+        boolean[] holdsMapped = new boolean[bones.length];
+        for (int i = 0; i < bones.length; i++) {
+            if (!bones[i].mapped) {
+                continue;
+            }
+            // bones[] is not guaranteed parent-first: walk up from every mapped bone
+            for (int b = i, depth = 0; b >= 0 && !holdsMapped[b] && depth <= MAX_BONE_DEPTH; b = bones[b].parent, depth++) {
+                holdsMapped[b] = true;
+            }
+        }
+        boolean[] accessory = new boolean[bones.length];
+        for (int i = 0; i < bones.length; i++) {
+            accessory[i] = !holdsMapped[i];
+        }
+        return accessory;
+    }
+
+    // ------------------------------------------------------------------
+    // Variant controllers (battle mode)
+    // ------------------------------------------------------------------
+
+    /**
+     * An animation controller that switches a variant on a model variable, compiled for
+     * static settling. Epic Fight battle mode runs no controller, so a transformation the
+     * user toggles (state "closed" collapses the wings, state "open" poses them) would
+     * otherwise show neither form.
+     */
+    static final class VariantController {
+        String name;
+        String initial;
+        final Map<String, VariantState> states = new LinkedHashMap<>();
+    }
+
+    static final class VariantState {
+        final List<CompiledAnim> animations = new ArrayList<>();
+        /** Per animation: its blend condition, or null when it always plays. */
+        final List<Molang.Expr> animationConditions = new ArrayList<>();
+        final List<String> targets = new ArrayList<>();
+        final List<Molang.Expr> conditions = new ArrayList<>();
+    }
+
+    /** An animation of a settled controller state and the time its resting pose is read at. */
+    record SettledAnim(CompiledAnim anim, float time) {}
+
+    /** Set once by compile, before the model is published. */
+    List<VariantController> variantControllers = List.of();
+    /** {@link #STATIC_QUERIES} the static scripts read; set once by compile. */
+    Set<String> staticQueryNames = Set.of();
+
+    private static final int Q_ANY_FINISHED = Molang.queryIdOf("query.any_animation_finished");
+    private static final int Q_ALL_FINISHED = Molang.queryIdOf("query.all_animations_finished");
+    private static final int MAX_SETTLE_STEPS = 32;
+
+    /**
+     * The animations every variant controller plays once it has come to rest for the
+     * current inputs. Starting at the initial state, the first true transition is taken
+     * until none is; a state's one-shot animations count as finished, so a transient
+     * "opening" state passes on to the held "open" one. A cycle stops at the state that
+     * closes it.
+     */
+    List<SettledAnim> settleVariantControllers(Molang.Env env, Map<Integer, Double> queries) {
+        if (variantControllers.isEmpty()) {
+            return List.of();
+        }
+        List<SettledAnim> out = new ArrayList<>();
+        for (VariantController controller : variantControllers) {
+            VariantState state = settle(controller, env, queries);
+            if (state == null) {
+                continue;
+            }
+            for (int i = 0; i < state.animations.size(); i++) {
+                Molang.Expr condition = state.animationConditions.get(i);
+                if (condition != null && condition.eval(env) == 0.0) {
+                    continue;
+                }
+                CompiledAnim anim = state.animations.get(i);
+                float time = restingTime(anim);
+                if (time >= 0.0f) {
+                    out.add(new SettledAnim(anim, time));
+                }
+            }
+        }
+        queries.remove(Q_ANY_FINISHED);
+        queries.remove(Q_ALL_FINISHED);
+        return out;
+    }
+
+    private static VariantState settle(VariantController controller, Molang.Env env, Map<Integer, Double> queries) {
+        String current = controller.states.containsKey(controller.initial) ? controller.initial
+                : controller.states.keySet().stream().findFirst().orElse(null);
+        Set<String> visited = new HashSet<>();
+        for (int step = 0; current != null && step < MAX_SETTLE_STEPS; step++) {
+            VariantState state = controller.states.get(current);
+            if (!visited.add(current)) {
+                return state;
+            }
+            boolean any = false;
+            boolean all = !state.animations.isEmpty();
+            for (CompiledAnim anim : state.animations) {
+                boolean finishes = Float.isFinite(anim.length) && anim.length > 0.0f
+                        && anim.loop != ScriptAnim.LOOP_REPEAT;
+                any |= finishes;
+                all &= finishes;
+            }
+            queries.put(Q_ANY_FINISHED, any ? 1.0 : 0.0);
+            queries.put(Q_ALL_FINISHED, all ? 1.0 : 0.0);
+            String next = null;
+            for (int i = 0; i < state.targets.size(); i++) {
+                Molang.Expr condition = state.conditions.get(i);
+                if (condition != null && condition.eval(env) != 0.0
+                        && controller.states.containsKey(state.targets.get(i))) {
+                    next = state.targets.get(i);
+                    break;
+                }
+            }
+            if (next == null) {
+                return state;
+            }
+            current = next;
+        }
+        return current == null ? null : controller.states.get(current);
+    }
+
+    /**
+     * Where a settled animation rests: a looping or endless one at its first frame, a
+     * held one at its last, and a one-shot animation nowhere (-1), since it has ended.
+     */
+    private static float restingTime(CompiledAnim anim) {
+        if (!Float.isFinite(anim.length) || anim.length <= 0.0f || anim.loop == ScriptAnim.LOOP_REPEAT) {
+            return 0.0f;
+        }
+        return anim.loop == ScriptAnim.LOOP_HOLD ? anim.length : -1.0f;
+    }
+
+    private static List<VariantController> compileVariantControllers(JsonObject root, Map<String, CompiledAnim> anims) {
+        if (!root.has("controllers") || !root.get("controllers").isJsonArray()) {
+            return List.of();
+        }
+        List<VariantController> out = new ArrayList<>();
+        for (JsonElement element : root.getAsJsonArray("controllers")) {
+            try {
+                com.ysmef.compat.ysm.script.ScriptController source =
+                        com.ysmef.compat.ysm.script.ScriptController.fromJson(element.getAsJsonObject());
+                VariantController controller = new VariantController();
+                controller.name = source.name;
+                controller.initial = source.initialState;
+                for (Map.Entry<String, com.ysmef.compat.ysm.script.ScriptController.State> entry
+                        : source.states.entrySet()) {
+                    VariantState state = new VariantState();
+                    for (com.ysmef.compat.ysm.script.ScriptController.Played played : entry.getValue().animations) {
+                        CompiledAnim anim = anims.get(played.animation());
+                        if (anim != null) {
+                            state.animations.add(anim);
+                            state.animationConditions.add(played.condition().isBlank()
+                                    ? null : Molang.compile(played.condition()));
+                        }
+                    }
+                    for (com.ysmef.compat.ysm.script.ScriptController.Transition transition
+                            : entry.getValue().transitions) {
+                        state.targets.add(transition.target());
+                        state.conditions.add(transition.condition().isBlank()
+                                ? null : Molang.compile(transition.condition()));
+                    }
+                    controller.states.put(entry.getKey(), state);
+                }
+                out.add(controller);
+            } catch (Exception e) {
+                YSMEpicFightCompat.LOGGER.warn("YSM-EF Compat: skipped broken variant controller: {}", e.toString());
+            }
+        }
+        return out;
+    }
 
     // ------------------------------------------------------------------
     // Loading / compilation
@@ -899,6 +1303,7 @@ public final class YSMRuntimeModel {
         Map<String, ScriptAnim> authoredAnims = new HashMap<>();
         Map<String, CompiledAnim> conditions = new HashMap<>();
         Set<String> brokenAnims = new HashSet<>();
+        Map<String, CompiledAnim> compiledByName = new HashMap<>();
         JsonObject anims = root.has("animations") ? root.getAsJsonObject("animations") : null;
         int nextChannelId = 0;
         if (anims != null) {
@@ -910,6 +1315,7 @@ public final class YSMRuntimeModel {
                     // The source is kept as well as the compiled form: an authored physics animation
                     // is its expressions, and they are gone once it is compiled.
                     authoredAnims.put(name, authored);
+                    compiledByName.put(name, anim);
                     if (name.startsWith("pre_parallel") || name.startsWith("parallel")) {
                         parallels.add(anim);
                     } else if (isConditionAnim(name)) {
@@ -935,6 +1341,10 @@ public final class YSMRuntimeModel {
         YSMRuntimeModel model = new YSMRuntimeModel(modelId, bones, boneIndex, parallels, states, conditions, authoredAnims,
                 collectModelVariableNames(root), nextChannelId, cameraTarget,
                 YsmPhysicsBinding.fromJson(root.get("physics")), root.get("physics"), scale[0], scale[1]);
+        model.variantControllers = compileVariantControllers(root, compiledByName);
+        model.staticQueryNames = collectStaticQueryNames(root);
+        model.wheelAnims = compileWheelAnims(root);
+        model.accessoryBones = accessoryBonesOf(bones);
         if (cameraTarget != null) {
             com.ysmef.compat.realcamera.YsmRealCameraBridge.onRuntimeModelLoaded(modelId, cameraTarget);
         }
@@ -995,20 +1405,51 @@ public final class YSMRuntimeModel {
         }
     }
 
-    /** Extract variables used by the parallel scripts evaluated for static visibility. */
+    /** Extract variables used by the scripts evaluated for static visibility. */
     private static Set<String> collectModelVariableNames(JsonObject root) {
+        return collectStaticNames(root, java.util.regex.Pattern.compile(
+                "\\b(?:v|variable)\\.[A-Za-z_][A-Za-z0-9_.]*", java.util.regex.Pattern.CASE_INSENSITIVE));
+    }
+
+    /** The {@link #STATIC_QUERIES} read by the scripts evaluated for static visibility. */
+    private static Set<String> collectStaticQueryNames(JsonObject root) {
+        Set<String> names = collectStaticNames(root, java.util.regex.Pattern.compile("\\bysm\\.has_[a-z_]+"));
+        names.retainAll(STATIC_QUERIES);
+        return names;
+    }
+
+    /**
+     * Every match of {@code pattern} in the static scripts: the parallels, the variant
+     * controllers' conditions, and the animations those controllers play.
+     */
+    private static Set<String> collectStaticNames(JsonObject root, java.util.regex.Pattern pattern) {
         Set<String> names = new HashSet<>();
         java.util.ArrayDeque<JsonElement> queue = new java.util.ArrayDeque<>();
         JsonObject animations = root.has("animations") && root.get("animations").isJsonObject()
                 ? root.getAsJsonObject("animations") : null;
         if (animations == null) return names;
+        Set<String> controllerAnims = new HashSet<>();
+        if (root.has("controllers") && root.get("controllers").isJsonArray()) {
+            for (JsonElement controller : root.getAsJsonArray("controllers")) {
+                queue.add(controller);
+                try {
+                    for (com.ysmef.compat.ysm.script.ScriptController.State state
+                            : com.ysmef.compat.ysm.script.ScriptController.fromJson(controller.getAsJsonObject()).states.values()) {
+                        for (com.ysmef.compat.ysm.script.ScriptController.Played played : state.animations) {
+                            controllerAnims.add(played.animation());
+                        }
+                    }
+                } catch (RuntimeException ignored) {
+                    // compileVariantControllers reports the broken controller
+                }
+            }
+        }
         for (Map.Entry<String, JsonElement> entry : animations.entrySet()) {
-            if (entry.getKey().startsWith("pre_parallel") || entry.getKey().startsWith("parallel")) {
+            if (entry.getKey().startsWith("pre_parallel") || entry.getKey().startsWith("parallel")
+                    || controllerAnims.contains(entry.getKey())) {
                 queue.add(entry.getValue());
             }
         }
-        java.util.regex.Pattern pattern = java.util.regex.Pattern.compile(
-                "\\b(?:v|variable)\\.[A-Za-z_][A-Za-z0-9_.]*", java.util.regex.Pattern.CASE_INSENSITIVE);
         while (!queue.isEmpty()) {
             JsonElement element = queue.poll();
             if (element.isJsonObject()) {

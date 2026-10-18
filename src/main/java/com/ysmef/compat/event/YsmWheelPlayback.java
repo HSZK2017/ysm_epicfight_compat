@@ -1,6 +1,7 @@
 package com.ysmef.compat.event;
 
 import com.ysmef.compat.YSMEpicFightCompat;
+import com.ysmef.compat.animation.YsmActiveWheels;
 import com.ysmef.compat.animation.YsmModelVariableState;
 import com.ysmef.compat.model.YsmExtraAnimationLibrary;
 import com.ysmef.compat.model.runtime.YsmBindArmature;
@@ -100,6 +101,7 @@ public final class YsmWheelPlayback {
         boolean battleMode = YSMBattleMode.isBattleMode(player);
         Tracked tracked = TRACKED.get(player.getUUID());
         if (!battleMode) {
+            YsmActiveWheels.stop(player.getUUID());
             if (tracked != null) {
                 stopTracked(patch, tracked);
                 TRACKED.remove(player.getUUID(), tracked);
@@ -137,9 +139,11 @@ public final class YsmWheelPlayback {
 
         stopTracked(patch, tracked);
         if (wheelAnimation == null || wheelAnimation.isEmpty()) {
+            YsmActiveWheels.stop(player.getUUID());
             return;
         }
 
+        YsmActiveWheels.start(player, wheelAnimation);
         tracked.activeWheelAnimation = wheelAnimation;
         tracked.retryPending = true;
         // Mirror YSM's persistent roaming toggles (accessory switches) even
@@ -215,6 +219,7 @@ public final class YsmWheelPlayback {
     /** Forget all per-player state (world leave). */
     public static void clear() {
         TRACKED.clear();
+        YsmActiveWheels.clear();
         YsmModelVariableState.clear();
         tickDiagLogged = false;
     }

@@ -176,7 +176,35 @@ public class EFMeshJsonWriter {
         }
         root.add("bones", bones);
 
-        root.add("animations", com.ysmef.compat.ysm.script.ScriptJson.animationsToJson(pkg.scriptAnims));
+        // Variant controllers (a state switched by a model variable, e.g. a transformation the
+        // user toggles in YSM's wheel) travel with the animations their states play: battle
+        // mode settles them statically, and those animations are not runtime-relevant by name.
+        Map<String, com.ysmef.compat.ysm.script.ScriptAnim> runtimeAnims = new LinkedHashMap<>(pkg.scriptAnims);
+        JsonArray controllers = new JsonArray();
+        java.util.Set<String> assigned = assignedModelVariables(pkg);
+        for (com.ysmef.compat.ysm.script.ScriptController controller : pkg.controllers) {
+            if (!controller.isVariant(assigned)) {
+                continue;
+            }
+            com.ysmef.compat.ysm.script.ScriptController variant = controller.staticVariant(assigned);
+            controllers.add(variant.toJson());
+            for (com.ysmef.compat.ysm.script.ScriptController.State state : variant.states.values()) {
+                for (com.ysmef.compat.ysm.script.ScriptController.Played played : state.animations) {
+                    com.ysmef.compat.ysm.script.ScriptAnim anim = pkg.allScriptAnims.get(played.animation());
+                    if (anim != null) {
+                        runtimeAnims.putIfAbsent(played.animation(), anim);
+                    }
+                }
+            }
+        }
+        root.add("animations", com.ysmef.compat.ysm.script.ScriptJson.animationsToJson(runtimeAnims));
+        if (!controllers.isEmpty()) {
+            root.add("controllers", controllers);
+        }
+        JsonObject wheel = wheelPropSection(pkg, geoModel);
+        if (wheel.size() > 0) {
+            root.add("wheel", wheel);
+        }
 
         com.ysmef.compat.ysm.YsmModelPackage.BuiltinControllers builtin =
                 com.ysmef.compat.ysm.YsmModelPackage.builtinControllers();
@@ -348,6 +376,104 @@ public class EFMeshJsonWriter {
             walkBone(child, geoModel, boneTransform, scaleW, scaleH, dedup,
                     positions, normals, uvs, vcounts, vindices, partIndices, quadCount, depth + 1);
         }
+    }
+
+    /**
+     * The part of each wheel animation the converted Epic Fight clip cannot carry: props
+     * (a spoon, an ice-cream bean) that the default form keeps at scale 0 and the wheel
+     * animation scales up, moves and turns. The clip moves Epic Fight joints only, so these
+     * bones would stay collapsed. Kept: every scale channel (visibility, read against the
+     * whole hierarchy), the position/rotation of accessory bones - bones with no directly
+     * mapped bone at or below them, whose motion the clip's joints do not already include -
+     * and the timelines, which may set the variables those channels read.
+     */
+    static JsonObject wheelPropSection(YsmModelPackage pkg, YSMGeoModel geoModel) {
+        java.util.Set<String> accessories = new java.util.HashSet<>();
+        for (YSMGeoModel.Bone bone : geoModel.bonesByName.values()) {
+            if (bone.parent == null) {
+                collectAccessories(bone, accessories, 0);
+            }
+        }
+        Map<String, com.ysmef.compat.ysm.script.ScriptAnim> kept = new LinkedHashMap<>();
+        for (String name : pkg.extraAnimations.keySet()) {
+            com.ysmef.compat.ysm.script.ScriptAnim source = name.startsWith("#") ? null : pkg.allScriptAnims.get(name);
+            if (source == null) {
+                continue;
+            }
+            com.ysmef.compat.ysm.script.ScriptAnim props = new com.ysmef.compat.ysm.script.ScriptAnim();
+            props.name = source.name;
+            props.loop = source.loop;
+            props.length = com.ysmef.compat.model.YsmWheelSampler.animationLength(source);
+            for (Map.Entry<String, com.ysmef.compat.ysm.script.ScriptAnim.BoneChannels> entry : source.bones.entrySet()) {
+                com.ysmef.compat.ysm.script.ScriptAnim.BoneChannels channels =
+                        new com.ysmef.compat.ysm.script.ScriptAnim.BoneChannels();
+                channels.scale = entry.getValue().scale;
+                if (accessories.contains(entry.getKey())) {
+                    channels.position = entry.getValue().position;
+                    channels.rotation = entry.getValue().rotation;
+                }
+                if (!channels.isEmpty()) {
+                    props.bones.put(entry.getKey(), channels);
+                }
+            }
+            if (!props.bones.isEmpty()) {
+                props.timelines.addAll(source.timelines);
+                kept.put(name, props);
+            }
+        }
+        return com.ysmef.compat.ysm.script.ScriptJson.animationsToJson(kept);
+    }
+
+    /** Adds the accessory bones of {@code bone}'s subtree; returns whether it holds a mapped bone. */
+    private static boolean collectAccessories(YSMGeoModel.Bone bone, java.util.Set<String> out, int depth) {
+        if (depth > 512) {
+            throw new IllegalStateException("cyclic or too-deep YSM bone hierarchy");
+        }
+        boolean mapped = YSMJointMapper.isDirectlyMapped(bone);
+        for (YSMGeoModel.Bone child : bone.children) {
+            mapped |= collectAccessories(child, out, depth + 1);
+        }
+        if (!mapped) {
+            out.add(bone.name);
+        }
+        return mapped;
+    }
+
+    /**
+     * Every model variable the package's own scripts write: animation timelines, keyframe
+     * expressions (an assignment can hide in a channel value) and controller entry/exit scripts.
+     */
+    static java.util.Set<String> assignedModelVariables(YsmModelPackage pkg) {
+        java.util.Set<String> out = new java.util.HashSet<>();
+        for (com.ysmef.compat.ysm.script.ScriptAnim anim : pkg.allScriptAnims.values()) {
+            for (com.ysmef.compat.ysm.script.ScriptAnim.Timeline timeline : anim.timelines) {
+                for (String code : timeline.code) {
+                    com.ysmef.compat.ysm.script.ScriptController.collectAssignedVariables(code, out);
+                }
+            }
+            for (com.ysmef.compat.ysm.script.ScriptAnim.BoneChannels channels : anim.bones.values()) {
+                for (com.ysmef.compat.ysm.script.ScriptAnim.Channel channel : java.util.Arrays.asList(
+                        channels.rotation, channels.position, channels.scale)) {
+                    if (channel == null) continue;
+                    for (com.ysmef.compat.ysm.script.ScriptAnim.Key key : channel.keys) {
+                        for (com.ysmef.compat.ysm.script.ScriptAnim.Value value : java.util.Arrays.asList(key.pre, key.post)) {
+                            if (value == null) continue;
+                            for (String expr : value.expr) {
+                                com.ysmef.compat.ysm.script.ScriptController.collectAssignedVariables(expr, out);
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        for (com.ysmef.compat.ysm.script.ScriptController controller : pkg.controllers) {
+            for (com.ysmef.compat.ysm.script.ScriptController.State state : controller.states.values()) {
+                for (String script : state.scripts) {
+                    com.ysmef.compat.ysm.script.ScriptController.collectAssignedVariables(script, out);
+                }
+            }
+        }
+        return out;
     }
 
     /** The Epic Fight part name carrying the geometry of the given YSM bone. */
