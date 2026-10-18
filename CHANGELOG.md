@@ -6,6 +6,9 @@ Release highlights only. See the [development history](docs/development-history.
 
 ## 未发布 / Unreleased
 
+- 武器图层改为包装而非替换：其他模组注册或改写的手持物品图层（含 EF 手持物品图层的子类、自行实现的图层）保留原有功能，同时贴合 YSM 模型的手部；新增配置 `extraWeaponLayerClasses`，可列出额外需要贴合的武器图层类名，无需修改代码。
+- Weapon layers are now wrapped instead of replaced: held-item layers other mods register or rewrite (EF held-item layer subclasses or their own designs) keep their behavior and follow the YSM model's hands. The new `extraWeaponLayerClasses` option lists further weapon layer classes to anchor, without code changes.
+
 - 战斗模式下支持更多 YSM 模型自定义：由动画控制器切换的形态（如变身开关）会停在所选状态并显示对应姿势；头部/模型大小等缩放滑块与部分表情的缩放生效；随装备显示的部件（如戴头盔时显示的帽子）按玩家当前装备显示；其他玩家的 `v.roaming.*` 选择也能读取。首次捕获模型的自定义选项时会在日志中记录一行，便于排查。
 - Combat mode honours more YSM model customization: animation-controller variants (such as a transformation toggle) settle in the selected state with its pose; scale controls (head or model size) and scaled expression parts apply; parts tied to equipment (a hat shown while a helmet is worn) follow the player's gear; other players' `v.roaming.*` choices are read as well. The first captured customization of each model is logged once to help diagnose reports.
 - 战斗模式下播放动作轮动画时，动画中出现的道具（如勺子、雪糕、玫瑰）会按动画进度显示、隐藏并跟随其自身的位移/旋转/缩放；不含身体骨骼的配饰骨骼同样跟随动作轮动画，带物理的头发与布料仍由物理驱动。

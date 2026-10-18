@@ -112,6 +112,12 @@ public class YSMCompatConfig {
      */
     public static final ForgeConfigSpec.DoubleValue SECONDARY_MOTION_GRAVITY_FOLLOW;
 
+    /**
+     * Fully qualified Epic Fight layer classes (or a superclass of them) that draw held items
+     * and are wrapped so they see the YSM model's hands (see YsmItemLayers).
+     */
+    public static final ForgeConfigSpec.ConfigValue<java.util.List<? extends String>> EXTRA_WEAPON_LAYER_CLASSES;
+
     /** Accept model packages from servers (see ModelTransferClient). */
     public static final ForgeConfigSpec.BooleanValue DOWNLOAD_SERVER_MODELS;
     /** Largest package accepted from a server, in MiB. */
@@ -297,6 +303,16 @@ public class YSMCompatConfig {
                         "before that). 24 is still read as 'unset', because honouring it would truncate real",
                         "garments; 96 is honoured as the cap this key's own description always promised.")
                 .defineInRange("secondaryMotionMaxChains", -1, -1, 512);
+
+        EXTRA_WEAPON_LAYER_CLASSES = builder
+                .comment("Epic Fight layer classes that draw held items for players, given by their fully qualified class",
+                        "name (a superclass name covers its subclasses). Each one is wrapped so the item lands in the YSM",
+                        "model's hand instead of the Epic Fight biped's. Item layers registered for the vanilla held-item",
+                        "layer, and subclasses of Epic Fight's own held-item layer, are found without being listed; list",
+                        "only a weapon layer another mod adds on its own (for example a weapon worn on the back).")
+                .defineListAllowEmpty(java.util.List.of("extraWeaponLayerClasses"),
+                        () -> java.util.List.of("reascer.wom.world.entity.client.HindablePatchedItemInHandLayer"),
+                        entry -> entry instanceof String name && !name.isBlank());
 
         DOWNLOAD_SERVER_MODELS = builder
                 .comment("Download YSM model packages from servers running this mod when this client is missing a model",

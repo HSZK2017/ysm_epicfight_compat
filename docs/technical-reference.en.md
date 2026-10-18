@@ -96,7 +96,7 @@ The performance figures and in-game verification records here come from the orig
 | `YSMModelAccess` | Model selection resolution: integrated server NBT → model sync channel → client capability NBT (20-tick cache) |
 | `YSMBattleMode` | Combat mode check: `PlayerPatch.isEpicFightMode()` |
 | `YSMRenderHook` | `RenderLivingEvent.Pre` at HIGHEST: when EF takes over, cancels the event and draws the armature model with the vanilla renderer (including `PatchedItemInHandLayer`), restoring weapon rendering |
-| `YsmAnchoredItemLayer` / `YsmWeaponPoseBridge` | The EF weapon layer receives the original patch and pose; within the same player render scope, the corresponding array entries are replaced with the YSM hand/tool joint poses copied during mesh drawing. Mapped by joint name, for both hands; other joints and weapon-specific corrections are still handled by EF |
+| `YsmItemLayers` / `YsmAnchoredItemLayer` / `YsmWeaponPoseBridge` | Before every layer pass, `YsmItemLayers` finds the player renderer's held-item layers and **wraps** them (never replaces them): layers registered for a vanilla held-item layer (or subclass), EF's `PatchedItemInHandLayer` and its subclasses, and classes listed in `extraWeaponLayerClasses` (subclasses included); held-item layer subclasses nobody patched get EF's default layer first. The `YsmAnchoredItemLayer` wrapper replaces the corresponding pose entries with the YSM hand/tool joint poses copied during mesh drawing, within the same player render scope, then lets the original layer draw. Mapped by joint name, for both hands; other joints and weapon-specific corrections are still handled by the original layer and EF |
 
 ### Events and Mixins
 

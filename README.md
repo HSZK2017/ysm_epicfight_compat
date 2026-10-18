@@ -96,6 +96,7 @@ EF 大幅前倾与跨步时，裙摆和腿部仍可能局部穿模。完整变�
 | `secondaryMotionGravityAcceleration` | `24.0` | 当前摆锤二次运动的向下加速度 |
 | `downloadServerModels` | `true` | 允许从安装了本模组的服务器下载缺少或版本不同的模型包 |
 | `maxDownloadedModelSizeMiB` | `128` | 客户端接受的单个模型包上限（MiB） |
+| `extraWeaponLayerClasses` | 奇迹武器的手持物品图层 | 额外需要贴合 YSM 手部的 Epic Fight 武器图层类名（完整类名，父类可覆盖子类）。注册在原版手持物品图层下的图层与 EF 手持物品图层的子类会自动识别，无需列出 |
 
 服务器（专用服务器或局域网房主）配置文件：`config/ysm_epicfight_compat-common.toml`，`[modelTransfer]` 段。
 

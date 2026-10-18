@@ -14,14 +14,32 @@ import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
 import yesman.epicfight.api.animation.Joint;
 import yesman.epicfight.api.utils.math.OpenMatrix4f;
-import yesman.epicfight.client.renderer.patched.layer.PatchedItemInHandLayer;
+import yesman.epicfight.client.renderer.patched.layer.PatchedLayer;
 import yesman.epicfight.world.capabilities.entitypatch.LivingEntityPatch;
 
-/** Pass the current YSM hand poses through EF's unmodified item-rendering path. */
+/**
+ * Runs another held-item layer with the current YSM hand poses.
+ *
+ * <p>Wraps whichever layer is registered - Epic Fight's own, a subclass another mod
+ * installed, or a layer of its own design - instead of replacing it, so that layer's
+ * behavior is kept and only the palm/tool joints it reads move to the YSM model's hands
+ * (see {@link YsmItemLayers} for which layers are wrapped).
+ */
 public final class YsmAnchoredItemLayer<E extends LivingEntity, T extends LivingEntityPatch<E>, M extends EntityModel<E>>
-        extends PatchedItemInHandLayer<E, T, M> {
+        extends PatchedLayer<E, T, M, RenderLayer<E, M>> {
 
     private static final Set<String> DIAG_REPORTED = ConcurrentHashMap.newKeySet();
+
+    private final PatchedLayer<E, T, M, ? extends RenderLayer<E, M>> delegate;
+
+    public YsmAnchoredItemLayer(PatchedLayer<E, T, M, ? extends RenderLayer<E, M>> delegate) {
+        this.delegate = delegate;
+    }
+
+    /** The wrapped layer, which still does all of the drawing. */
+    public PatchedLayer<E, T, M, ? extends RenderLayer<E, M>> delegate() {
+        return this.delegate;
+    }
 
     @Override
     protected void renderLayer(T patch, E entity, RenderLayer<E, M> vanillaLayer, PoseStack poseStack,
@@ -32,16 +50,17 @@ public final class YsmAnchoredItemLayer<E extends LivingEntity, T extends Living
             YSMModelAccess.YSMModelRef model = YSMModelAccess.getCurrentModel(player);
             String modelId = model == null ? "none" : model.modelId();
             boolean anchored = itemPoses != poses;
-            String key = modelId + "|" + vanillaLayer.getClass().getName() + "|" + anchored;
+            String key = modelId + "|" + vanillaLayer.getClass().getName() + "|"
+                    + this.delegate.getClass().getName() + "|" + anchored;
             if (DIAG_REPORTED.add(key)) {
                 Joint joint = patch.getParentJointOfHand(InteractionHand.MAIN_HAND);
                 int id = joint == null ? -1 : joint.getId();
                 OpenMatrix4f original = id >= 0 && id < poses.length ? poses[id] : null;
                 OpenMatrix4f target = id >= 0 && id < itemPoses.length ? itemPoses[id] : null;
                 YSMEpicFightCompat.LOGGER.info(
-                        "YSM-EF Compat: [diag] held item layer: model={} layer={} joint={} anchored={} source=({},{},{}) target=({},{},{})",
-                        modelId, vanillaLayer.getClass().getName(), joint == null ? "missing" : joint.getName(),
-                        anchored,
+                        "YSM-EF Compat: [diag] held item layer: model={} layer={} delegate={} joint={} anchored={} source=({},{},{}) target=({},{},{})",
+                        modelId, vanillaLayer.getClass().getName(), this.delegate.getClass().getName(),
+                        joint == null ? "missing" : joint.getName(), anchored,
                         original == null ? "?" : original.m30, original == null ? "?" : original.m31,
                         original == null ? "?" : original.m32,
                         target == null ? "?" : target.m30, target == null ? "?" : target.m31,
@@ -50,7 +69,7 @@ public final class YsmAnchoredItemLayer<E extends LivingEntity, T extends Living
         }
         boolean itemScope = YsmWeaponPoseBridge.beginItemLayer(entity, patch, patch.getArmature());
         try {
-            super.renderLayer(patch, entity, vanillaLayer, poseStack, buffer, packedLight,
+            this.delegate.renderLayer(entity, patch, vanillaLayer, poseStack, buffer, packedLight,
                     itemPoses, bob, yRot, xRot, partialTicks);
         } finally {
             YsmWeaponPoseBridge.endItemLayer(itemScope);

@@ -96,7 +96,7 @@
 | `YSMModelAccess` | 模型选择解析：集成服务器 NBT → 模型同步通道 → 客户端 capability NBT（20 tick 缓存） |
 | `YSMBattleMode` | 战斗模式判定：`PlayerPatch.isEpicFightMode()` |
 | `YSMRenderHook` | `RenderLivingEvent.Pre` HIGHEST：EF 接管时取消事件 + 用原版渲染器（含 `PatchedItemInHandLayer`）绘制臂架模型，恢复武器渲染 |
-| `YsmAnchoredItemLayer` / `YsmWeaponPoseBridge` | EF 武器图层收到原始 Patch 与姿势；在同一玩家渲染作用域中，用网格绘制时复制的 YSM 手部/工具关节姿势替换对应数组项。按关节名映射，双手适用；其他关节与武器专属修正仍由 EF 处理 |
+| `YsmItemLayers` / `YsmAnchoredItemLayer` / `YsmWeaponPoseBridge` | 每次图层遍历前，`YsmItemLayers` 找出玩家渲染器中绘制手持物品的图层并**包装**（不替换）：注册在原版手持物品图层（含子类）下的图层、EF `PatchedItemInHandLayer` 及其子类、以及配置 `extraWeaponLayerClasses` 列出的类（含子类）；无人修补的手持物品图层子类补上 EF 默认图层。包装层 `YsmAnchoredItemLayer` 在同一玩家渲染作用域中，用网格绘制时复制的 YSM 手部/工具关节姿势替换对应数组项后，调用原图层绘制。按关节名映射，双手适用；其他关节与武器专属修正仍由原图层与 EF 处理 |
 
 ### 事件与 Mixin
 

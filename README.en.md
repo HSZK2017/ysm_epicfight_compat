@@ -95,6 +95,7 @@ Client configuration: `config/ysm_epicfight_compat-client.toml`.
 | `enableSecondaryMotion` | `true` | Enables secondary motion for hair, tails, skirts, and similar parts |
 | `secondaryMotionGravityAcceleration` | `24.0` | Downward acceleration for the active pendulum based secondary motion |
 | `downloadServerModels` | `true` | Download missing or differing model packages from servers running this mod |
+| `extraWeaponLayerClasses` | Weapons of Miracles' held-item layer | Additional Epic Fight weapon layer classes (fully qualified; a superclass covers its subclasses) that should follow the YSM model's hands. Layers registered for the vanilla held-item layer and subclasses of EF's held-item layer are detected without being listed |
 | `maxDownloadedModelSizeMiB` | `128` | Largest model package this client accepts, in MiB |
 
 Server-side configuration (dedicated server or LAN host): `config/ysm_epicfight_compat-common.toml`, section `[modelTransfer]`.
