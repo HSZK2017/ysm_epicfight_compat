@@ -79,6 +79,11 @@ public final class YSMRuntimeModel {
     final Map<String, ScriptAnim> authoredAnims;
     /** All v.* variable paths referenced by this model's scripts. */
     final Set<String> modelVariableNames;
+
+    /** The model variables the static visibility scripts read. */
+    public Set<String> modelVariableNames() {
+        return modelVariableNames;
+    }
     /** Number of compiled keyframe channels; used to size per-animator cursor arrays. */
     final int channelCount;
     /**
@@ -325,12 +330,13 @@ public final class YSMRuntimeModel {
      */
     public void applyEntityVisibility(YSMMesh mesh, Player player, float partialTick) {
         ensureDefaultPartMap(mesh);
-        java.util.Map<String, Float> values = new java.util.TreeMap<>(
-                YsmModelVariableReader.read(player, modelVariableNames));
+        java.util.Map<String, Float> observed = YsmModelVariableReader.read(player, modelVariableNames);
+        java.util.Map<String, Float> values = new java.util.TreeMap<>(observed);
         // YSM queues roulette expressions until its next animation pass. Epic
-        // Fight can suppress that pass, leaving the public storage one choice
-        // behind. A captured UI choice therefore wins for this selected model.
-        for (java.util.Map.Entry<String, Float> entry : YsmModelVariableState.getVariables(player, modelId).entrySet()) {
+        // Fight can suppress that pass, leaving the public storage behind. A
+        // captured UI choice wins until YSM's storage catches up or moves on.
+        for (java.util.Map.Entry<String, Float> entry
+                : YsmModelVariableState.overridesFor(player, modelId, observed).entrySet()) {
             if (modelVariableNames.contains(entry.getKey())) {
                 values.put(entry.getKey(), entry.getValue());
             }

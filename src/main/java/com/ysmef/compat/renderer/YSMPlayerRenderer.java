@@ -315,7 +315,18 @@ public class YSMPlayerRenderer extends PHumanoidRenderer<AbstractClientPlayer, A
         }
         YsmItemLayers.wrapAll(this.patchedLayers, this.customLayers, vanillaLayers,
                 this::defaultItemLayer, this.itemLayerWrappers);
-        super.renderLayer(renderer, patch, entity, poses, buffer, poseStack, packedLight, partialTicks);
+        // Meshes attached to the body outside the held-item layers - a scabbard on the back,
+        // weapons worn at the waist - re-pose this player's armature and read it again: Avalon
+        // draws its animation items (Nightfall's 楔丸 sheath) after the layers from a mixin into
+        // this very method, and DMC's TorsoMountLayer is a custom layer. Inside the anchored
+        // scope those reads land on the YSM model's joints; the pose arrays handed to layers
+        // are left alone.
+        boolean bodyScope = YsmWeaponPoseBridge.beginItemLayer(entity, patch, patch.getArmature());
+        try {
+            super.renderLayer(renderer, patch, entity, poses, buffer, poseStack, packedLight, partialTicks);
+        } finally {
+            YsmWeaponPoseBridge.endItemLayer(bodyScope);
+        }
     }
 
     @Override

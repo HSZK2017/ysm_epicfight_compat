@@ -444,6 +444,14 @@ public final class YsmExtraFrameWriter {
         putPivot(pivots, JOINT_TOOL_R, wristR != null ? wristR : elbowR);
         putPivot(pivots, JOINT_TOOL_L, wristL != null ? wristL : elbowL);
 
+        // The render armature's pivots win wherever it has one: the clip is replayed on that
+        // armature, and frames sampled about other pivots pull the limbs apart on every model
+        // whose mapped bones carry no geometry of their own (艾斯卡洛's shoulders came out at x=0).
+        // The measurements above remain the fallback for a joint it cannot place.
+        for (Map.Entry<Integer, Vector3f> shared : sharedPivots(pkg, bones).entrySet()) {
+            putPivot(pivots, shared.getKey(), shared.getValue());
+        }
+
         for (int joint = 0; joint < JOINT_COUNT; joint++) {
             buildJointTables(joint, pivots, tables);
         }
@@ -507,6 +515,71 @@ public final class YsmExtraFrameWriter {
             }
         }
         return byJoint;
+    }
+
+    /** The joint pivots the render armature computes for this model (see YsmBindArmature#pivotsOf). */
+    private static Map<Integer, Vector3f> sharedPivots(YsmModelPackage pkg, SampleBone[] bones) {
+        try {
+            String[] names = new String[bones.length];
+            int[] joints = new int[bones.length];
+            boolean[] mapped = new boolean[bones.length];
+            Map<Integer, List<Vector3f>> verticesByBone = new HashMap<>();
+            Map<Integer, Vector3f> authored = new HashMap<>();
+            for (int i = 0; i < bones.length; i++) {
+                SampleBone sample = bones[i];
+                names[i] = sample.bone.name;
+                joints[i] = sample.joint;
+                mapped[i] = sample.direct;
+                if (!sample.bone.quads.isEmpty()) {
+                    List<Vector3f> vertices = new ArrayList<>();
+                    for (YSMGeoModel.Quad quad : sample.bone.quads) {
+                        for (Vector3f pos : quad.positions) {
+                            vertices.add(scaledPos(new Vector3f(pos).mulPosition(sample.bind), pkg.widthScale, pkg.heightScale));
+                        }
+                    }
+                    verticesByBone.put(i, vertices);
+                }
+                if (sample.direct && !authored.containsKey(sample.joint) && !hasDirectAncestorOnJoint(bones, i)) {
+                    Vector3f pivot = new Vector3f(sample.bone.pivotX, sample.bone.pivotY, sample.bone.pivotZ)
+                            .mulPosition(sample.bind);
+                    authored.put(sample.joint, scaledPos(pivot, pkg.widthScale, pkg.heightScale));
+                }
+            }
+            return com.ysmef.compat.model.runtime.YsmBindArmature.pivotsOf(pkg.modelId, names, joints, mapped,
+                    defaultHiddenBones(pkg.modelId), verticesByBone, authored);
+        } catch (RuntimeException e) {
+            YSMEpicFightCompat.LOGGER.warn("YSM-EF Compat: [framepivots] model='{}': shared pivots unavailable ({}); using the wheel converter's own",
+                    pkg.modelId, e.toString());
+            return Map.of();
+        }
+    }
+
+    private static boolean hasDirectAncestorOnJoint(SampleBone[] bones, int index) {
+        int depth = 0;
+        for (int b = bones[index].parent; b >= 0 && depth <= bones.length; b = bones[b].parent, depth++) {
+            if (bones[b].direct && bones[b].joint == bones[index].joint) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    /**
+     * The bones the model's default form hides, read from its converted runtime JSON (written
+     * before the wheel animations are converted); empty when it is not there yet.
+     */
+    private static Set<String> defaultHiddenBones(String modelId) {
+        try {
+            java.nio.file.Path file = YSMMeshLibrary.getRuntimeFile(YSMMeshLibrary.meshIdOf(modelId));
+            if (file == null || !java.nio.file.Files.isRegularFile(file)) {
+                return Set.of();
+            }
+            JsonObject runtime = com.google.gson.JsonParser.parseString(java.nio.file.Files.readString(file)).getAsJsonObject();
+            runtime.remove("camera");
+            return com.ysmef.compat.model.runtime.YSMRuntimeModel.computeDefaultHiddenBoneNames(runtime);
+        } catch (Throwable t) {
+            return Set.of();
+        }
     }
 
     private static Vector3f handPivot(List<Vector3f> vertices, SampleBone[] bones, float scaleW, float scaleH) {

@@ -6,6 +6,13 @@ Release highlights only. See the [development history](docs/development-history.
 
 ## 未发布 / Unreleased
 
+- 修复战斗模式下切换 YSM 自定义选项（如古明地恋的衣服）后无法切回 0：本模组记录的选项只在 YSM 自身尚未生效时代为生效，YSM 的存储一旦追上或自行变化（服务器回传、界面重置等），即以 YSM 为准，与其界面显示保持一致。
+- 关节枢轴新增结构约束：测得的肩部高于颈部、膝盖落在腿部最下方 30%、或肘部高于肩部时，若模型作者为该肢体指定的枢轴左右对称且位于该肢体几何之内，则改用作者的枢轴（如艾斯卡洛的肩甲把肩部枢轴抬到头顶、膝盖落在脚踝）；动作轮动画的转换改用与渲染骨架相同的枢轴，避免播放时关节分离。在 226 个模型上验证，仅 3 个确有缺陷的模型发生变化。
+- 战斗模式下，身体上随武器显示的模型（夜幕楔丸背后的刀鞘、DMC 武器在物品栏中时挂在腰侧的模型等）会跟随 YSM 模型的关节，而不是 Epic Fight 默认骨架。
+- Fixed YSM customization choices (such as Koishi's outfit) not switching back to 0 in combat mode: a captured choice now stands in for YSM only until YSM's own storage catches up or changes by itself (server echo, reset), so the model always matches what YSM's screen shows.
+- Joint pivots gained a structural constraint: when a measured shoulder sits above the neck, a knee in the lowest 30% of its leg, or an elbow above its shoulder, the limb's authored pivot is used instead, provided the authored pair is mirror-symmetric and lies within the limb's geometry (Escalo's pauldrons lifted the shoulders above the head and put the knees at the ankles). Wheel-animation conversion now uses the same pivots as the render armature, so joints no longer separate during wheel animations. Across 226 models only the 3 genuinely defective ones change.
+- In combat mode, meshes worn on the body with a weapon - Nightfall's Kusabimaru scabbard on the back, DMC weapons hanging at the waist while in the inventory - follow the YSM model's joints instead of Epic Fight's default skeleton.
+
 - 武器图层改为包装而非替换：其他模组注册或改写的手持物品图层（含 EF 手持物品图层的子类、自行实现的图层）保留原有功能，同时贴合 YSM 模型的手部；新增配置 `extraWeaponLayerClasses`，可列出额外需要贴合的武器图层类名，无需修改代码。
 - Weapon layers are now wrapped instead of replaced: held-item layers other mods register or rewrite (EF held-item layer subclasses or their own designs) keep their behavior and follow the YSM model's hands. The new `extraWeaponLayerClasses` option lists further weapon layer classes to anchor, without code changes.
 

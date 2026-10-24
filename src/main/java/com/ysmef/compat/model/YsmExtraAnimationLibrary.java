@@ -47,7 +47,7 @@ public final class YsmExtraAnimationLibrary {
 
     public static final String PUBLIC_DIRECTORY = "public";
     /** Increment when frame conversion changes; old per-model mappings must be regenerated. */
-    private static final int CONVERTER_VERSION = 2;
+    private static final int CONVERTER_VERSION = 3;
 
     private static final Path CONFIG_ROOT = Paths.get("config", "ysm_epicfight_compat");
     private static final Path PACK_ROOT = CONFIG_ROOT.resolve("resourcepack");

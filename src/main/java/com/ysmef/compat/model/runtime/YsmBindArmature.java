@@ -439,10 +439,14 @@ public final class YsmBindArmature {
       }
 
       Map<Integer, List<Vector3f>> verticesByBone = new HashMap<>();
+      Map<Integer, List<Vector3f>> visibleByJoint = new HashMap<>();
 
       for (com.ysmef.compat.model.runtime.YsmBindArmature.BoneGeometry part : in.parts()) {
          int boneIdx = part.boneIndex();
          if (boneIdx >= 0 && boneIdx < names.length) {
+            if (tierOfBone[boneIdx] <= TIER_ACCESSORIES) {
+               visibleByJoint.computeIfAbsent(in.boneJoints()[boneIdx], k -> new ArrayList<>()).addAll(part.vertices());
+            }
             List<Vector3f> boneList = verticesByBone.computeIfAbsent(boneIdx, k -> new ArrayList<>());
             Map<Integer, List<Vector3f>> target = (in.boneMapped()[boneIdx] ? mappedByTier : unmappedByTier).get(tierOfBone[boneIdx]);
             List<Vector3f> jointList = target.computeIfAbsent(in.boneJoints()[boneIdx], k -> new ArrayList<>());
@@ -516,7 +520,7 @@ public final class YsmBindArmature {
          warn.accept(relaxationWarning(in.modelId(), relaxedTierByJoint, relaxedBonesByJoint));
       }
 
-      return new com.ysmef.compat.model.runtime.YsmBindArmature.GeometryData(byJoint, byBone, segmentByJoint, relaxation);
+      return new com.ysmef.compat.model.runtime.YsmBindArmature.GeometryData(byJoint, byBone, segmentByJoint, relaxation, visibleByJoint);
    }
 
    /**
@@ -649,7 +653,8 @@ public final class YsmBindArmature {
          mapped[i] = runtime.bones[i].mapped;
       }
 
-      return new com.ysmef.compat.model.runtime.YsmBindArmature.GeometryInput(runtime.modelId, names, joints, mapped, runtime.defaultHiddenBoneNames(), parts);
+      return new com.ysmef.compat.model.runtime.YsmBindArmature.GeometryInput(
+         runtime.modelId, names, joints, mapped, runtime.defaultHiddenBoneNames(), parts, authoredPivotsOf(runtime));
    }
 
    private static List<Vector3f> geometryOf(Map<Integer, List<Vector3f>> byJoint, int joint) {
@@ -679,12 +684,18 @@ public final class YsmBindArmature {
       Vector3f hip = midpoint(thighR, thighL);
       Vector3f neck = neckPivot(geometryOf(byJoint, 8), hip, in.modelId(), warn);
       Vector3f chest = midpoint(hip, neck);
-      Vector3f kneeR = segmentPivot(geometry, 2, thighR != null ? thighR : hip);
-      Vector3f kneeL = segmentPivot(geometry, 5, thighL != null ? thighL : hip);
-      Vector3f shoulderR = segmentPivot(geometry, 11, chest != null ? chest : hip);
-      Vector3f shoulderL = segmentPivot(geometry, 16, chest != null ? chest : hip);
-      Vector3f elbowR = segmentPivot(geometry, 12, shoulderR);
-      Vector3f elbowL = segmentPivot(geometry, 17, shoulderL);
+      Vector3f kneeR = constrained(in, geometry, 2, segmentPivot(geometry, 2, thighR != null ? thighR : hip),
+         kneeRule(geometry, thighR, 1, 2, 3), "a knee must not sit in the lowest 30% of its leg", warn);
+      Vector3f kneeL = constrained(in, geometry, 5, segmentPivot(geometry, 5, thighL != null ? thighL : hip),
+         kneeRule(geometry, thighL, 4, 5, 6), "a knee must not sit in the lowest 30% of its leg", warn);
+      Vector3f shoulderR = constrained(in, geometry, 11, segmentPivot(geometry, 11, chest != null ? chest : hip),
+         below(neck, 0.0F), "a shoulder must sit below the neck", warn);
+      Vector3f shoulderL = constrained(in, geometry, 16, segmentPivot(geometry, 16, chest != null ? chest : hip),
+         below(neck, 0.0F), "a shoulder must sit below the neck", warn);
+      Vector3f elbowR = constrained(in, geometry, 12, segmentPivot(geometry, 12, shoulderR),
+         below(shoulderR, ELBOW_ABOVE_SHOULDER_SLACK), "an elbow must not sit above its shoulder", warn);
+      Vector3f elbowL = constrained(in, geometry, 17, segmentPivot(geometry, 17, shoulderL),
+         below(shoulderL, ELBOW_ABOVE_SHOULDER_SLACK), "an elbow must not sit above its shoulder", warn);
       Vector3f wristR = handPivot(in, geometry.byBone(), 12);
       Vector3f wristL = handPivot(in, geometry.byBone(), 17);
       Vector3f fistR = geometricFist(geometry.byBone(), in, 12, elbowR);
@@ -771,6 +782,176 @@ public final class YsmBindArmature {
       } else {
          return chosen;
       }
+   }
+
+   /** A rule-breaking pivot within this distance of the author's (blocks) is kept: same hinge. */
+   static final float AUTHORED_PIVOT_TOLERANCE = 0.15F;
+   /** How far outside the joint's visible geometry an authored pivot may lie and still be believed. */
+   private static final float AUTHORED_PIVOT_MARGIN = 0.05F;
+   /** An elbow may sit this far above its shoulder (a T-pose holds both at the same height). */
+   private static final float ELBOW_ABOVE_SHOULDER_SLACK = 0.05F;
+   /** A knee below this fraction of the leg's height, measured from its lowest point, is not a knee. */
+   private static final float KNEE_MIN_LEG_FRACTION = 0.3F;
+   private static final Set<String> CONSTRAINT_LOGGED = ConcurrentHashMap.newKeySet();
+
+   /**
+    * The structural pivot constraint on a limb joint (knee, shoulder, elbow).
+    *
+    * <p>The measured pivots above read the top of a joint's geometry, which is the hinge on an
+    * ordinary limb and nowhere near it when the geometry is shaped otherwise. On {@code 艾斯卡洛}
+    * a pauldron rising above the head put the shoulders 0.15 blocks over the neck, and a shin built
+    * entirely from unmapped armour pieces left only the mapped foot to measure, putting the knees
+    * at the ankles; a pivot that far off turns every swing of the limb into a visible gap.
+    *
+    * <p>A measured pivot that keeps the body's order ({@code valid}) stands - on the 226-model
+    * corpus that is all but a handful of joints, and a calibrated pivot is never second-guessed by
+    * distance alone. One that breaks it is replaced by the pivot YSM itself rotates the limb about:
+    * the authored pivot of the joint's mapped segment root, the reference {@link #neckPivot} also
+    * measures against - provided that one keeps the order and lies within
+    * {@link #AUTHORED_PIVOT_MARGIN} of the joint's visible geometry, which rejects pivots left at the
+    * origin. With no usable authored pivot the measured one is kept.
+    */
+   private static Vector3f constrained(
+      com.ysmef.compat.model.runtime.YsmBindArmature.GeometryInput in,
+      com.ysmef.compat.model.runtime.YsmBindArmature.GeometryData geometry,
+      int joint, Vector3f measured, java.util.function.Predicate<Vector3f> valid, String rule, Consumer<String> warn
+   ) {
+      if (measured != null && valid.test(measured)) {
+         return measured;
+      }
+      Vector3f authored = in.authoredPivots().get(joint);
+      if (authored == null || !valid.test(authored) || !mirroredByPartner(in, joint, authored)
+         || !withinBounds(authored, geometry.visibleByJoint().get(joint), AUTHORED_PIVOT_MARGIN)) {
+         return measured;
+      }
+      if (measured != null && measured.distance(authored) <= AUTHORED_PIVOT_TOLERANCE) {
+         // Only marginally out of order (a shoulder ring level with the collar is common):
+         // both pivots name the same hinge, so the calibrated measurement keeps its say.
+         return measured;
+      }
+      if (CONSTRAINT_LOGGED.add(in.modelId() + "#" + joint)) {
+         warn.accept(String.format(
+            "YSM-EF Compat: [bind] model='%s' joint %s: measured pivot %s breaks the rule '%s'; using the author's pivot %s",
+            in.modelId(), JointTable.NAMES[joint], measured == null ? "none" : fmt(measured), rule, fmt(authored)));
+      }
+      return new Vector3f(authored);
+   }
+
+   /** How far an authored pivot may be from the mirror image of its partner's and still be trusted. */
+   private static final float AUTHORED_MIRROR_TOLERANCE = 0.05F;
+
+   /**
+    * Whether the author's pivot for a limb joint is the mirror image of the author's pivot for the
+    * other side's joint. Authored pivots are trusted as a pair: a lopsided pair ({@code
+    * STRESSTEST_SMT_Nahobino}'s right shoulder sits 0.18 blocks below its left) marks a bone that is
+    * not the hinge of the limb, and replacing a measured pivot with it would tilt the model.
+    */
+   private static boolean mirroredByPartner(
+      com.ysmef.compat.model.runtime.YsmBindArmature.GeometryInput in, int joint, Vector3f authored
+   ) {
+      int partner = switch (joint) {
+         case 2 -> 5;
+         case 5 -> 2;
+         case 11 -> 16;
+         case 16 -> 11;
+         case 12 -> 17;
+         case 17 -> 12;
+         default -> -1;
+      };
+      Vector3f other = partner < 0 ? null : in.authoredPivots().get(partner);
+      return other != null
+         && Math.abs(authored.x + other.x) <= AUTHORED_MIRROR_TOLERANCE
+         && Math.abs(authored.y - other.y) <= AUTHORED_MIRROR_TOLERANCE
+         && Math.abs(authored.z - other.z) <= AUTHORED_MIRROR_TOLERANCE;
+   }
+
+   /** Valid below {@code reference} (plus {@code slack}); anything is valid without a reference. */
+   private static java.util.function.Predicate<Vector3f> below(Vector3f reference, float slack) {
+      return p -> reference == null || p.y < reference.y + slack;
+   }
+
+   /** Valid between the thigh pivot and {@link #KNEE_MIN_LEG_FRACTION} of the leg above its lowest point. */
+   private static java.util.function.Predicate<Vector3f> kneeRule(
+      com.ysmef.compat.model.runtime.YsmBindArmature.GeometryData geometry, Vector3f thigh, int... legJoints
+   ) {
+      float bottom = Float.MAX_VALUE;
+      for (int joint : legJoints) {
+         List<Vector3f> vertices = geometry.visibleByJoint().get(joint);
+         if (vertices != null) {
+            for (Vector3f v : vertices) {
+               bottom = Math.min(bottom, v.y);
+            }
+         }
+      }
+      if (thigh == null || bottom == Float.MAX_VALUE || bottom >= thigh.y) {
+         return p -> true;
+      }
+      float floor = bottom + KNEE_MIN_LEG_FRACTION * (thigh.y - bottom);
+      return p -> p.y < thigh.y && p.y >= floor;
+   }
+
+   private static boolean withinBounds(Vector3f point, List<Vector3f> vertices, float margin) {
+      if (vertices == null || vertices.isEmpty()) {
+         return false;
+      }
+      Vector3f min = new Vector3f(Float.MAX_VALUE);
+      Vector3f max = new Vector3f(-Float.MAX_VALUE);
+      for (Vector3f v : vertices) {
+         min.min(v);
+         max.max(v);
+      }
+      return point.x >= min.x - margin && point.x <= max.x + margin
+         && point.y >= min.y - margin && point.y <= max.y + margin
+         && point.z >= min.z - margin && point.z <= max.z + margin;
+   }
+
+   /**
+    * The joint pivots of a model given as plain tables, by the same rules as the render armature -
+    * for the wheel-animation converter, which samples the model without a converted mesh and must
+    * place its joints exactly where the mesh will rotate them, or the converted clips pull the
+    * limbs off the body. The warnings stay with the render path, which reports them once.
+    *
+    * @param verticesByBone bone index -&gt; that bone's vertices in the converted mesh's space
+    */
+   public static Map<Integer, Vector3f> pivotsOf(String modelId, String[] names, int[] joints, boolean[] mapped,
+                                                 Set<String> hidden, Map<Integer, List<Vector3f>> verticesByBone,
+                                                 Map<Integer, Vector3f> authoredPivots) {
+      List<com.ysmef.compat.model.runtime.YsmBindArmature.BoneGeometry> parts = new ArrayList<>();
+      for (Map.Entry<Integer, List<Vector3f>> entry : verticesByBone.entrySet()) {
+         parts.add(new com.ysmef.compat.model.runtime.YsmBindArmature.BoneGeometry(entry.getKey(), entry.getValue()));
+      }
+      com.ysmef.compat.model.runtime.YsmBindArmature.GeometryInput in =
+         new com.ysmef.compat.model.runtime.YsmBindArmature.GeometryInput(modelId, names, joints, mapped, hidden, parts, authoredPivots);
+      return computePivots(in, collectGeometry(in, message -> {}), message -> {}).byJoint();
+   }
+
+   /**
+    * The authored pivot of each joint's segment root - the first directly mapped bone of that joint
+    * met walking down the hierarchy - in the converted mesh's space.
+    */
+   static Map<Integer, Vector3f> authoredPivotsOf(com.ysmef.compat.model.runtime.YSMRuntimeModel runtime) {
+      Map<Integer, Vector3f> out = new HashMap<>();
+      com.ysmef.compat.model.runtime.YSMRuntimeModel.BoneRt[] bones = runtime.bones;
+      for (int i = 0; i < bones.length; i++) {
+         com.ysmef.compat.model.runtime.YSMRuntimeModel.BoneRt bone = bones[i];
+         if (!bone.mapped || out.containsKey(bone.joint) || hasMappedAncestorOnJoint(bones, i)) {
+            continue;
+         }
+         Vector3f pivot = bone.bindWorld.transformPosition(new Vector3f(bone.px, bone.py, bone.pz));
+         out.put(bone.joint, new Vector3f(pivot.x * runtime.widthScale, pivot.y * runtime.heightScale, pivot.z * runtime.widthScale));
+      }
+      return out;
+   }
+
+   private static boolean hasMappedAncestorOnJoint(com.ysmef.compat.model.runtime.YSMRuntimeModel.BoneRt[] bones, int index) {
+      int joint = bones[index].joint;
+      int depth = 0;
+      for (int b = bones[index].parent; b >= 0 && depth <= bones.length; b = bones[b].parent, depth++) {
+         if (bones[b].mapped && bones[b].joint == joint) {
+            return true;
+         }
+      }
+      return false;
    }
 
    /**
@@ -1206,8 +1387,17 @@ public final class YsmBindArmature {
       Map<Integer, List<Vector3f>> byJoint,
       Map<Integer, List<Vector3f>> byBone,
       Map<Integer, List<Vector3f>> segmentByJoint,
-      com.ysmef.compat.model.runtime.YsmBindArmature.Relaxation relaxation
+      com.ysmef.compat.model.runtime.YsmBindArmature.Relaxation relaxation,
+      Map<Integer, List<Vector3f>> visibleByJoint
    ) {
+      GeometryData(
+         Map<Integer, List<Vector3f>> byJoint,
+         Map<Integer, List<Vector3f>> byBone,
+         Map<Integer, List<Vector3f>> segmentByJoint,
+         com.ysmef.compat.model.runtime.YsmBindArmature.Relaxation relaxation
+      ) {
+         this(byJoint, byBone, segmentByJoint, relaxation, Map.of());
+      }
    }
 
    /**
@@ -1221,8 +1411,19 @@ public final class YsmBindArmature {
       int[] boneJoints,
       boolean[] boneMapped,
       Set<String> hiddenBones,
-      List<com.ysmef.compat.model.runtime.YsmBindArmature.BoneGeometry> parts
+      List<com.ysmef.compat.model.runtime.YsmBindArmature.BoneGeometry> parts,
+      Map<Integer, Vector3f> authoredPivots
    ) {
+      GeometryInput(
+         String modelId,
+         String[] boneNames,
+         int[] boneJoints,
+         boolean[] boneMapped,
+         Set<String> hiddenBones,
+         List<com.ysmef.compat.model.runtime.YsmBindArmature.BoneGeometry> parts
+      ) {
+         this(modelId, boneNames, boneJoints, boneMapped, hiddenBones, parts, Map.of());
+      }
    }
 
    /**
