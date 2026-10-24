@@ -1,4 +1,4 @@
-package com.ysmef.compat.model.runtime;
+package com.ysmef.compat.ysm;
 
 import com.ysmef.compat.testutil.LocalModelFixtures;
 

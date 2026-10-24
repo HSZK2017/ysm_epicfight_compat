@@ -1,4 +1,4 @@
-package com.ysmef.compat.renderer;
+package com.ysmef.compat.gpu;
 
 import com.mojang.blaze3d.systems.RenderSystem;
 import org.lwjgl.opengl.GL11;

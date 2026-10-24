@@ -1,8 +1,9 @@
 package com.ysmef.compat.model.runtime;
 
-import com.ysmef.compat.model.YSMGeoModel;
+import com.ysmef.compat.ysm.YSMGeoModel;
 import com.ysmef.compat.ysm.YsmBinaryReader;
 import com.ysmef.compat.ysm.YsmFileCrypto;
+import com.ysmef.compat.ysm.YsmPhysicsBinding;
 import com.ysmef.compat.ysm.script.Molang;
 import com.ysmef.compat.ysm.script.ScriptAnim;
 import org.joml.Matrix4f;

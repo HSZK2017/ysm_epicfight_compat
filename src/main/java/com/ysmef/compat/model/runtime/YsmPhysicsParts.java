@@ -3,6 +3,7 @@ package com.ysmef.compat.model.runtime;
 import com.ysmef.compat.model.EFMeshJsonWriter;
 import com.ysmef.compat.model.YSMJointMapper;
 import com.ysmef.compat.model.YSMMesh;
+import com.ysmef.compat.ysm.YsmPhysicsBinding;
 import org.joml.Matrix4f;
 import org.joml.Vector3f;
 import yesman.epicfight.api.client.model.MeshPart;

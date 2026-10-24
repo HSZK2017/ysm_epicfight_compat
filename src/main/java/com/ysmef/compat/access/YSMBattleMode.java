@@ -1,4 +1,4 @@
-package com.ysmef.compat.renderer;
+package com.ysmef.compat.access;
 
 import net.minecraft.world.entity.LivingEntity;
 import net.minecraft.world.entity.player.Player;

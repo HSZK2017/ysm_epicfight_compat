@@ -1,4 +1,4 @@
-package com.ysmef.compat.renderer;
+package com.ysmef.compat.access;
 
 import org.junit.jupiter.api.Test;
 
@@ -59,7 +59,7 @@ class YsmVanillaModelIdsTest {
 
     /** The private constant, read without initializing the client-only holder class. */
     private static String[] vanillaPlayerModelIds() throws ReflectiveOperationException {
-        Class<?> access = Class.forName("com.ysmef.compat.renderer.YSMModelAccess", false,
+        Class<?> access = Class.forName("com.ysmef.compat.access.YSMModelAccess", false,
                 YsmVanillaModelIdsTest.class.getClassLoader());
         Field field = access.getDeclaredField("VANILLA_PLAYER_MODEL_IDS");
         field.setAccessible(true);

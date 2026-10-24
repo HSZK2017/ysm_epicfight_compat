@@ -188,7 +188,7 @@ public class YSMMesh extends HumanoidMesh {
                         // EF will later pass its original armature poses to the item layer.
                         // Preserve this draw's model-sized palm positions for that layer;
                         // the bind armature itself is shared between model instances.
-                        com.ysmef.compat.renderer.layer.YsmWeaponPoseBridge.capture(
+                        YsmWeaponPoseBridge.capture(
                                 YSMRuntimeBridge.getCurrentEntity(), armature, poses, bind);
                         armature = bind;
                         poses = bind.getPoseMatrices();
@@ -238,7 +238,7 @@ public class YSMMesh extends HumanoidMesh {
             // The capture flag keeps SkinnedMeshCpuRenderMixin's CPU-skinning
             // hijack (which renders direct-GL, bypassing the catcher) from
             // intercepting this drawPosed when no shader pack is active.
-            if (com.ysmef.compat.realcamera.YsmRealCameraBridge.isCameraCapture(bufferSources)) {
+            if (RenderBridgeRegistry.isCameraCapture(bufferSources)) {
                 if (poses != null && poses.length <= yesman.epicfight.main.EpicFightSharedConstants.MAX_JOINTS) {
                     RenderType captureRenderType = texture != null
                             ? EpicFightRenderTypes.replaceTexture(texture, renderType)

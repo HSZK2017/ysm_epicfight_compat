@@ -1,5 +1,7 @@
 package com.ysmef.compat.model;
 
+import com.ysmef.compat.ysm.YSMGeoModel;
+
 import java.util.HashMap;
 import java.util.Map;
 

@@ -1,8 +1,6 @@
-package com.ysmef.compat.network.message;
+package com.ysmef.compat.network;
 
 import com.ysmef.compat.YSMEpicFightCompat;
-import com.ysmef.compat.network.ModelSyncServer;
-import com.ysmef.compat.network.NetworkHandler;
 import net.minecraft.network.FriendlyByteBuf;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraftforge.network.NetworkEvent;

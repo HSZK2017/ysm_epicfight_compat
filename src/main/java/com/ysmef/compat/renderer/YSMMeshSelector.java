@@ -1,6 +1,8 @@
 package com.ysmef.compat.renderer;
 
 import com.ysmef.compat.YSMEpicFightCompat;
+import com.ysmef.compat.access.YSMBattleMode;
+import com.ysmef.compat.access.YSMModelAccess;
 import com.ysmef.compat.model.YSMMesh;
 import com.ysmef.compat.model.YSMMeshLibrary;
 import com.ysmef.compat.model.runtime.YSMRuntimeBridge;

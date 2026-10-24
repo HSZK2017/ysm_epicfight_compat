@@ -1,8 +1,8 @@
 package com.ysmef.compat.animation;
 
 import com.ysmef.compat.YSMEpicFightCompat;
-import com.ysmef.compat.renderer.YSMModelAccess;
-import com.ysmef.compat.renderer.YsmModelVariableReader;
+import com.ysmef.compat.access.YSMModelAccess;
+import com.ysmef.compat.access.YsmModelVariableReader;
 import com.ysmef.compat.ysm.YsmModelPackage;
 import com.ysmef.compat.ysm.script.Molang;
 import com.ysmef.compat.ysm.script.ScriptAnim;

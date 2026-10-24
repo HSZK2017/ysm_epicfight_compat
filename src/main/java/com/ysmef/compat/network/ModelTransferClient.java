@@ -2,8 +2,6 @@ package com.ysmef.compat.network;
 
 import com.ysmef.compat.YSMEpicFightCompat;
 import com.ysmef.compat.config.YSMCompatConfig;
-import com.ysmef.compat.network.message.C2SModelDownloadPacket;
-import com.ysmef.compat.network.message.C2SModelQueryPacket;
 import com.ysmef.compat.ysm.ModelBlob;
 import com.ysmef.compat.ysm.ServerModelOverlay;
 import com.ysmef.compat.ysm.YsmModelPackage;

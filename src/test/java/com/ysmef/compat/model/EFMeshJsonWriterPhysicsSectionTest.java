@@ -4,7 +4,8 @@ import com.ysmef.compat.testutil.LocalModelFixtures;
 
 import com.google.gson.JsonObject;
 import com.google.gson.JsonParser;
-import com.ysmef.compat.model.runtime.YsmPhysicsBinding;
+import com.ysmef.compat.ysm.YsmPhysicsBinding;
+import com.ysmef.compat.ysm.YSMGeoModel;
 import com.ysmef.compat.ysm.YsmModelPackage;
 import com.ysmef.compat.ysm.script.ScriptAnim;
 import com.ysmef.compat.ysm.script.ScriptJson;
@@ -140,7 +141,7 @@ class EFMeshJsonWriterPhysicsSectionTest {
         YSMGeoModel model = YSMGeoModel.parse(MINI_GEOMETRY);
         assertNotNull(model, "the miniature model must parse");
 
-        Set<String> simulatable = EFMeshJsonWriter.simulatableBoneNames(model);
+        Set<String> simulatable = YSMGeoModel.simulatableBoneNames(model);
 
         assertEquals(Set.of("Torso", "HairRoot", "StrandA"), simulatable);
         assertFalse(simulatable.contains("Locator"), "a locator has nothing to move");
@@ -222,7 +223,7 @@ class EFMeshJsonWriterPhysicsSectionTest {
             assertNotNull(pkg, "model package '" + modelId + "' must load from " + configured);
             assertNotNull(pkg.geometry, "model '" + modelId + "' must have geometry");
 
-            Set<String> simulatable = EFMeshJsonWriter.simulatableBoneNames(pkg.geometry);
+            Set<String> simulatable = YSMGeoModel.simulatableBoneNames(pkg.geometry);
             assertFalse(simulatable.isEmpty(),
                     "a model whose every bone lacks geometry cannot be simulated at all: " + modelId);
 

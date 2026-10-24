@@ -17,6 +17,10 @@ import yesman.epicfight.client.renderer.shader.compute.ComputeShaderSetup;
  *
  * Implementations are registered through {@link RenderBridgeRegistry} in their
  * static initializer (render thread, before any draw can need them).
+ *
+ * The RealCamera vertex-capture check goes through here for the same reason:
+ * the realcamera package reads converted meshes, so the draw path cannot import
+ * it back. Its bridge registers the check at client setup.
  */
 public final class RenderBridgeRegistry {
 
@@ -57,9 +61,19 @@ public final class RenderBridgeRegistry {
                           Armature armature, OpenMatrix4f[] poses);
     }
 
+    /**
+     * Whether a buffer source is RealCamera's vertex catcher (its binding probes and its
+     * first-person body render), whose draws must be written into that buffer instead of
+     * going through a direct-GL path.
+     */
+    public interface CameraCaptureProbe {
+        boolean isCameraCapture(MultiBufferSource bufferSources);
+    }
+
     private static volatile GpuSkinRender gpu;
     private static volatile CpuSkinRender cpu;
     private static volatile IrisSkinRender iris;
+    private static volatile CameraCaptureProbe cameraCapture;
 
     private RenderBridgeRegistry() {}
 
@@ -75,6 +89,10 @@ public final class RenderBridgeRegistry {
         iris = bridge;
     }
 
+    public static void registerCameraCapture(CameraCaptureProbe probe) {
+        cameraCapture = probe;
+    }
+
     public static GpuSkinRender gpu() {
         return gpu;
     }
@@ -85,5 +103,11 @@ public final class RenderBridgeRegistry {
 
     public static IrisSkinRender iris() {
         return iris;
+    }
+
+    /** False when no probe is registered (RealCamera bridge not set up), like a draw RealCamera never sees. */
+    public static boolean isCameraCapture(MultiBufferSource bufferSources) {
+        CameraCaptureProbe probe = cameraCapture;
+        return probe != null && probe.isCameraCapture(bufferSources);
     }
 }

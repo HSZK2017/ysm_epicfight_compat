@@ -1,7 +1,7 @@
 package com.ysmef.compat.renderer;
 
+import com.ysmef.compat.access.YSMBattleMode;
 import com.ysmef.compat.config.YSMCompatConfig;
-import com.ysmef.compat.renderer.YSMBattleMode;
 import net.minecraft.client.player.LocalPlayer;
 import net.minecraftforge.api.distmarker.Dist;
 import net.minecraftforge.api.distmarker.OnlyIn;

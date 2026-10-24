@@ -1,8 +1,8 @@
 package com.ysmef.compat.event;
 
 import com.ysmef.compat.YSMEpicFightCompat;
+import com.ysmef.compat.access.YSMModelAccess;
 import com.ysmef.compat.model.YSMMeshLibrary;
-import com.ysmef.compat.renderer.YSMModelAccess;
 import com.ysmef.compat.renderer.YSMPlayerRenderer;
 import net.minecraft.network.chat.Component;
 import net.minecraft.server.packs.PackType;
@@ -140,6 +140,10 @@ public class YSMCompatClientEvents {
         // Let other mods' appearance takeovers claim a player; this mod steps aside
         // for as long as they do (see LookOwners).
         com.ysmef.compat.compat.LookOwners.registerBuiltIn();
+        // The mesh draw and the runtime compile reach RealCamera only through these hooks. Enqueued
+        // like initApiFunction, so the bridge still loads on the main thread after setup, before
+        // any model can be drawn or compiled.
+        event.enqueueWork(com.ysmef.compat.realcamera.YsmRealCameraBridge::registerModelHooks);
         event.enqueueWork(com.ysmef.compat.realcamera.YsmRealCameraBridge::initApiFunction);
     }
 

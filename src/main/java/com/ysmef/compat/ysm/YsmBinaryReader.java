@@ -41,7 +41,7 @@ public class YsmBinaryReader {
          * the model's physics animation (the bundled default controller plays
          * {@code Hair_Physics} from {@code player.pre_parallel_0}), and that binding is
          * the only naming-independent way to find the physics-driven bones - see
-         * {@link com.ysmef.compat.model.runtime.YsmPhysicsBinding}.
+         * {@link YsmPhysicsBinding}.
          */
         public final Map<String, List<String>> animationControllers = new LinkedHashMap<>();
         /**

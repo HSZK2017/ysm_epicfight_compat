@@ -3,7 +3,7 @@ package com.ysmef.compat.gpu;
 import com.ysmef.compat.YSMEpicFightCompat;
 import com.ysmef.compat.model.YSMMesh;
 import com.ysmef.compat.model.YSMMeshLibrary;
-import com.ysmef.compat.mixin.RenderSystemAccessorMixin;
+import com.ysmef.compat.mixin.accessor.RenderSystemAccessorMixin;
 import com.mojang.blaze3d.platform.GlStateManager;
 import com.mojang.blaze3d.systems.RenderSystem;
 import com.mojang.blaze3d.vertex.BufferUploader;
@@ -603,8 +603,8 @@ public final class YsmGpuRenderPath {
             return false;
         }
 
-        com.ysmef.compat.renderer.GlRenderState.Snapshot glState =
-                com.ysmef.compat.renderer.GlRenderState.capture();
+        GlRenderState.Snapshot glState =
+                GlRenderState.capture();
         RenderSystem.disableCull();
         RenderSystem.enableDepthTest();
         RenderSystem.depthMask(true);
@@ -734,7 +734,7 @@ public final class YsmGpuRenderPath {
             } catch (Throwable ignored) {
             }
             try {
-                com.ysmef.compat.renderer.GlRenderState.restore(glState);
+                GlRenderState.restore(glState);
             } catch (Throwable ignored) {
             }
             if (lightLayerOn) {

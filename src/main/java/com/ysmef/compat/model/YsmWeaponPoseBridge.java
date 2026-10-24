@@ -1,4 +1,4 @@
-package com.ysmef.compat.renderer.layer;
+package com.ysmef.compat.model;
 
 import yesman.epicfight.api.animation.Joint;
 import yesman.epicfight.api.model.Armature;

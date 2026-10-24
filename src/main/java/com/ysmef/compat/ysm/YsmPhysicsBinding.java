@@ -1,4 +1,4 @@
-package com.ysmef.compat.model.runtime;
+package com.ysmef.compat.ysm;
 
 import com.google.gson.JsonArray;
 import com.google.gson.JsonElement;
@@ -19,7 +19,7 @@ import java.util.Map;
  *
  * <h2>Why names are not enough</h2>
  *
- * <p>The classifier in {@link YsmPhysicsChains} guesses from bone names ("hair", "tail",
+ * <p>The classifier in {@link com.ysmef.compat.model.runtime.YsmPhysicsChains} guesses from bone names ("hair", "tail",
  * "qun"), and a name is a guess about someone else's model: it accepts a lock of hair an
  * author posed by hand and misses a strand called {@code FLongRightHair} that the author
  * did wire up. The model already <i>says</i> which bones are physics driven, in the one

@@ -1,4 +1,4 @@
-package com.ysmef.compat.mixin;
+package com.ysmef.compat.mixin.accessor;
 
 import com.mojang.blaze3d.systems.RenderSystem;
 import org.joml.Vector3f;

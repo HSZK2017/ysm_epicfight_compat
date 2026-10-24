@@ -1,4 +1,4 @@
-package com.ysmef.compat.mixin;
+package com.ysmef.compat.mixin.accessor;
 
 import java.util.List;
 import net.minecraft.client.renderer.entity.LivingEntityRenderer;

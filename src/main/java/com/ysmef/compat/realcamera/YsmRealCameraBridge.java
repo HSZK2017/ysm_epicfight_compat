@@ -1,6 +1,7 @@
 package com.ysmef.compat.realcamera;
 
 import com.ysmef.compat.YSMEpicFightCompat;
+import com.ysmef.compat.model.RenderBridgeRegistry;
 import com.ysmef.compat.model.YSMMeshLibrary;
 import com.ysmef.compat.model.runtime.YSMRuntimeModel;
 import net.minecraft.client.renderer.MultiBufferSource;
@@ -294,11 +295,11 @@ public final class YsmRealCameraBridge {
                 return BIND_RESULT_EMPTY;
             }
             // battle mode is served by the probe/capture path (it tracks combat animations)
-            if (com.ysmef.compat.renderer.YSMBattleMode.isBattleMode(player)) {
+            if (com.ysmef.compat.access.YSMBattleMode.isBattleMode(player)) {
                 return BIND_RESULT_EMPTY;
             }
-            com.ysmef.compat.renderer.YSMModelAccess.YSMModelRef modelRef =
-                    com.ysmef.compat.renderer.YSMModelAccess.getCurrentModel(player);
+            com.ysmef.compat.access.YSMModelAccess.YSMModelRef modelRef =
+                    com.ysmef.compat.access.YSMModelAccess.getCurrentModel(player);
             if (modelRef == null) {
                 return BIND_RESULT_EMPTY;
             }
@@ -654,5 +655,24 @@ public final class YsmRealCameraBridge {
      */
     public static boolean isCameraCapture(MultiBufferSource bufferSources) {
         return VERTEX_CATCHER_CLASS != null && VERTEX_CATCHER_CLASS.isInstance(bufferSources);
+    }
+
+    // ------------------------------------------------------------------
+    // Hooks into the model layer
+    // ------------------------------------------------------------------
+
+    /**
+     * Hand the model layer the two RealCamera calls it makes: the vertex-catcher check while
+     * drawing, and the bind-target registration when a runtime model compiles.
+     *
+     * <p>This package reads converted meshes and compiled runtime models, so those packages
+     * cannot call into it; they call through these hooks instead (the inversion the skinning
+     * paths use with {@link RenderBridgeRegistry}). Registered whether or not RealCamera is
+     * installed: without it both hooks are the same no-ops the direct calls were. Must run at
+     * client setup, before the first model is drawn or compiled.
+     */
+    public static void registerModelHooks() {
+        RenderBridgeRegistry.registerCameraCapture(YsmRealCameraBridge::isCameraCapture);
+        YSMRuntimeModel.setCameraTargetListener(YsmRealCameraBridge::onRuntimeModelLoaded);
     }
 }

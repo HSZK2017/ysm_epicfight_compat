@@ -2,6 +2,7 @@ package com.ysmef.compat.model;
 
 import com.google.gson.JsonObject;
 import com.ysmef.compat.YSMEpicFightCompat;
+import com.ysmef.compat.ysm.YSMGeoModel;
 import com.ysmef.compat.ysm.YsmModelPackage;
 import com.ysmef.compat.ysm.script.ScriptAnim;
 import org.joml.Matrix4f;

@@ -29,6 +29,7 @@
 |---|---|
 | `YsmModelPackage` | 统一入口：按 modelId 加载目录包或二进制包，返回几何 + 贴图 + 属性 + 脚本动画 (`ScriptAnim`)；modelId 与包内路径均有穿越/符号链接防护，源文件大小受上限保护 |
 | `YsmBinaryReader` | 二进制格式反序列化：`format` 版本链 (legacy V1/V15、modern 16+)，几何段、贴图表、动画；字节序 LE，VarInt LEB128 |
+| `YSMGeoModel` | Bedrock 几何解析：cube 8 顶点、6 面（box UV / per-face UV）、镜像、膨胀、cube 枢轴旋转；骨骼层级、绑定变换链 |
 | `YsmFileCrypto` | `.ysm` 解密管线：XChaCha20 解密 → MT19937 白化 → 魔改 zstd 块头洗牌 → 标准 zstd 解压 |
 | `ScriptJson` / `ScriptAnim` / `Molang` | 脚本动画解析与编译；Molang 求值器（查询/变量整数 ID 内联、零分配函数调用、常量折叠，见性能节） |
 
@@ -36,7 +37,6 @@
 
 | 类 | 职责 |
 |---|---|
-| `YSMGeoModel` | Bedrock 几何解析：cube 8 顶点、6 面（box UV / per-face UV）、镜像、膨胀、cube 枢轴旋转；骨骼层级、绑定变换链 |
 | `EFMeshJsonWriter` | 生成 EF animmodels JSON + 运行时 JSON。骨骼级部件 (`y/<boneName>`)、预三角化（每四边形 6 角点）匹配 EF 的三角绘制约定；顶点焊接、关节映射、宽高缩放 |
 | `YSMJointMapper` | YSM 骨骼名 → EF biped 关节 ID 映射 (Root=0..Elbow_L=19) |
 | `YSMMesh` | EF `HumanoidMesh` 子类：贴图替换、运行时模型 ID、按部件序号的运行时变换注入（O(1) 数组访问） |
@@ -93,10 +93,10 @@
 |---|---|
 | `YSMPlayerRenderer` | 补丁玩家渲染器 (`PHumanoidRenderer`)，LOWEST 优先级注册；条件盔甲/头/鞘翅层 |
 | `YSMMeshSelector` | 网格选择：`YSMModelAccess` 读当前模型 → `YSMMeshLibrary` 查找 → 设置运行时模型 ID + 当前玩家 |
-| `YSMModelAccess` | 模型选择解析：集成服务器 NBT → 模型同步通道 → 客户端 capability NBT（20 tick 缓存） |
-| `YSMBattleMode` | 战斗模式判定：`PlayerPatch.isEpicFightMode()` |
+| `YSMModelAccess`（`access` 包） | 模型选择解析：集成服务器 NBT → 模型同步通道 → 客户端 capability NBT（20 tick 缓存） |
+| `YSMBattleMode`（`access` 包） | 战斗模式判定：`PlayerPatch.isEpicFightMode()` |
 | `YSMRenderHook` | `RenderLivingEvent.Pre` HIGHEST：EF 接管时取消事件 + 用原版渲染器（含 `PatchedItemInHandLayer`）绘制臂架模型，恢复武器渲染 |
-| `YsmItemLayers` / `YsmAnchoredItemLayer` / `YsmWeaponPoseBridge` | 每次图层遍历前，`YsmItemLayers` 找出玩家渲染器中绘制手持物品的图层并**包装**（不替换）：注册在原版手持物品图层（含子类）下的图层、EF `PatchedItemInHandLayer` 及其子类、以及配置 `extraWeaponLayerClasses` 列出的类（含子类）；无人修补的手持物品图层子类补上 EF 默认图层。包装层 `YsmAnchoredItemLayer` 在同一玩家渲染作用域中，用网格绘制时复制的 YSM 手部/工具关节姿势替换对应数组项后，调用原图层绘制。按关节名映射，双手适用；其他关节与武器专属修正仍由原图层与 EF 处理 |
+| `YsmItemLayers` / `YsmAnchoredItemLayer` / `YsmWeaponPoseBridge`（`model` 包） | 每次图层遍历前，`YsmItemLayers` 找出玩家渲染器中绘制手持物品的图层并**包装**（不替换）：注册在原版手持物品图层（含子类）下的图层、EF `PatchedItemInHandLayer` 及其子类、以及配置 `extraWeaponLayerClasses` 列出的类（含子类）；无人修补的手持物品图层子类补上 EF 默认图层。包装层 `YsmAnchoredItemLayer` 在同一玩家渲染作用域中，用网格绘制时复制的 YSM 手部/工具关节姿势替换对应数组项后，调用原图层绘制。按关节名映射，双手适用；其他关节与武器专属修正仍由原图层与 EF 处理 |
 
 ### 事件与 Mixin
 

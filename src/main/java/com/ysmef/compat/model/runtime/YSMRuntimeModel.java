@@ -5,11 +5,12 @@ import com.google.gson.JsonElement;
 import com.google.gson.JsonObject;
 import com.google.gson.JsonParser;
 import com.ysmef.compat.YSMEpicFightCompat;
+import com.ysmef.compat.access.YsmModelVariableReader;
 import com.ysmef.compat.animation.YsmModelVariableState;
 import com.ysmef.compat.model.EFMeshJsonWriter;
 import com.ysmef.compat.model.YSMMesh;
 import com.ysmef.compat.model.YSMMeshLibrary;
-import com.ysmef.compat.renderer.YsmModelVariableReader;
+import com.ysmef.compat.ysm.YsmPhysicsBinding;
 import com.ysmef.compat.ysm.script.Molang;
 import com.ysmef.compat.ysm.script.ScriptAnim;
 import com.ysmef.compat.ysm.script.ScriptJson;
@@ -1109,6 +1110,18 @@ public final class YSMRuntimeModel {
     private static final java.util.concurrent.atomic.AtomicInteger RELOAD_GENERATION = new java.util.concurrent.atomic.AtomicInteger();
 
     /**
+     * Told about every compiled model that carries a camera target (the RealCamera bridge
+     * registers its bind target from it). A listener rather than a call: the realcamera package
+     * reads compiled models, so this package cannot import it back. Set at client setup, before
+     * any model compiles; null (nobody listening) until then.
+     */
+    private static volatile java.util.function.BiConsumer<String, CameraTarget> cameraTargetListener;
+
+    public static void setCameraTargetListener(java.util.function.BiConsumer<String, CameraTarget> listener) {
+        cameraTargetListener = listener;
+    }
+
+    /**
      * Get the compiled runtime model for a YSM model id, or null if unavailable.
      *
      * No per-call disk stat: staleness is handled explicitly by the caller.
@@ -1351,8 +1364,9 @@ public final class YSMRuntimeModel {
         model.staticQueryNames = collectStaticQueryNames(root);
         model.wheelAnims = compileWheelAnims(root);
         model.accessoryBones = accessoryBonesOf(bones);
-        if (cameraTarget != null) {
-            com.ysmef.compat.realcamera.YsmRealCameraBridge.onRuntimeModelLoaded(modelId, cameraTarget);
+        java.util.function.BiConsumer<String, CameraTarget> listener = cameraTargetListener;
+        if (cameraTarget != null && listener != null) {
+            listener.accept(modelId, cameraTarget);
         }
         return model;
     }

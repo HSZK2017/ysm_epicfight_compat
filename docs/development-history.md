@@ -10,6 +10,8 @@ This archive preserves the original detailed notes, including findings revised l
 
 - 拆开头部接触判定与物理部件构建的双向依赖，共用独立的几何测量工具；移除从未接入渲染的粒子布料求解器及四个无效配置项。
 - Removed the dependency cycle between head-contact classification and physics-part construction. Deleted the unused particle-cloth solver and its four inactive settings.
+- 拆除主源码的包依赖大环（原先 13 个包互相可达），行为不变：战斗模式、模型选择与模型变量查询从 `renderer` 移入新的 `access` 包；`YSMGeoModel` 与 `YsmPhysicsBinding` 移入 `ysm`，`simulatableBoneNames` 随几何类移动；`GlRenderState` 移入 `gpu`，`YsmWeaponPoseBridge` 移入 `model`；数据包并入 `network`；两个 accessor mixin 移入 `mixin.accessor`；网格绘制与运行时编译改经 `RenderBridgeRegistry`/`YSMRuntimeModel` 上由 RealCamera 桥在客户端初始化时注册的回调调用该桥。新增 `PackageLayeringContractTest` 按层检查依赖；剩余的 10 条 `model` → `model.runtime` 反向边冻结在测试白名单中，只减不增。
+- Broke the main sources' package dependency cycle (thirteen packages were mutually reachable), with no behavior change: the battle-mode, model-selection and model-variable queries moved from `renderer` into a new `access` package; `YSMGeoModel` and `YsmPhysicsBinding` moved into `ysm`, with `simulatableBoneNames` following the geometry class; `GlRenderState` moved into `gpu` and `YsmWeaponPoseBridge` into `model`; the packets joined `network`; the two accessor mixins moved into `mixin.accessor`; the mesh draw and the runtime compile now reach the RealCamera bridge through hooks on `RenderBridgeRegistry`/`YSMRuntimeModel` that the bridge registers at client setup. The new `PackageLayeringContractTest` checks dependencies layer by layer; the remaining ten `model` → `model.runtime` back edges are frozen in its allowlist, which may only shrink.
 
 ## v1.10.0 — 2026-10-09
 

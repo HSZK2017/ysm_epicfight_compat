@@ -40,16 +40,36 @@ flowchart LR
 |---|---|---|
 | Mod startup and events | [`YSMEpicFightCompat`](../src/main/java/com/ysmef/compat/YSMEpicFightCompat.java), [`YSMCompatClientEvents`](../src/main/java/com/ysmef/compat/event/YSMCompatClientEvents.java), [`YSMReloadTrigger`](../src/main/java/com/ysmef/compat/event/YSMReloadTrigger.java): register configuration, networking, resource packs, render bridges, and lifecycle events | Model parsing, GL details, persistence formats |
 | Forks and external APIs | [`YsmFork`](../src/main/java/com/ysmef/compat/ysm/YsmFork.java), `YsmClasses`, `mixin`, `compat`: identify the distribution and isolate differences between YSM, EF, and other mods | Scattering fork checks across geometry conversion, animation rules, and shaders |
-| Input and conversion | `ysm` parses packages and scripts; [`YSMGeoModel`](../src/main/java/com/ysmef/compat/model/YSMGeoModel.java), [`EFMeshJsonWriter`](../src/main/java/com/ysmef/compat/model/EFMeshJsonWriter.java), and `YSMJointMapper` generate EF mesh and runtime JSON | Accessing client entities or network connections, creating GL objects |
+| Input and conversion | `ysm` parses packages and scripts and owns the geometry [`YSMGeoModel`](../src/main/java/com/ysmef/compat/ysm/YSMGeoModel.java) and the physics declaration [`YsmPhysicsBinding`](../src/main/java/com/ysmef/compat/ysm/YsmPhysicsBinding.java); [`EFMeshJsonWriter`](../src/main/java/com/ysmef/compat/model/EFMeshJsonWriter.java), and `YSMJointMapper` generate EF mesh and runtime JSON | Accessing client entities or network connections, creating GL objects |
 | Model coordination | [`YSMMeshLibrary`](../src/main/java/com/ysmef/compat/model/YSMMeshLibrary.java): schedules cache restoration, registration, warm-up, LRU, and invalidation per model; [`YsmModelConverter`](../src/main/java/com/ysmef/compat/model/YsmModelConverter.java) converts a single model and returns the result | New parsing formats, script semantics, texture decoding algorithms; the library is still a central point and should keep shrinking |
 | Resource ownership | [`ManifestStore`](../src/main/java/com/ysmef/compat/model/ManifestStore.java) owns the manifest; [`GeneratedModelCache`](../src/main/java/com/ysmef/compat/model/GeneratedModelCache.java) validates and cleans generated output; [`TextureStore`](../src/main/java/com/ysmef/compat/model/TextureStore.java) owns texture registration, caching, and upload; [`TextureDecoder`](../src/main/java/com/ysmef/compat/model/TextureDecoder.java) decodes on the CPU; [`MeshReleaseQueue`](../src/main/java/com/ysmef/compat/model/MeshReleaseQueue.java) owns deferred release of evicted meshes | Creating a "second source of truth" for the same resource in another class |
 | Runtime animation | `model.runtime` compiles scripts, evaluates them per entity, and handles bones and secondary motion; [`AnimatorEvalInputs`](../src/main/java/com/ysmef/compat/model/runtime/AnimatorEvalInputs.java) captures evaluation inputs; [`YSMRuntimeBridge`](../src/main/java/com/ysmef/compat/model/runtime/YSMRuntimeBridge.java) connects to the draw context | Decrypting model packages, changing the network protocol, directly owning the texture manager |
 | Drawing | [`YSMMesh`](../src/main/java/com/ysmef/compat/model/YSMMesh.java) chooses the path; `gpu` and `cpu` implement resources and drawing; [`RenderBridgeRegistry`](../src/main/java/com/ysmef/compat/model/RenderBridgeRegistry.java) and `MeshReleaser` invert the dependency | Writing back to the model cache or manifest from a rendering path |
-| Model selection and sync | `network` handles the handshake and broadcasts; [`YSMModelAccess`](../src/main/java/com/ysmef/compat/renderer/YSMModelAccess.java) resolves player selections; `renderer` decides whether to take over and keeps the previous renderer | Reading or writing GL or EF render registries directly from the network thread |
+| Model selection and sync | `network` handles the handshake and broadcasts; the `access` package answers per-entity state queries: [`YSMModelAccess`](../src/main/java/com/ysmef/compat/access/YSMModelAccess.java) resolves player selections, `YSMBattleMode` checks battle mode, and `YsmModelVariableReader` reads model variables; `renderer` decides whether to take over and keeps the previous renderer | Reading or writing GL or EF render registries directly from the network thread |
 
-### Existing dependency exceptions
+### Package layers and remaining exceptions
 
-The package names do not yet form a strict layered architecture: `ysm.YsmModelPackage` uses `model.YSMGeoModel`, `model` and `model.runtime` reference each other, and the runtime bridge also reads `renderer.YSMBattleMode`. The package names alone therefore **cannot** be used to claim the code is acyclic. A new cross-package dependency should first establish who owns the data and interface; do not add more reverse references. When splitting packages, move the stable data types first, then the callers, keeping every step compilable. `RenderBridgeRegistry`/`MeshReleaser` already separate `model` from direct imports of `gpu` and `cpu`; keep that boundary when extending drawing paths.
+Packages are layered from low to high as listed below, and a package may only use packages in lower layers. [`PackageLayeringContractTest`](../src/test/java/com/ysmef/compat/contract/PackageLayeringContractTest.java) checks the rule from source: imports and fully qualified names in code count as dependencies; comments (including `{@link}`) and string literals do not. A new package must first be placed in the test's `LAYERS`.
+
+| Layer | Packages |
+|---|---|
+| 0 | Root package (the entry class's `LOGGER`/`MODID`, `SystemFlags`, `YsmDiag`) |
+| 1 | `config`, `env`, `input`, `compat`, `mixin.accessor` |
+| 2–3 | `ysm.script` → `ysm` |
+| 4 | `network` (packets and their handlers share one package) |
+| 5 | `access` (per-entity state queries: battle mode, model selection, model variables) |
+| 6 | `animation` |
+| 7–8 | `model` → `model.runtime` |
+| 9–10 | `gpu`, `realcamera`, `renderer.layer` → `cpu` |
+| 11–12 | `renderer`, `gui` → `eftlm` |
+| 13 | `event`, `mixin`, `mixin.eftlm` |
+
+Two deliberate exceptions:
+
+- The entry class `YSMEpicFightCompat` is the composition root and may wire any package at startup; other packages may still use its `LOGGER` and `MODID`.
+- Ten class-level back edges from `model` into `model.runtime` remain, frozen in the test's `KNOWN_BACK_EDGES`: conversion borrows runtime rules (default-hidden bones, shared joint pivots), `YSMMesh` rebinds through the runtime armature, and `YSMMeshLibrary` invalidates runtime caches directly. The list only shrinks: once an edge is removed, the test requires its entry to be deleted too.
+
+A new cross-package dependency should first establish who owns the data and the interface, and the interface belongs on the side being depended on. When a lower layer has to notify a higher one, reuse the existing inversions: `RenderBridgeRegistry`/`MeshReleaser` separate `model` from `gpu` and `cpu`; RealCamera's vertex-capture check and camera-target registration go through `RenderBridgeRegistry.registerCameraCapture` and `YSMRuntimeModel.setCameraTargetListener`, registered by `YsmRealCameraBridge.registerModelHooks` at client setup. When splitting packages, move the stable data types first, then the callers, keeping every step compilable.
 
 ## 3. Model state machine and cache contract
 
@@ -174,7 +194,7 @@ These are goals for lowering the cost of future changes, **not a requirement for
 1. **Fix the contracts first, then split classes.** Establish small, stable data contracts for model load results, cache entries, and render resource handles; keep the external `YSMMeshLibrary` entry points so all callers do not have to change at once.
 2. **Keep shrinking `YSMMeshLibrary`.** Output validation and cleanup have moved to `GeneratedModelCache`, and single-model conversion to `YsmModelConverter`; LRU data and eviction selection now belong to `YsmModelResidency`, and lazy conversion and full generation share the `YsmModelManifestEntry` encoding. The library keeps the load state machine, render-thread registration, and actual resource release; it can be split further into background cache restoration and render-thread merge stages.
 3. **Keep separating the disk and GL stages of `TextureStore`.** Image decoding has moved to `TextureDecoder`; file layout/caching and TextureManager registration remain in `TextureStore`. Further splits must preserve the token, `NativeImage` handoff, and deferred release semantics.
-4. **Tighten runtime dependencies.** Input capture for `YSMPlayerAnimator` has moved to `AnimatorEvalInputs`; next, pure evaluation and existing reverse references such as `model.runtime -> renderer` should gradually become explicit inputs. Physics rules should first be divided between data and solver, not accumulate exceptions by model name.
+4. **Tighten runtime dependencies.** Input capture for `YSMPlayerAnimator` has moved to `AnimatorEvalInputs`; next, pure evaluation should become explicit inputs, and the `model` → `model.runtime` back edges frozen in `PackageLayeringContractTest` should be removed. Physics rules should first be divided between data and solver, not accumulate exceptions by model name.
 5. **Leave replaceable entry points in the compatibility layer.** Keep fork detection, Mixin targets, reflection APIs, and their tests in the same change; for a new fork, establish evidence and a failure fallback first, then connect it to the core paths.
 
 Each step is complete when callers no longer need to know about the extracted internal state, cache invalidation and release order are unchanged, and all three kinds of tests (unit, signature contract, the necessary in-game matrix) have results. Do not move every class at once just to tidy up the directory structure.

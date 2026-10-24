@@ -1,13 +1,13 @@
 package com.ysmef.compat.event;
 
 import com.ysmef.compat.YSMEpicFightCompat;
+import com.ysmef.compat.access.YSMBattleMode;
+import com.ysmef.compat.access.YSMModelAccess;
+import com.ysmef.compat.access.YsmWheelAnimationState;
 import com.ysmef.compat.animation.YsmActiveWheels;
 import com.ysmef.compat.animation.YsmModelVariableState;
 import com.ysmef.compat.model.YsmExtraAnimationLibrary;
 import com.ysmef.compat.model.runtime.YsmBindArmature;
-import com.ysmef.compat.renderer.YSMBattleMode;
-import com.ysmef.compat.renderer.YSMModelAccess;
-import com.ysmef.compat.renderer.YsmWheelAnimationState;
 import net.minecraft.client.Minecraft;
 import net.minecraft.world.entity.player.Player;
 import net.minecraftforge.api.distmarker.Dist;

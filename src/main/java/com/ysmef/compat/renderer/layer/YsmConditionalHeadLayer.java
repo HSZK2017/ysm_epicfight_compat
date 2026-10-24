@@ -1,7 +1,7 @@
 package com.ysmef.compat.renderer.layer;
 
 import com.mojang.blaze3d.vertex.PoseStack;
-import com.ysmef.compat.renderer.YSMModelAccess;
+import com.ysmef.compat.access.YSMModelAccess;
 import net.minecraft.client.model.EntityModel;
 import net.minecraft.client.model.HeadedModel;
 import net.minecraft.client.renderer.MultiBufferSource;

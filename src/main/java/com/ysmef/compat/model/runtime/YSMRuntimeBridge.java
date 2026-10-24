@@ -1,8 +1,8 @@
 package com.ysmef.compat.model.runtime;
 
+import com.ysmef.compat.access.YSMBattleMode;
 import com.ysmef.compat.model.EFMeshJsonWriter;
 import com.ysmef.compat.model.YSMMesh;
-import com.ysmef.compat.renderer.YSMBattleMode;
 import net.minecraft.client.Minecraft;
 import net.minecraft.world.entity.LivingEntity;
 import net.minecraft.world.entity.player.Player;

@@ -1,8 +1,6 @@
 package com.ysmef.compat.network;
 
 import com.ysmef.compat.YSMEpicFightCompat;
-import com.ysmef.compat.network.message.S2CSetModelAndTexturePacket;
-import com.ysmef.compat.network.message.S2CVersionCheckPacket;
 import net.minecraft.server.MinecraftServer;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraftforge.event.TickEvent;

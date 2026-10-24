@@ -29,6 +29,7 @@ The performance figures and in-game verification records here come from the orig
 |---|---|
 | `YsmModelPackage` | Single entry point: loads a directory or binary package by modelId and returns geometry + textures + properties + script animations (`ScriptAnim`); both the modelId and paths inside the package are guarded against traversal and symlinks, and source file size is capped |
 | `YsmBinaryReader` | Binary format deserialization: the `format` version chain (legacy V1/V15, modern 16+), geometry sections, texture table, animations; little-endian, VarInt LEB128 |
+| `YSMGeoModel` | Bedrock geometry parsing: 8 vertices and 6 faces per cube (box UV / per-face UV), mirroring, inflation, cube pivot rotation; bone hierarchy and bind transform chain |
 | `YsmFileCrypto` | `.ysm` decryption pipeline: XChaCha20 decryption → MT19937 whitening → modified zstd block-header shuffle → standard zstd decompression |
 | `ScriptJson` / `ScriptAnim` / `Molang` | Script animation parsing and compilation; Molang evaluator (inlined integer IDs for queries/variables, zero-allocation function calls, constant folding; see the performance section) |
 
@@ -36,7 +37,6 @@ The performance figures and in-game verification records here come from the orig
 
 | Class | Responsibility |
 |---|---|
-| `YSMGeoModel` | Bedrock geometry parsing: 8 vertices and 6 faces per cube (box UV / per-face UV), mirroring, inflation, cube pivot rotation; bone hierarchy and bind transform chain |
 | `EFMeshJsonWriter` | Generates EF animmodels JSON + runtime JSON. Bone-level parts (`y/<boneName>`), pre-triangulation (6 corners per quad) to match EF's triangle drawing convention; vertex welding, joint mapping, width/height scaling |
 | `YSMJointMapper` | Maps YSM bone names → EF biped joint IDs (Root=0..Elbow_L=19) |
 | `YSMMesh` | EF `HumanoidMesh` subclass: texture replacement, runtime model ID, runtime transform injection by part index (O(1) array access) |
@@ -93,10 +93,10 @@ The performance figures and in-game verification records here come from the orig
 |---|---|
 | `YSMPlayerRenderer` | Patched player renderer (`PHumanoidRenderer`), registered at LOWEST priority; conditional armor/head/elytra layers |
 | `YSMMeshSelector` | Mesh selection: `YSMModelAccess` reads the current model → `YSMMeshLibrary` lookup → sets the runtime model ID + current player |
-| `YSMModelAccess` | Model selection resolution: integrated server NBT → model sync channel → client capability NBT (20-tick cache) |
-| `YSMBattleMode` | Combat mode check: `PlayerPatch.isEpicFightMode()` |
+| `YSMModelAccess` (`access` package) | Model selection resolution: integrated server NBT → model sync channel → client capability NBT (20-tick cache) |
+| `YSMBattleMode` (`access` package) | Combat mode check: `PlayerPatch.isEpicFightMode()` |
 | `YSMRenderHook` | `RenderLivingEvent.Pre` at HIGHEST: when EF takes over, cancels the event and draws the armature model with the vanilla renderer (including `PatchedItemInHandLayer`), restoring weapon rendering |
-| `YsmItemLayers` / `YsmAnchoredItemLayer` / `YsmWeaponPoseBridge` | Before every layer pass, `YsmItemLayers` finds the player renderer's held-item layers and **wraps** them (never replaces them): layers registered for a vanilla held-item layer (or subclass), EF's `PatchedItemInHandLayer` and its subclasses, and classes listed in `extraWeaponLayerClasses` (subclasses included); held-item layer subclasses nobody patched get EF's default layer first. The `YsmAnchoredItemLayer` wrapper replaces the corresponding pose entries with the YSM hand/tool joint poses copied during mesh drawing, within the same player render scope, then lets the original layer draw. Mapped by joint name, for both hands; other joints and weapon-specific corrections are still handled by the original layer and EF |
+| `YsmItemLayers` / `YsmAnchoredItemLayer` / `YsmWeaponPoseBridge` (`model` package) | Before every layer pass, `YsmItemLayers` finds the player renderer's held-item layers and **wraps** them (never replaces them): layers registered for a vanilla held-item layer (or subclass), EF's `PatchedItemInHandLayer` and its subclasses, and classes listed in `extraWeaponLayerClasses` (subclasses included); held-item layer subclasses nobody patched get EF's default layer first. The `YsmAnchoredItemLayer` wrapper replaces the corresponding pose entries with the YSM hand/tool joint poses copied during mesh drawing, within the same player render scope, then lets the original layer draw. Mapped by joint name, for both hands; other joints and weapon-specific corrections are still handled by the original layer and EF |
 
 ### Events and Mixins
 

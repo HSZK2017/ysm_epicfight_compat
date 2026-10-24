@@ -71,7 +71,7 @@ public class YSMRenderHook {
         // YSM must keep rendering its own GEO model; taking over there makes
         // the converted EF mesh and YSM's renderer fight over the same entity
         // (models with many animated variants, e.g. Wither2.3, visibly overlap).
-        if (!com.ysmef.compat.renderer.YSMBattleMode.isBattleMode(player)) {
+        if (!com.ysmef.compat.access.YSMBattleMode.isBattleMode(player)) {
             return;
         }
         if (!(event.getRenderer() instanceof PlayerRenderer)) {

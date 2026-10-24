@@ -1,14 +1,15 @@
 package com.ysmef.compat.renderer;
 
+import com.ysmef.compat.access.YSMBattleMode;
 import com.ysmef.compat.model.YSMMesh;
 import com.ysmef.compat.model.YSMMeshLibrary;
-import com.ysmef.compat.mixin.LivingEntityRendererLayersMixin;
+import com.ysmef.compat.mixin.accessor.LivingEntityRendererLayersMixin;
 import com.ysmef.compat.renderer.layer.YsmConditionalArmorLayer;
 import com.ysmef.compat.renderer.layer.YsmConditionalElytraLayer;
 import com.ysmef.compat.renderer.layer.YsmConditionalHeadLayer;
 import com.ysmef.compat.renderer.layer.YsmAnchoredItemLayer;
 import com.ysmef.compat.renderer.layer.YsmItemLayers;
-import com.ysmef.compat.renderer.layer.YsmWeaponPoseBridge;
+import com.ysmef.compat.model.YsmWeaponPoseBridge;
 import com.mojang.blaze3d.vertex.PoseStack;
 import net.minecraft.client.model.PlayerModel;
 import net.minecraft.client.player.AbstractClientPlayer;

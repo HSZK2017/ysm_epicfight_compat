@@ -243,7 +243,7 @@ class ImplementationPathAcceptanceTest {
                 "com/ysmef/compat/model/runtime/YsmSecondOrder.java",
                 "com/ysmef/compat/model/runtime/YsmPhysicsTuning.java",
                 "com/ysmef/compat/model/runtime/YsmBodyColliders.java",
-                "com/ysmef/compat/model/runtime/YsmPhysicsBinding.java",
+                "com/ysmef/compat/ysm/YsmPhysicsBinding.java",
         };
         StringBuilder offenders = new StringBuilder();
         for (String file : pure) {

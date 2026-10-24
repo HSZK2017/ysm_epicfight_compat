@@ -1,5 +1,7 @@
 package com.ysmef.compat.model;
 
+import com.ysmef.compat.ysm.YSMGeoModel;
+
 import org.joml.Matrix4f;
 import org.joml.Vector3f;
 

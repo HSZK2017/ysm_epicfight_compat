@@ -1,4 +1,4 @@
-package com.ysmef.compat.renderer.layer;
+package com.ysmef.compat.model;
 
 import org.junit.jupiter.api.Test;
 import yesman.epicfight.api.animation.Joint;

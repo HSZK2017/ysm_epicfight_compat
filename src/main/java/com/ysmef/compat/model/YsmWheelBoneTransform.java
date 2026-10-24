@@ -1,5 +1,7 @@
 package com.ysmef.compat.model;
 
+import com.ysmef.compat.ysm.YSMGeoModel;
+
 import org.joml.Matrix4f;
 
 /** Applies one sampled YSM bone transform in the same order as YSM's renderer. */

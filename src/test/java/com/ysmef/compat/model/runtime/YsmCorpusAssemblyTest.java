@@ -1,6 +1,6 @@
 package com.ysmef.compat.model.runtime;
 
-import com.ysmef.compat.model.YSMGeoModel;
+import com.ysmef.compat.ysm.YSMGeoModel;
 import com.ysmef.compat.ysm.YsmBinaryReader;
 import com.ysmef.compat.ysm.YsmFileCrypto;
 import org.junit.jupiter.api.Test;

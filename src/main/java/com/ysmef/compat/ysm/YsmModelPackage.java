@@ -4,7 +4,6 @@ import com.google.gson.JsonArray;
 import com.google.gson.JsonElement;
 import com.google.gson.JsonObject;
 import com.google.gson.JsonParser;
-import com.ysmef.compat.model.YSMGeoModel;
 
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
@@ -279,7 +278,7 @@ public final class YsmModelPackage {
      * (the bundled default controller plays {@code Hair_Physics} from
      * {@code player.pre_parallel_0}), which is how the physics-driven bones are found
      * without guessing from their names - see
-     * {@link com.ysmef.compat.model.runtime.YsmPhysicsBinding}.
+     * {@link YsmPhysicsBinding}.
      */
     public final Map<String, List<String>> animationControllers;
     /**
@@ -524,12 +523,12 @@ public final class YsmModelPackage {
                                             long contentFingerprint) {
         Map<String, com.ysmef.compat.ysm.script.ScriptAnim> scriptAnims = new LinkedHashMap<>();
         BuiltinControllers builtin = builtinControllers();
-        com.ysmef.compat.model.runtime.YsmPhysicsBinding.Selection physics =
-                com.ysmef.compat.model.runtime.YsmPhysicsBinding.select(
-                        com.ysmef.compat.model.runtime.YsmPhysicsBinding.Sources.of(
+        YsmPhysicsBinding.Selection physics =
+                YsmPhysicsBinding.select(
+                        YsmPhysicsBinding.Sources.of(
                                 animationControllers, allScriptAnims,
                                 builtin.controllers(), builtin.animations(),
-                                com.ysmef.compat.model.EFMeshJsonWriter.simulatableBoneNames(geometry)));
+                                YSMGeoModel.simulatableBoneNames(geometry)));
         String physicsAnimation = physics.animation();
         // A physics animation inherited from the built-in set is not among this package's
         // own files, and the runtime still has to evaluate it: carry the definition along.

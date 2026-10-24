@@ -1,13 +1,6 @@
 package com.ysmef.compat.network;
 
 import com.ysmef.compat.YSMEpicFightCompat;
-import com.ysmef.compat.network.message.C2SModelDownloadPacket;
-import com.ysmef.compat.network.message.C2SModelQueryPacket;
-import com.ysmef.compat.network.message.C2SVersionCheckPacket;
-import com.ysmef.compat.network.message.S2CModelChunkPacket;
-import com.ysmef.compat.network.message.S2CModelInfoPacket;
-import com.ysmef.compat.network.message.S2CSetModelAndTexturePacket;
-import com.ysmef.compat.network.message.S2CVersionCheckPacket;
 import io.netty.util.AttributeKey;
 import net.minecraft.network.Connection;
 import net.minecraft.resources.ResourceLocation;

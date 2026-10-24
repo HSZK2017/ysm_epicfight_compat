@@ -1,9 +1,9 @@
 package com.ysmef.compat.event;
 
 import com.ysmef.compat.YSMEpicFightCompat;
+import com.ysmef.compat.access.YSMModelAccess;
 import com.ysmef.compat.model.YSMMeshLibrary;
 import com.ysmef.compat.network.ModelSyncClient;
-import com.ysmef.compat.renderer.YSMModelAccess;
 import net.minecraft.client.Minecraft;
 import net.minecraftforge.api.distmarker.Dist;
 import net.minecraftforge.client.event.ClientPlayerNetworkEvent;
@@ -56,7 +56,7 @@ public class YSMReloadTrigger {
         com.ysmef.compat.network.ModelTransferClient.clear();
         YsmWheelPlayback.clear();
         com.ysmef.compat.renderer.YSMMeshSelector.clear();
-        com.ysmef.compat.renderer.YsmWheelAnimationState.invalidate();
+        com.ysmef.compat.access.YsmWheelAnimationState.invalidate();
         // Per-player look ownership and hidden episodes belong to the connection
         // that is ending; a stale "someone else owns this look" would silently
         // suppress this mod for that player in the next world.

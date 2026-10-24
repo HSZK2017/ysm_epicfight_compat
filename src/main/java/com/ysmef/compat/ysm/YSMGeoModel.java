@@ -1,4 +1,4 @@
-package com.ysmef.compat.model;
+package com.ysmef.compat.ysm;
 
 import com.google.gson.JsonArray;
 import com.google.gson.JsonElement;
@@ -401,6 +401,45 @@ public class YSMGeoModel {
         }
         JsonArray arr = json.getAsJsonArray(key);
         return new float[]{arr.get(0).getAsFloat(), arr.get(1).getAsFloat(), arr.get(2).getAsFloat()};
+    }
+
+    /**
+     * The bones of a model that a pendulum can actually move: the bone carries geometry of its
+     * own, or a descendant does - a segment bone whose cubes hang below it is the normal way a
+     * hairdo is rigged, and the runtime resolves such a bone's lever from that descendant.
+     *
+     * <p>This is the set a discovered physics animation is cross-checked against, and the reason
+     * it is geometry rather than every name in the file: a locator bone has a name, a parent and a
+     * pivot, and nothing to move. Every YSM skeleton carries the same {@code ElytraLocator}, and
+     * YSM's built-in {@code Hair_Physics} names it, so a name-only cross-check accepts the built-in
+     * physics animation for essentially every model - on the shipped maid that accepted list holds
+     * one geometry-less locator and would replace a working fifty-nine-bone classification with
+     * nothing at all.
+     *
+     * <p>Computed by walking each geometry-carrying bone's parent chain once, which is linear
+     * because a bone that is already marked had its own ancestors marked by the walk that reached
+     * it; the loop is also what makes a malformed model with a parent cycle terminate.
+     *
+     * <p>Lives on the geometry rather than on the mesh writer because the package loader needs it
+     * too ({@link YsmModelPackage} picks the physics animation while assembling the package), and
+     * the loader must not depend on the conversion layer that consumes it.
+     */
+    public static java.util.Set<String> simulatableBoneNames(YSMGeoModel geoModel) {
+        java.util.Set<String> marked = new java.util.HashSet<>();
+        if (geoModel == null) {
+            return marked;
+        }
+        for (Bone bone : geoModel.bonesByName.values()) {
+            if (bone == null || bone.quads.isEmpty()) {
+                continue;
+            }
+            for (Bone current = bone; current != null; current = current.parent) {
+                if (!marked.add(current.name)) {
+                    break;
+                }
+            }
+        }
+        return marked;
     }
 
     public static class Bone {

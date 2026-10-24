@@ -3,6 +3,7 @@ package com.ysmef.compat.model;
 import com.google.gson.GsonBuilder;
 import com.google.gson.JsonArray;
 import com.google.gson.JsonObject;
+import com.ysmef.compat.ysm.YSMGeoModel;
 import com.ysmef.compat.ysm.YsmModelPackage;
 import org.joml.Matrix4f;
 import org.joml.Vector3f;
@@ -208,10 +209,10 @@ public class EFMeshJsonWriter {
 
         com.ysmef.compat.ysm.YsmModelPackage.BuiltinControllers builtin =
                 com.ysmef.compat.ysm.YsmModelPackage.builtinControllers();
-        com.ysmef.compat.model.runtime.YsmPhysicsBinding.Selection physics =
-                writePhysicsSection(root, com.ysmef.compat.model.runtime.YsmPhysicsBinding.Sources.of(
+        com.ysmef.compat.ysm.YsmPhysicsBinding.Selection physics =
+                writePhysicsSection(root, com.ysmef.compat.ysm.YsmPhysicsBinding.Sources.of(
                         pkg.animationControllers, pkg.allScriptAnims,
-                        builtin.controllers(), builtin.animations(), simulatableBoneNames(geoModel)));
+                        builtin.controllers(), builtin.animations(), YSMGeoModel.simulatableBoneNames(geoModel)));
         if (physics.animation() == null) {
             // The model is about to be simulated from guessed bone names. When a physics animation
             // was found and then refused, that refusal is the interesting fact - it is the
@@ -511,41 +512,6 @@ public class EFMeshJsonWriter {
     }
 
     /**
-     * The bones of a model that a pendulum can actually move: the bone carries geometry of its
-     * own, or a descendant does - a segment bone whose cubes hang below it is the normal way a
-     * hairdo is rigged, and the runtime resolves such a bone's lever from that descendant.
-     *
-     * <p>This is the set a discovered physics animation is cross-checked against, and the reason
-     * it is geometry rather than every name in the file: a locator bone has a name, a parent and a
-     * pivot, and nothing to move. Every YSM skeleton carries the same {@code ElytraLocator}, and
-     * YSM's built-in {@code Hair_Physics} names it, so a name-only cross-check accepts the built-in
-     * physics animation for essentially every model - on the shipped maid that accepted list holds
-     * one geometry-less locator and would replace a working fifty-nine-bone classification with
-     * nothing at all.
-     *
-     * <p>Computed by walking each geometry-carrying bone's parent chain once, which is linear
-     * because a bone that is already marked had its own ancestors marked by the walk that reached
-     * it; the loop is also what makes a malformed model with a parent cycle terminate.
-     */
-    public static java.util.Set<String> simulatableBoneNames(YSMGeoModel geoModel) {
-        java.util.Set<String> marked = new java.util.HashSet<>();
-        if (geoModel == null) {
-            return marked;
-        }
-        for (YSMGeoModel.Bone bone : geoModel.bonesByName.values()) {
-            if (bone == null || bone.quads.isEmpty()) {
-                continue;
-            }
-            for (YSMGeoModel.Bone current = bone; current != null; current = current.parent) {
-                if (!marked.add(current.name)) {
-                    break;
-                }
-            }
-        }
-        return marked;
-    }
-
-    /**
      * Discovery of the physics-driven bones, written into the runtime JSON's
      * {@code "physics"} section.
      *
@@ -560,16 +526,16 @@ public class EFMeshJsonWriter {
      * animation drives none of its bones" are different findings, and only one of them is the
      * model's own doing.
      *
-     * <p>The rules themselves live in {@link com.ysmef.compat.model.runtime.YsmPhysicsBinding}.
+     * <p>The rules themselves live in {@link com.ysmef.compat.ysm.YsmPhysicsBinding}.
      */
-    static com.ysmef.compat.model.runtime.YsmPhysicsBinding.Selection writePhysicsSection(
-            JsonObject root, com.ysmef.compat.model.runtime.YsmPhysicsBinding.Sources sources) {
-        com.ysmef.compat.model.runtime.YsmPhysicsBinding.Selection selection =
-                com.ysmef.compat.model.runtime.YsmPhysicsBinding.select(sources);
+    static com.ysmef.compat.ysm.YsmPhysicsBinding.Selection writePhysicsSection(
+            JsonObject root, com.ysmef.compat.ysm.YsmPhysicsBinding.Sources sources) {
+        com.ysmef.compat.ysm.YsmPhysicsBinding.Selection selection =
+                com.ysmef.compat.ysm.YsmPhysicsBinding.select(sources);
         if (selection.isEmpty()) {
             return selection;
         }
-        JsonObject section = com.ysmef.compat.model.runtime.YsmPhysicsBinding.toJson(selection.parts());
+        JsonObject section = com.ysmef.compat.ysm.YsmPhysicsBinding.toJson(selection.parts());
         // Which animation the physics is *written in*, recorded here because this is the only place
         // that can still see it. The part list says which bones move and how they are tuned; that
         // animation says what moves them, and it is a different kind of thing - the author's own

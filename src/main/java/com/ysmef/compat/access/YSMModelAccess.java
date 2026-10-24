@@ -1,4 +1,4 @@
-package com.ysmef.compat.renderer;
+package com.ysmef.compat.access;
 
 import com.ysmef.compat.network.ModelSyncClient;
 import com.ysmef.compat.network.YsmCapabilityReader;

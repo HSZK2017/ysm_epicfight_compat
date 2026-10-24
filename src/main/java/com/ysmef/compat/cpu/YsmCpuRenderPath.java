@@ -7,7 +7,7 @@ import com.mojang.blaze3d.vertex.PoseStack;
 import com.ysmef.compat.YSMEpicFightCompat;
 import com.ysmef.compat.model.YSMMesh;
 import com.ysmef.compat.model.YSMMeshLibrary;
-import com.ysmef.compat.mixin.RenderSystemAccessorMixin;
+import com.ysmef.compat.mixin.accessor.RenderSystemAccessorMixin;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.renderer.texture.AbstractTexture;
 import net.minecraft.resources.ResourceLocation;
@@ -656,7 +656,7 @@ public final class YsmCpuRenderPath {
 
     /** Pack a normal into the GL_INT_2_10_10_10_REV layout (single shared implementation). */
     static int packNormal(float x, float y, float z) {
-        return com.ysmef.compat.renderer.GlRenderState.packNormal(x, y, z);
+        return com.ysmef.compat.gpu.GlRenderState.packNormal(x, y, z);
     }
 
     /**
@@ -673,8 +673,8 @@ public final class YsmCpuRenderPath {
         RenderSystem.getModelViewMatrix().get(mvScratch);
         RenderSystem.getInverseViewRotationMatrix().get(ivrScratch);
 
-        com.ysmef.compat.renderer.GlRenderState.Snapshot glState =
-                com.ysmef.compat.renderer.GlRenderState.capture();
+        com.ysmef.compat.gpu.GlRenderState.Snapshot glState =
+                com.ysmef.compat.gpu.GlRenderState.capture();
         RenderSystem.disableCull();
         RenderSystem.enableDepthTest();
         RenderSystem.depthMask(true);
@@ -795,7 +795,7 @@ public final class YsmCpuRenderPath {
             }
             try {
                 // restore the GL state this path changed (cull/blend/depth-test/depth-mask)
-                com.ysmef.compat.renderer.GlRenderState.restore(glState);
+                com.ysmef.compat.gpu.GlRenderState.restore(glState);
             } catch (Throwable ignored) {
             }
             if (lightLayerOn) {

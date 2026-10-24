@@ -2,7 +2,7 @@ package com.ysmef.compat.model.runtime;
 
 import com.ysmef.compat.testutil.LocalModelFixtures;
 
-import com.ysmef.compat.model.YSMGeoModel;
+import com.ysmef.compat.ysm.YSMGeoModel;
 import com.ysmef.compat.model.YSMJointMapper;
 import org.joml.Matrix4f;
 import org.joml.Vector3f;

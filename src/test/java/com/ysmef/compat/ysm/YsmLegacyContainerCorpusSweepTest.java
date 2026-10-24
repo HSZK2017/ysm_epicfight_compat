@@ -1,6 +1,5 @@
 package com.ysmef.compat.ysm;
 
-import com.ysmef.compat.model.YSMGeoModel;
 import org.junit.jupiter.api.Test;
 
 import java.nio.charset.StandardCharsets;
