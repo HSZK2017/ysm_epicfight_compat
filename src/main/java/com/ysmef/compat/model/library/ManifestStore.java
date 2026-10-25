@@ -81,8 +81,11 @@ public final class ManifestStore {
      *
      * <p>16 -&gt; 17 for the variant controllers: the runtime JSON now carries the animation
      * controllers that switch on a model variable (and the animations their states play), parsed
-     * by {@code ysm/} code outside the fingerprinted set. Without the bump a cached runtime JSON
-     * keeps lacking the section, and a toggled transformation stays invisible in battle mode.
+     * by {@code ysm/} code. That tree was outside the fingerprinted set when the bump was made; it
+     * has been part of the set since the model library was split out (see {@code build.gradle}),
+     * so a change there now changes the fingerprint by construction. Without the bump a cached
+     * runtime JSON keeps lacking the section, and a toggled transformation stays invisible in
+     * battle mode.
      */
     public static final int GENERATOR_VERSION = 17;
 
@@ -90,11 +93,12 @@ public final class ManifestStore {
      * The hand-maintained half of the cache key, for changes outside the fingerprinted set.
      *
      * <p>Bump when a cached artefact's <i>meaning</i> changes through something the fingerprint
-     * cannot see: a mixin, a config default, a shader, or any source file under
-     * {@code src/main/java} but outside {@code com/ysmef/compat/model/}. This is still a manual act
-     * with the failure mode it always had (forgetting it turns a fix into a silent no-op) - which is
-     * exactly why everything under {@code model/}, the code that produces the cached bytes, is
-     * covered by {@link #WRITER_FINGERPRINT} instead, where the bump cannot be forgotten.
+     * cannot see: a mixin, a config default, a shader, or a source file under {@code
+     * src/main/java} but outside {@code com/ysmef/compat/model/} and {@code
+     * com/ysmef/compat/ysm/}. This is still a manual act with the failure mode it always had
+     * (forgetting it turns a fix into a silent no-op) - which is exactly why the two trees that
+     * produce the cached bytes are covered by {@link #WRITER_FINGERPRINT} instead, where the bump
+     * cannot be forgotten.
      */
     public static final int MANUAL_VERSION = GENERATOR_VERSION;
 
@@ -135,8 +139,9 @@ public final class ManifestStore {
      *
      * <p>Maintainer's pointer: to add a file to the fingerprinted set, edit the single input
      * declaration on the {@code generateWriterFingerprint} task - never this class. Adding a source
-     * file under {@code model/} needs no action at all; changing anything <i>outside</i> {@code
-     * model/} that alters a cached artefact's meaning needs {@link #MANUAL_VERSION} bumped here.
+     * file under {@code model/} or {@code ysm/} needs no action at all; changing anything
+     * <i>outside</i> those two trees that alters a cached artefact's meaning needs {@link
+     * #MANUAL_VERSION} bumped here.
      */
     public static final String CACHE_KEY = MANUAL_VERSION + ":" + WRITER_FINGERPRINT;
 

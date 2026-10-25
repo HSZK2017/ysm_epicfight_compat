@@ -237,10 +237,10 @@ Java 包根目录为 `src/main/java/com/ysmef/compat/`。
 | 想了解或修改什么 | 包 / 关键类 | 主要职责 |
 |---|---|---|
 | 模型包、解密和格式解析 | `ysm/`：`YsmModelPackage`、`YsmFileCrypto`、`YsmBinaryReader` | 将目录包或二进制包读成统一模型数据 |
-| 几何、骨骼映射和转换输出 | `model/`：`YSMGeoModel`、`YSMJointMapper`、`EFMeshJsonWriter` | 将 YSM 几何转换成 EF 网格和运行时数据 |
-| 加载、缓存、纹理与释放 | `model/`：`YSMMeshLibrary`、`TextureStore`、`ManifestStore` | 按需准备模型并管理资源生命周期 |
+| 几何、骨骼映射和转换输出 | `ysm/YSMGeoModel`、`model/YSMJointMapper`、`model/library/EFMeshJsonWriter` | 将 YSM 几何转换成 EF 网格和运行时数据 |
+| 加载、缓存、纹理与释放 | `model/library/`：`YSMMeshLibrary`、`ManifestStore`；`model/`：`TextureStore` | 按需准备模型并管理资源生命周期 |
 | 可见性、脚本与二次运动 | `model/runtime/`：`YSMRuntimeBridge`、`YSMPlayerAnimator`、`YsmMeshSecondaryMotion` | 把运行时结果应用到模型部件 |
-| 玩家选择与渲染接管 | `renderer/`：`YSMModelAccess`、`YSMMeshSelector`、`YSMPlayerRenderer` | 确定画哪个模型、由谁绘制 |
+| 玩家选择与渲染接管 | `access/`：`YSMModelAccess`；`renderer/`：`YSMMeshSelector`、`YSMPlayerRenderer` | 确定画哪个模型、由谁绘制 |
 | GPU / CPU / 光影路径 | `gpu/`、`cpu/` | 根据能力和场景完成蒙皮与绘制 |
 | YSM 发行分支识别 | `ysm/YsmFork`、`gpu/YsmGpuRenderEnable` | 识别分支并决定 GPU 开关归属 |
 | 多人同步 | `network/` | 读取与广播模型选择 |
@@ -249,7 +249,7 @@ Java 包根目录为 `src/main/java/com/ysmef/compat/`。
 
 建议阅读顺序：`YSMMeshSelector` → `YSMMeshLibrary` → `YsmModelPackage` → `EFMeshJsonWriter` → `YSMRuntimeBridge` → 对应渲染路径。
 
-修改转换输出时，还要检查 `build.gradle` 的生成器指纹规则：目前它根据 `model/` 下 Java 文件内容生成缓存指纹，范围外的相关改动不会自动纳入该指纹。
+修改转换输出时，还要检查 `build.gradle` 的生成器指纹规则：目前它根据 `model/` 与 `ysm/` 下 Java 文件内容生成缓存指纹，两目录之外的相关改动不会自动纳入该指纹。
 
 ## 更多资料
 

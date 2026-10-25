@@ -15,7 +15,6 @@ import com.ysmef.compat.ysm.script.ScriptAnim;
 import com.ysmef.compat.ysm.script.ScriptJson;
 import net.minecraft.world.entity.LivingEntity;
 import net.minecraft.world.entity.player.Player;
-import net.minecraft.world.level.Level;
 import org.joml.Matrix4f;
 import yesman.epicfight.api.client.model.MeshPart;
 
@@ -156,28 +155,25 @@ public final class YSMRuntimeModel {
     private final Map<UUID, YSMPlayerAnimator> animators = new ConcurrentHashMap<>();
 
     /**
-     * Last game-time each animator was used, used to sweep animators of players
-     * that left the world / stopped being rendered, so a big model's per-player
-     * evaluator state (hundreds of KB for large models) does not accumulate for
-     * every player that ever used it (ModernYSM keeps per-entity state in weak
-     * references; the sweep gives the same liveness).
+     * Last liveness-clock reading each animator was used at ({@link System#nanoTime}),
+     * used to sweep animators of players that left the world / stopped being rendered,
+     * so a big model's per-player evaluator state (hundreds of KB for large models)
+     * does not accumulate for every player that ever used it (ModernYSM keeps
+     * per-entity state in weak references; the sweep gives the same liveness).
      *
-     * The clock is the level's game time ({@link #sweepClockOf}) - NOT
-     * entity.tickCount, which is per-entity (starts at 0 on spawn, resets on
-     * respawn/dimension change): comparing one player's tickCount against
-     * another's made the sweep kill the live animators of every player younger
-     * than the sweep trigger every 15 s in multiplayer.
+     * <p>The clock is deliberately monotonic and not the level's game time: a new world
+     * starts at a lower game time, which made the sweep stall and left every stamp of
+     * the previous world looking fresh (see {@link AnimatorClocks}). Entity tick counts
+     * are not comparable across entities either.
      */
     private final Map<UUID, Long> animatorLastTick = new ConcurrentHashMap<>();
 
     /** Sweep cadence: scan at most every 15 s. */
-    private static final long ANIMATOR_SWEEP_INTERVAL_TICKS = 300;
+    private static final long ANIMATOR_SWEEP_INTERVAL_NANOS = 15_000_000_000L;
     /** Drop animators unused for more than 60 s. */
-    private static final long ANIMATOR_TTL_TICKS = 1200;
-    private static volatile long lastSweepTick = -1;
+    private static final long ANIMATOR_TTL_NANOS = 60_000_000_000L;
+    private static volatile long lastSweepAtNanos = AnimatorClocks.UNSET_NANOS;
     private static final java.util.concurrent.atomic.AtomicBoolean SWEEP_IN_PROGRESS = new java.util.concurrent.atomic.AtomicBoolean(false);
-    /** Fallback sweep clock for entities without a level (unload edge): monotonic, never 0. */
-    private static final java.util.concurrent.atomic.AtomicLong FALLBACK_TICK = new java.util.concurrent.atomic.AtomicLong(1);
 
     private YSMRuntimeModel(String modelId, BoneRt[] bones, Map<String, Integer> boneIndex,
                             List<CompiledAnim> parallels, Map<String, CompiledAnim> states,
@@ -227,62 +223,69 @@ public final class YSMRuntimeModel {
 
     public YSMPlayerAnimator animatorFor(LivingEntity entity) {
         UUID uuid = entity.getUUID();
-        long tick = sweepClockOf(entity);
-        animatorLastTick.put(uuid, tick);
+        long now = System.nanoTime();
+        animatorLastTick.put(uuid, now);
         YSMPlayerAnimator animator = animators.get(uuid);
         if (animator == null) {
             animator = new YSMPlayerAnimator(this);
             animators.put(uuid, animator);
         }
-        sweepIfDue(tick);
+        // A surviving animator can meet a restarted tick counter (respawn, dimension
+        // change): it starts the next evaluation with a fresh animation time base.
+        animator.observeEntityTick(entity.tickCount);
+        sweepIfDue(now);
         return animator;
     }
 
-    /**
-     * Global monotonic sweep clock: the entity's level game time, identical for
-     * every entity rendered in the same world (the client renders only the
-     * current dimension's entities, so all stamps in a frame share one clock).
-     * Per-entity tickCounts are not comparable across entities. A level-less
-     * entity (unloaded mid-frame) falls back to a monotonic local counter so its
-     * stamp is never mistaken for the epoch (0).
-     */
-    private static long sweepClockOf(LivingEntity entity) {
-        Level level = entity.level();
-        return level != null ? level.getGameTime() : FALLBACK_TICK.incrementAndGet();
-    }
-
-    /** Periodically drop stale per-player animators (see {@link #ANIMATOR_TTL_TICKS}). */
-    private static void sweepIfDue(long tick) {
-        long last = lastSweepTick;
-        if (tick - last < ANIMATOR_SWEEP_INTERVAL_TICKS) {
+    /** Periodically drop stale per-player animators (see {@link #ANIMATOR_TTL_NANOS}). */
+    private static void sweepIfDue(long nowNanos) {
+        long last = lastSweepAtNanos;
+        if (!AnimatorClocks.sweepDue(last, nowNanos, ANIMATOR_SWEEP_INTERVAL_NANOS)) {
             return;
         }
         if (!SWEEP_IN_PROGRESS.compareAndSet(false, true)) {
             return;
         }
         try {
-            lastSweepTick = tick;
+            lastSweepAtNanos = nowNanos;
             java.util.List<YSMRuntimeModel> models;
             synchronized (CACHE) {
                 models = new ArrayList<>(CACHE.values());
             }
             for (YSMRuntimeModel model : models) {
-                model.sweepAnimators(tick);
+                model.sweepAnimators(nowNanos);
             }
         } finally {
             SWEEP_IN_PROGRESS.set(false);
         }
     }
 
-    private void sweepAnimators(long nowTick) {
+    private void sweepAnimators(long nowNanos) {
         java.util.Iterator<Map.Entry<UUID, Long>> it = animatorLastTick.entrySet().iterator();
         while (it.hasNext()) {
             Map.Entry<UUID, Long> entry = it.next();
-            if (nowTick - entry.getValue() > ANIMATOR_TTL_TICKS) {
+            if (AnimatorClocks.isStale(nowNanos, entry.getValue(), ANIMATOR_TTL_NANOS)) {
                 it.remove();
                 animators.remove(entry.getKey());
             }
         }
+    }
+
+    /**
+     * Drop every per-player animator and its liveness stamp, for when the client leaves
+     * the world (see {@code YSMReloadTrigger#onDisconnect}). The animators are keyed by
+     * UUID, so without this they would survive into the next world carrying the previous
+     * life's animation phases; the sweep above is a memory safety net, not a lifecycle
+     * owner.
+     */
+    public static void clearAnimators() {
+        synchronized (CACHE) {
+            for (YSMRuntimeModel model : CACHE.values()) {
+                model.animators.clear();
+                model.animatorLastTick.clear();
+            }
+        }
+        lastSweepAtNanos = AnimatorClocks.UNSET_NANOS;
     }
 
     // ------------------------------------------------------------------

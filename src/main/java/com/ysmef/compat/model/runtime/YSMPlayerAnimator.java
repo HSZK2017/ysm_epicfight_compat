@@ -67,6 +67,11 @@ public final class YSMPlayerAnimator implements Molang.Env {
     private volatile String currentState = "";
     private float animTimeCurrent;
 
+    /** Last entity tickCount observed (sentinel {@link AnimatorClocks#UNSET_TICK}: none yet). */
+    private int lastObservedEntityTick = AnimatorClocks.UNSET_TICK;
+    /** Set when the entity's tick counter restarted; consumed by the next evaluation. */
+    private volatile boolean clockRestarted;
+
     // frame tracking
     private final Map<String, Double> animStart = new HashMap<>();
     private final Map<String, Float> animLastT = new HashMap<>();
@@ -269,6 +274,39 @@ public final class YSMPlayerAnimator implements Molang.Env {
     }
 
     /**
+     * Observe the entity's tick counter before a frame.
+     *
+     * <p>This animator is keyed by UUID and survives a respawn or dimension change,
+     * while the entity's tick counter restarts at 0. A backwards counter therefore means
+     * the recorded animation phases belong to another life/world; the next evaluation
+     * starts from a clean time base instead of computing a negative {@code anim_time}
+     * (which clamps to 0 and freezes the animation until the new counter catches up with
+     * the previous session's length).
+     */
+    void observeEntityTick(int tickCount) {
+        if (AnimatorClocks.restarted(lastObservedEntityTick, tickCount)) {
+            clockRestarted = true;
+        }
+        lastObservedEntityTick = tickCount;
+    }
+
+    /**
+     * Forget the phases and derived per-frame history of an evaluation clock that
+     * restarted. Runs inside {@link #evaluate(double, AnimatorEvalInputs)}, the only
+     * writer of this state (the evalPending CAS serialises the sync and async paths).
+     */
+    private void resetTimeBase() {
+        currentState = "";
+        animStart.clear();
+        animLastT.clear();
+        lastYawSampleTime = -1;
+        hasLastPos = false;
+        // The first evaluation after the reset must run synchronously: the async path
+        // would otherwise evaluate against a half-restarted history.
+        evaluatedOnce = false;
+    }
+
+    /**
      * Render-thread evaluation with the same mutual exclusion as the async
      * path: when a worker evaluation is still in flight (evalPending), the
      * synchronous evaluation is skipped for this frame - both paths write the
@@ -422,6 +460,10 @@ public final class YSMPlayerAnimator implements Molang.Env {
      * {@link AnimatorEvalInputs}.
      */
     private void evaluate(double now, AnimatorEvalInputs inputs) {
+        if (clockRestarted) {
+            clockRestarted = false;
+            resetTimeBase();
+        }
         writeBuf = readyBuffer < 0 ? 0 : 1 - readyBuffer;
         mainHand = inputs.mainHand;
         offHand = inputs.offHand;

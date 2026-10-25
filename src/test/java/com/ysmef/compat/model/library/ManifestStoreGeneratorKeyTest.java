@@ -61,8 +61,8 @@ class ManifestStoreGeneratorKeyTest {
         // A different writer generation, i.e. a manifest written by another build.
         assertFalse(ManifestStore.isCurrentGenerator(json("\"16:deadbeefdeadbeef\""), "16:2f35209c39f37430"),
                 "a different fingerprint must not be accepted as current");
-        // Same fingerprint half, different manual half: only changes outside model/ move this one,
-        // and it must move the key.
+        // Same fingerprint half, different manual half: only changes outside the fingerprinted
+        // model/ and ysm/ trees move this one, and it must move the key.
         assertFalse(ManifestStore.isCurrentGenerator(json("\"17:2f35209c39f37430\""), "16:2f35209c39f37430"),
                 "a different manual version must not be accepted as current");
         // The old constant as a number, against the string form this build writes - the exact
@@ -138,41 +138,63 @@ class ManifestStoreGeneratorKeyTest {
 
     /**
      * The fingerprint has to be a function of the writer sources, which is only observable if the
-     * resource says what it was computed over. This checks the resource against the tree it names:
-     * the file count in the header, and that every file it lists exists.
+     * resource says what it was computed over. This checks the resource against the trees it names:
+     * the file count in the header, and that each fingerprinted tree is present and counted.
+     *
+     * <p>The set is both {@code model/} and {@code ysm/} since the model-library split: the geometry
+     * parser and the physics declaration live under {@code ysm/} and decide the generated output.
+     * The two files are asserted by name so reverting the input set to a single directory cannot be
+     * silent again.
      *
      * <p>Green here is weaker than the build-level proof (the Gradle task re-runs and the jar is
      * re-read); it is the local guard that the resource describes THIS tree rather than a stale copy
      * left in the build directory by an earlier revision.
      */
     @Test
-    void fingerprintResourceDescribesTheModelSourceTree() throws Exception {
-        Path root = modelSourceRoot();
-        Assumptions.assumeTrue(root != null,
-                "not running from the project directory (no src/main/java/com/ysmef/compat/model) - "
+    void fingerprintResourceDescribesTheFingerprintedSourceTrees() throws Exception {
+        Path compatRoot = fingerprintedSourceRoot();
+        Assumptions.assumeTrue(compatRoot != null,
+                "not running from the project directory (no src/main/java/com/ysmef/compat) - "
                         + "the resource-to-source cross-check can only run in the checkout");
 
-        List<Path> sources;
-        try (Stream<Path> walk = Files.walk(root)) {
-            sources = walk.filter(Files::isRegularFile)
-                    // Same rule as the Gradle task's fileTree(include '**/*.java'): every .java
-                    // file, nested packages included. Counting a different set here would make this
-                    // check disagree with the resource for reasons that have nothing to do with the
-                    // resource being stale.
-                    .filter(file -> file.getFileName().toString().endsWith(".java"))
-                    .toList();
+        List<Path> sources = new java.util.ArrayList<>();
+        for (String tree : List.of("model", "ysm")) {
+            Path treeRoot = compatRoot.resolve(tree);
+            assertTrue(Files.isDirectory(treeRoot),
+                    "a fingerprinted source tree is missing: " + treeRoot);
+            try (Stream<Path> walk = Files.walk(treeRoot)) {
+                walk.filter(Files::isRegularFile)
+                        // Same rule as the Gradle task's fileTree(include '**/*.java'): every .java
+                        // file, nested packages included. Counting a different set here would make
+                        // this check disagree with the resource for reasons that have nothing to do
+                        // with the resource being stale.
+                        .filter(file -> file.getFileName().toString().endsWith(".java"))
+                        .forEach(sources::add);
+            }
         }
-        assertFalse(sources.isEmpty(), "walked the model source directory and found no .java files");
+        assertFalse(sources.isEmpty(), "walked the fingerprinted source directory and found no .java files");
+
+        List<String> relative = sources.stream()
+                .map(path -> compatRoot.relativize(path).toString().replace('\\', '/'))
+                .toList();
+        assertTrue(relative.contains("ysm/YSMGeoModel.java"),
+                "the geometry parser decides the generated mesh but is not in the fingerprinted tree: "
+                        + relative);
+        assertTrue(relative.contains("ysm/YsmPhysicsBinding.java"),
+                "the physics declaration decides the generated runtime JSON but is not in the "
+                        + "fingerprinted tree");
 
         String text = resourceText();
+        assertTrue(text.contains("path relative to src/main/java/com/ysmef/compat"),
+                "the resource no longer names the shared root of both fingerprinted trees: " + text);
         Matcher declared = Pattern.compile("(\\d+) \\.java files below").matcher(text);
         assertTrue(declared.find(), "the resource no longer states how many files it hashed: " + text);
         assertEquals(sources.size(), Integer.parseInt(declared.group(1)),
-                "the packaged fingerprint was computed over a different number of model sources than "
-                        + "the tree has - rebuild (the resource is stale)");
-        assertTrue(sources.size() >= 33,
-                "the model source set shrank to " + sources.size() + " files; the fingerprint's "
-                        + "declared input set may have been narrowed");
+                "the packaged fingerprint was computed over a different number of fingerprinted sources "
+                        + "than the two trees have - rebuild (the resource is stale)");
+        assertTrue(sources.size() >= 60,
+                "the fingerprinted source set shrank to " + sources.size() + " files; the input set "
+                        + "may have been narrowed again");
     }
 
     // ---------------------------------------------------------------- helpers
@@ -203,13 +225,13 @@ class ManifestStoreGeneratorKeyTest {
     }
 
     /**
-     * The fingerprinted source directory, or null when the test JVM's working directory is not the
-     * project root (an IDE with a different default, a re-run from build/). Deliberately does not
-     * "search upward until something matches": a wrong-but-existing directory would let the
-     * cross-check above pass against the wrong tree.
+     * The root shared by the fingerprinted source trees, or null when the test JVM's working
+     * directory is not the project root (an IDE with a different default, a re-run from build/).
+     * Deliberately does not "search upward until something matches": a wrong-but-existing directory
+     * would let the cross-check above pass against the wrong tree.
      */
-    private static Path modelSourceRoot() {
-        Path root = Paths.get("src", "main", "java", "com", "ysmef", "compat", "model");
+    private static Path fingerprintedSourceRoot() {
+        Path root = Paths.get("src", "main", "java", "com", "ysmef", "compat");
         return Files.isDirectory(root) ? root : null;
     }
 }

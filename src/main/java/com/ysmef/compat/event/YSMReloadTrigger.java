@@ -64,6 +64,11 @@ public class YSMReloadTrigger {
         // The active secondary-motion solver carries velocities across frames. Drop them
         // with the connection, even when the same converted mesh stays in the cache.
         com.ysmef.compat.model.runtime.YsmMeshSecondaryMotion.clear();
+        // Per-player animators are keyed by UUID and keep the animation phases of the
+        // session that is ending. The next world restarts the entity's tick counter at 0,
+        // so they must not outlive the connection either; the runtime's own sweep is a
+        // memory safety net, not the owner of this lifecycle.
+        com.ysmef.compat.model.runtime.YSMRuntimeModel.clearAnimators();
         com.ysmef.compat.ysm.YsmClasses.invalidate();
         // The runtime bridge holds the last entity a mesh was prepared for in a ThreadLocal, and
         // through it that entity's ClientLevel and chunks. Each draw clears it, but the last draw of

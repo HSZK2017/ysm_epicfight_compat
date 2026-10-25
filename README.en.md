@@ -237,10 +237,10 @@ Java source package root: `src/main/java/com/ysmef/compat/`.
 | Area | Package / key classes | Responsibility |
 |---|---|---|
 | Model packages, decryption, parsing | `ysm/`: `YsmModelPackage`, `YsmFileCrypto`, `YsmBinaryReader` | Read directory or binary packages into common model data |
-| Geometry, joint mapping, conversion output | `model/`: `YSMGeoModel`, `YSMJointMapper`, `EFMeshJsonWriter` | Convert YSM geometry into Epic Fight meshes and runtime data |
-| Loading, caching, textures, cleanup | `model/`: `YSMMeshLibrary`, `TextureStore`, `ManifestStore` | Prepare models on demand and manage resource lifetimes |
+| Geometry, joint mapping, conversion output | `ysm/YSMGeoModel`, `model/YSMJointMapper`, `model/library/EFMeshJsonWriter` | Convert YSM geometry into Epic Fight meshes and runtime data |
+| Loading, caching, textures, cleanup | `model/library/`: `YSMMeshLibrary`, `ManifestStore`; `model/`: `TextureStore` | Prepare models on demand and manage resource lifetimes |
 | Visibility, scripts, secondary motion | `model/runtime/`: `YSMRuntimeBridge`, `YSMPlayerAnimator`, `YsmMeshSecondaryMotion` | Apply runtime results to model parts |
-| Model selection and rendering takeover | `renderer/`: `YSMModelAccess`, `YSMMeshSelector`, `YSMPlayerRenderer` | Decide which model is drawn and by which renderer |
+| Model selection and rendering takeover | `access/`: `YSMModelAccess`; `renderer/`: `YSMMeshSelector`, `YSMPlayerRenderer` | Decide which model is drawn and by which renderer |
 | GPU, CPU, and shader paths | `gpu/`, `cpu/` | Skin and draw through the available path |
 | YSM fork identification | `ysm/YsmFork`, `gpu/YsmGpuRenderEnable` | Identify the fork and determine who owns the GPU toggle |
 | Multiplayer synchronization | `network/` | Read and broadcast model selections |
@@ -249,7 +249,7 @@ Java source package root: `src/main/java/com/ysmef/compat/`.
 
 Suggested reading order: `YSMMeshSelector` → `YSMMeshLibrary` → `YsmModelPackage` → `EFMeshJsonWriter` → `YSMRuntimeBridge` → the relevant rendering path.
 
-When changing conversion output, also check the generator fingerprint rule in `build.gradle`. It hashes Java sources under `model/`; related changes outside that directory do not automatically affect the cache fingerprint.
+When changing conversion output, also check the generator fingerprint rule in `build.gradle`. It hashes Java sources under `model/` and `ysm/`; related changes outside those two directories do not automatically affect the cache fingerprint.
 
 ## More information
 
