@@ -1,4 +1,4 @@
-package com.ysmef.compat.model;
+package com.ysmef.compat.model.library;
 
 import com.google.gson.Gson;
 import com.google.gson.GsonBuilder;
@@ -6,6 +6,11 @@ import com.google.gson.JsonArray;
 import com.google.gson.JsonObject;
 import com.google.gson.JsonParser;
 import com.ysmef.compat.YSMEpicFightCompat;
+import com.ysmef.compat.model.GeneratedPack;
+import com.ysmef.compat.model.JointTable;
+import com.ysmef.compat.model.TextureStore;
+import com.ysmef.compat.model.library.YsmExtraFrameWriter;
+import com.ysmef.compat.model.library.YsmWheelFrameHash;
 import com.ysmef.compat.ysm.YsmModelPackage;
 import net.minecraft.resources.ResourceLocation;
 import yesman.epicfight.api.animation.AnimationManager;
@@ -178,7 +183,7 @@ public final class YsmExtraAnimationLibrary {
         Path outFile = PUBLIC_DIR.resolve(templateId + ".json");
         try {
             Files.createDirectories(PUBLIC_DIR);
-            EFMeshJsonWriter.writeFileAtomic(outFile, GSON.toJson(json).getBytes(StandardCharsets.UTF_8));
+            GeneratedPack.writeFileAtomic(outFile, GSON.toJson(json).getBytes(StandardCharsets.UTF_8));
         } catch (Exception e) {
             YSMEpicFightCompat.LOGGER.warn("YSM-EF Compat: failed to write public animation template '{}'", templateId, e);
             return null;
@@ -344,7 +349,7 @@ public final class YsmExtraAnimationLibrary {
         root.add("templates", templates);
         try {
             Files.createDirectories(DESCRIPTOR_FILE.getParent());
-            EFMeshJsonWriter.writeFileAtomic(DESCRIPTOR_FILE, GSON.toJson(root).getBytes(StandardCharsets.UTF_8));
+            GeneratedPack.writeFileAtomic(DESCRIPTOR_FILE, GSON.toJson(root).getBytes(StandardCharsets.UTF_8));
         } catch (Exception e) {
             YSMEpicFightCompat.LOGGER.warn("YSM-EF Compat: failed to write extra animation template descriptors", e);
         }
@@ -365,7 +370,7 @@ public final class YsmExtraAnimationLibrary {
         Path sidecar = mappingSidecar(modelId);
         synchronized (MAPPING_WRITE_LOCK) {
             try {
-                EFMeshJsonWriter.writeFileAtomic(sidecar, GSON.toJson(root).getBytes(StandardCharsets.UTF_8));
+                GeneratedPack.writeFileAtomic(sidecar, GSON.toJson(root).getBytes(StandardCharsets.UTF_8));
             } catch (Exception e) {
                 YSMEpicFightCompat.LOGGER.warn("YSM-EF Compat: failed to write extra animation mapping for '{}'", modelId, e);
             }
@@ -538,7 +543,7 @@ public final class YsmExtraAnimationLibrary {
                             continue;
                         }
                         String fixed = json.replace("epicfight:biped#", "epicfight:entity/biped#");
-                        EFMeshJsonWriter.writeFileAtomic(file, fixed.getBytes(StandardCharsets.UTF_8));
+                        GeneratedPack.writeFileAtomic(file, fixed.getBytes(StandardCharsets.UTF_8));
                         // Re-register on the render thread even when Epic Fight's
                         // resource reload already created an accessor for this
                         // id: readResourcepackAnimation overwrites by name, so

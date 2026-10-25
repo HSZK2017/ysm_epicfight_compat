@@ -1,6 +1,5 @@
 package com.ysmef.compat.model.runtime;
 
-import com.ysmef.compat.model.EFMeshJsonWriter;
 import com.ysmef.compat.model.YSMJointMapper;
 import com.ysmef.compat.model.YSMMesh;
 import com.ysmef.compat.ysm.YsmPhysicsBinding;
@@ -2043,7 +2042,7 @@ public final class YsmPhysicsParts {
      * model's own authored units, so {@code bindWorld} composes there. That authored frame is
      * <i>not</i> the frame the delta acts in, and the difference is not a turn that is missing here:
      * it is a turn that has already been undone before the physics ever sees the vertices. The writer
-     * stores every corner of {@link com.ysmef.compat.model.EFMeshJsonWriter} as
+     * stores every corner of {@link com.ysmef.compat.model.library.EFMeshJsonWriter} as
      * {@code (x, y, z) -> (x * widthScale, -z * widthScale, y * heightScale)} - the Blender, Z-up
      * frame Epic Fight's meshes are authored in, scaled once about the origin - and Epic Fight's
      * loader ({@code JsonAssetLoader}, {@code BLENDER_TO_MINECRAFT_COORD}, applied to every position
@@ -2329,7 +2328,7 @@ public final class YsmPhysicsParts {
             return cached;
         }
         Map<Integer, List<Integer>> collected = new HashMap<>();
-        String prefix = EFMeshJsonWriter.BONE_PART_PREFIX;
+        String prefix = YSMMesh.BONE_PART_PREFIX;
         int ordinal = 0;
         for (Map.Entry<String, MeshPart> entry : mesh.getPartEntrySetSafe()) {
             String partName = entry.getKey();
@@ -2388,7 +2387,7 @@ public final class YsmPhysicsParts {
         // from its own pivot computation for the same reason; this is the same rule.
         java.util.Set<String> hidden = model.defaultHiddenBoneNames();
         if (positions != null) {
-            String prefix = EFMeshJsonWriter.BONE_PART_PREFIX;
+            String prefix = YSMMesh.BONE_PART_PREFIX;
             for (Map.Entry<String, MeshPart> entry : mesh.getPartEntrySetSafe()) {
                 String partName = entry.getKey();
                 if (!partName.startsWith(prefix)) {

@@ -1,7 +1,12 @@
-package com.ysmef.compat.model;
+package com.ysmef.compat.model.library;
 
 import com.google.gson.JsonObject;
 import com.ysmef.compat.YSMEpicFightCompat;
+import com.ysmef.compat.model.BoneAlternateForms;
+import com.ysmef.compat.model.GeneratedPack;
+import com.ysmef.compat.model.JointTable;
+import com.ysmef.compat.model.YSMJointMapper;
+import com.ysmef.compat.model.YsmWheelSampler;
 import com.ysmef.compat.ysm.YSMGeoModel;
 import com.ysmef.compat.ysm.YsmModelPackage;
 import com.ysmef.compat.ysm.script.ScriptAnim;
@@ -299,7 +304,7 @@ public final class YsmExtraFrameWriter {
         // The model-aware overload, deliberately: `joint` decides which Epic Fight joint this bone's
         // sampled motion is attributed to (`selectRepresentatives` picks one representative per
         // joint, and `jointLocalFor` expresses the sample in that joint's frame), and the mesh's
-        // vertices are skinned to the same joint ({@link EFMeshJsonWriter#bakedJointId}). A cloth
+        // vertices are skinned to the same joint ({@link com.ysmef.compat.model.library.EFMeshJsonWriter#bakedJointId}). A cloth
         // bone the garment rule redirects therefore animates the Torso it is drawn on, instead of
         // writing a skirt panel's motion onto the Chest joint that no longer carries it.
         sample.joint = YSMJointMapper.resolveJointId(bone, geoModel);
@@ -571,7 +576,7 @@ public final class YsmExtraFrameWriter {
      */
     private static Set<String> defaultHiddenBones(String modelId) {
         try {
-            java.nio.file.Path file = YSMMeshLibrary.getRuntimeFile(YSMMeshLibrary.meshIdOf(modelId));
+            java.nio.file.Path file = GeneratedPack.runtimeFile(GeneratedPack.meshIdOf(modelId));
             if (file == null || !java.nio.file.Files.isRegularFile(file)) {
                 return Set.of();
             }

@@ -1,7 +1,9 @@
-package com.ysmef.compat.model;
+package com.ysmef.compat.model.library;
 
 import com.google.gson.JsonArray;
 import com.google.gson.JsonObject;
+import com.ysmef.compat.model.JointTable;
+import com.ysmef.compat.model.library.YsmExtraFrameWriter;
 import com.ysmef.compat.ysm.script.ScriptAnim;
 import yesman.epicfight.api.asset.JsonAssetLoader;
 import yesman.epicfight.api.utils.math.OpenMatrix4f;

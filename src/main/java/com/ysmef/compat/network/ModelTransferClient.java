@@ -355,7 +355,10 @@ public final class ModelTransferClient {
                         incoming.modelId, kib);
                 useServerCopy(incoming.modelId, incoming.overlayRoot);
             });
-        } catch (IOException e) {
+        } catch (Exception e) {
+            // Exception, not IOException: model ids arrive from the server, and a
+            // filesystem-level rejection of one (InvalidPathException on Windows) must
+            // fail this download, not escape the client's IO thread.
             String reason = e.getMessage() == null ? e.toString() : e.getMessage();
             YSMEpicFightCompat.LOGGER.warn("YSM-EF Compat: could not store model '{}' from the server: {}",
                     incoming.modelId, reason);

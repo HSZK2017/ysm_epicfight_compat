@@ -4,8 +4,8 @@ import com.google.gson.JsonArray;
 import com.google.gson.JsonElement;
 import com.google.gson.JsonObject;
 import com.google.gson.JsonParser;
-import com.ysmef.compat.model.EFMeshJsonWriter;
 import com.ysmef.compat.model.JointTable;
+import com.ysmef.compat.model.YSMMesh;
 import com.ysmef.compat.ysm.YsmModelPackage;
 import org.joml.Vector3f;
 import org.junit.jupiter.api.DisplayName;
@@ -158,10 +158,10 @@ class YsmBindArmatureRealModelTest {
         for (Map.Entry<String, JsonElement> entry : mesh.getAsJsonObject("vertices")
                 .getAsJsonObject("parts").entrySet()) {
             String partName = entry.getKey();
-            if (!partName.startsWith(EFMeshJsonWriter.BONE_PART_PREFIX)) {
+            if (!partName.startsWith(YSMMesh.BONE_PART_PREFIX)) {
                 continue;
             }
-            Integer boneIdx = indexOfName.get(partName.substring(EFMeshJsonWriter.BONE_PART_PREFIX.length()));
+            Integer boneIdx = indexOfName.get(partName.substring(YSMMesh.BONE_PART_PREFIX.length()));
             if (boneIdx == null) {
                 continue;
             }

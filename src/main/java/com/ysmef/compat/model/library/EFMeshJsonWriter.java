@@ -1,8 +1,11 @@
-package com.ysmef.compat.model;
+package com.ysmef.compat.model.library;
 
 import com.google.gson.GsonBuilder;
 import com.google.gson.JsonArray;
 import com.google.gson.JsonObject;
+import com.ysmef.compat.model.GeneratedPack;
+import com.ysmef.compat.model.YSMJointMapper;
+import com.ysmef.compat.model.YSMMesh;
 import com.ysmef.compat.ysm.YSMGeoModel;
 import com.ysmef.compat.ysm.YsmModelPackage;
 import org.joml.Matrix4f;
@@ -10,9 +13,7 @@ import org.joml.Vector3f;
 
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
-import java.nio.file.Files;
 import java.nio.file.Path;
-import java.nio.file.StandardCopyOption;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.LinkedHashMap;
@@ -51,9 +52,6 @@ public class EFMeshJsonWriter {
             "head", "torso", "leftArm", "rightArm", "leftLeg", "rightLeg",
             "hat", "jacket", "leftSleeve", "rightSleeve", "leftPants", "rightPants"
     };
-
-    /** Prefix of the Epic Fight part generated for a YSM bone. */
-    public static final String BONE_PART_PREFIX = "y/";
 
     private record VertexKey(int px, int py, int pz, int nx, int ny, int nz, int u, int v, int jointId) {}
 
@@ -144,7 +142,7 @@ public class EFMeshJsonWriter {
 
         root.add("vertices", vertices);
 
-        writeFileAtomic(outFile, new GsonBuilder().create().toJson(root).getBytes(StandardCharsets.UTF_8));
+        GeneratedPack.writeFileAtomic(outFile, new GsonBuilder().create().toJson(root).getBytes(StandardCharsets.UTF_8));
         return quadCount[0];
     }
 
@@ -262,22 +260,7 @@ public class EFMeshJsonWriter {
             root.add("camera", camera);
         }
 
-        writeFileAtomic(runtimeFile, new GsonBuilder().create().toJson(root).getBytes(StandardCharsets.UTF_8));
-    }
-
-    /**
-     * Write a file atomically (temp file + rename) so a concurrently reading
-     * resource reload or cache scan can never observe a half-written file.
-     */
-    static void writeFileAtomic(Path target, byte[] bytes) throws IOException {
-        Files.createDirectories(target.getParent());
-        Path tmp = target.resolveSibling(target.getFileName().toString() + ".tmp");
-        Files.write(tmp, bytes);
-        try {
-            Files.move(tmp, target, StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING);
-        } catch (java.nio.file.AtomicMoveNotSupportedException ignored) {
-            Files.move(tmp, target, StandardCopyOption.REPLACE_EXISTING);
-        }
+        GeneratedPack.writeFileAtomic(runtimeFile, new GsonBuilder().create().toJson(root).getBytes(StandardCharsets.UTF_8));
     }
 
     /**
@@ -479,7 +462,7 @@ public class EFMeshJsonWriter {
 
     /** The Epic Fight part name carrying the geometry of the given YSM bone. */
     public static String partNameOf(YSMGeoModel.Bone bone) {
-        return BONE_PART_PREFIX + bone.name;
+        return YSMMesh.BONE_PART_PREFIX + bone.name;
     }
 
     /**
@@ -507,7 +490,7 @@ public class EFMeshJsonWriter {
      * <p>Pinned by {@code GarmentJointBindingTest#theMeshBakeAndTheRuntimeTableAgreeOnTheJoint},
      * which fails if this method and {@code writeRuntimeJson}'s joint ever disagree again.
      */
-    static int bakedJointId(YSMGeoModel.Bone bone, YSMGeoModel geoModel) {
+    public static int bakedJointId(YSMGeoModel.Bone bone, YSMGeoModel geoModel) {
         return YSMJointMapper.resolveJointId(bone, geoModel);
     }
 

@@ -182,6 +182,8 @@ YSM 自身同步给客户端的模型存放在 `config/yes_steve_model/cache/cli
 | `-Dysm_ef_compat.max_package_bytes=...` | `.ysm` 包/模型源文件大小上限（默认 512 MiB，防御畸形大文件） |
 | `-Dysm_ef_compat.max_decompressed_bytes=...` | `.ysm` 解压后二进制载荷大小上限（默认 512 MiB，防御解压炸弹） |
 
+解压预算不是单一常数，取以下三者最小：`max_decompressed_bytes`、JVM 最大堆的 1/4、以及（仅对从服务器下载的包，见 `config/ysm_epicfight_compat/server_models/`）`max(32 MiB, 32 × 压缩包大小)` 与 256 MiB 的较小者。解压缓冲按预算分配并在每次写入前检查，峰值约为输出的 2 倍；因此一个极小的高压缩比下载包会在分配大缓冲之前被拒绝，而本地受信任大包在堆足够时仍可解析。堆较小（如 1 GiB）时 512 MiB 不再是有效上限。旧版与新版容器的解压上限走同一套规则。
+
 ---
 
 ## 测试
@@ -215,7 +217,7 @@ YSM 自身同步给客户端的模型存放在 `config/yes_steve_model/cache/cli
 7. **贴图格式**：PNG/JPEG 直读；WebP/AVIF 经 YSM ImageStream 反射解码（OpenYSM/ModernYSM 内置，官方 2.6.5 缺失时跳过并告警）；BMP 不支持
 8. **战斗模式默认可见性**：以冻结默认环境静态求值 parallel scale 通道决定变体可见性，个别条件化变体可能首帧可见后被运行时覆盖
 9. **缓存健壮性**：manifest 记录输出哈希，缓存恢复前逐文件校验；损坏只重转该模型；所有输出原子写
-10. **安全上限**：`.ysm` 源文件与解压后载荷默认各限 512 MiB（`-Dysm_ef_compat.max_package_bytes` / `-Dysm_ef_compat.max_decompressed_bytes` 可覆盖），超大但受信任的模型需显式调高；二进制解析对 bone/cube/face 等段落计数同样设上限
+10. **安全上限**：`.ysm` 源文件默认限 512 MiB（`-Dysm_ef_compat.max_package_bytes` 可覆盖）；解压载荷预算 = min(`max_decompressed_bytes`, JVM 堆/4)，服务器下载包再限 min(256 MiB, 32 × 压缩大小) 且不低于 32 MiB，解压缓冲不超过预算（峰值约 2 倍输出）；二进制解析的动画段计数统一上限 100000（geometry 段为 1000000），超限按解析失败处理
 11. **轮盘映射迁移**：v1.9.0 起新增每模型映射 sidecar（`config/ysm_epicfight_compat/extra_animation_mappings/`），旧聚合文件 `extra_animation_mappings.json` 仍会被兼容读取，但不再写入
 12. **EF 站姿与模型裙摆余量的冲突（剩余穿模）**：Epic Fight 的默认 idle 是"一前一后"的迈步站姿，行走/冲刺/坠落也带腿部摆幅；而 `wine_fox/01_taisho_maid` 按"双腿并拢直立"的 rest 姿态建模，裙摆与腿只有约 **0.10 格**余量。EF 接管腿部动画后，腿会进入裙摆。当前骨段碰撞能约束部分布片，但不能保证整片裙摆不穿模：修正后的逐帧探针在坠落片段记录到 **7/36** 片布与腿部碰撞体发生接触；把碰撞体扩大到 2.0× 时，由于布片从一开始就在体积内，现有求解器会跳过这类初始重叠，并没有改善余量。将布片重绑到最近的腿，在 EF 走/跑/坠/跳与合成步态下、混合比例 0.2–1.0 均未增加间隙。已验证的改进方向是增加模型的裙摆与腿部间隙，或调整 EF 腿部动作；若要靠模组进一步解决，需要按裙摆表面而非单个骨段求解，并处理初始相交。测量见 `build/reports/ysm-ef-skirt-round.md`、`build/reports/ysm-rebind-round.md`。
 13. **连续尾巴的关节归属**：当尾巴从髋部向上弯曲时，不能按每段几何高度独立选择 EF 身体关节；`wine_fox/01_taisho_maid` 的旧缓存把 `Tail`–`Tail4` 放在 `Torso`，把 `Tail5`–`Tail7` 放在 `Chest`，上身动作会在尾巴中段拉开两组网格。现在整条尾巴以最靠近身体且有几何的尾巴骨骼决定身体关节；转换器源码指纹变化会令旧缓存重新生成。

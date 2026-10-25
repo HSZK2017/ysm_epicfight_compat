@@ -6,7 +6,7 @@ import com.ysmef.compat.access.YSMModelAccess;
 import com.ysmef.compat.access.YsmWheelAnimationState;
 import com.ysmef.compat.animation.YsmActiveWheels;
 import com.ysmef.compat.animation.YsmModelVariableState;
-import com.ysmef.compat.model.YsmExtraAnimationLibrary;
+import com.ysmef.compat.model.library.YsmExtraAnimationLibrary;
 import com.ysmef.compat.model.runtime.YsmBindArmature;
 import net.minecraft.client.Minecraft;
 import net.minecraft.world.entity.player.Player;

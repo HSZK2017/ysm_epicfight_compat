@@ -4,16 +4,17 @@ import javax.crypto.Cipher;
 import javax.crypto.spec.IvParameterSpec;
 import javax.crypto.spec.SecretKeySpec;
 import java.io.ByteArrayInputStream;
-import java.io.ByteArrayOutputStream;
 import java.nio.ByteBuffer;
 import java.nio.ByteOrder;
 import java.nio.charset.StandardCharsets;
 import java.security.GeneralSecurityException;
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
+import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Base64;
 import java.util.LinkedHashMap;
+import java.util.List;
 import java.util.Map;
 import java.util.Random;
 import java.util.zip.DataFormatException;
@@ -75,16 +76,63 @@ public final class YsmFileCrypto {
     /**
      * Upper bound for the fully decompressed model payload. A valid package is a
      * single avatar (geometry + textures + animations), so anything beyond this
-     * is either corrupt or a deliberate decompression bomb; cap it before
-     * ByteArrayOutputStream can exhaust the heap. Overridable with the
+     * is either corrupt or a deliberate decompression bomb. Overridable with the
      * ysm_ef_compat.max_decompressed_bytes system property for unusually large
      * (but trusted) packages.
+     *
+     * <p>The cap alone is not a memory bound: a limit of 512 MiB is worthless on a
+     * 1 GiB heap, and a limit this large lets a tiny compressed frame ask for an
+     * allocation the JVM cannot serve. {@link #decompressionBudget} therefore lowers
+     * it to a fraction of the heap for every source and adds a source-aware bound for
+     * packages this client downloaded, and {@link BoundedBytes} refuses to grow past
+     * the budget instead of discovering the overrun after a buffer has already been
+     * doubled. See the two call sites in {@link YsmModelPackage}.
      */
     private static final long MAX_DECOMPRESSED_BYTES = Math.max(1L,
             Long.getLong("ysm_ef_compat.max_decompressed_bytes", 512L * 1024L * 1024L).longValue());
     /** Mirrors YsmModelPackage's source-file cap for direct decrypt callers. */
     private static final long MAX_ENCRYPTED_PACKAGE_BYTES = Math.max(1L,
             Long.getLong("ysm_ef_compat.max_package_bytes", 512L * 1024L * 1024L).longValue());
+
+    /** One decompression may ask for at most this fraction of the JVM's maximum heap. */
+    private static final long HEAP_BUDGET_DIVISOR = 4L;
+    /** Floor of the heap-derived bound, so a small test heap still decodes small packages. */
+    private static final long MIN_HEAP_BUDGET = 16L * 1024L * 1024L;
+    /** Absolute ceiling for a downloaded package, however large the client heap is. */
+    private static final long MAX_UNTRUSTED_DECOMPRESSED_BYTES = Math.min(
+            MAX_DECOMPRESSED_BYTES, 256L * 1024L * 1024L);
+    /** A downloaded package may expand at most this many times its own compressed size. */
+    private static final long UNTRUSTED_EXPANSION_RATIO = 32L;
+    /** Floor for the ratio bound: a downloaded model is never so small that 32x is unusable. */
+    private static final long UNTRUSTED_MIN_BUDGET = 32L * 1024L * 1024L;
+
+    /**
+     * The largest decompressed payload allowed for one package.
+     *
+     * <p>Three independent bounds, smallest wins:
+     * <ul>
+     *   <li>the configured cap ({@link #MAX_DECOMPRESSED_BYTES});</li>
+     *   <li>a quarter of the maximum heap - a decompression that asks for most of the
+     *       heap cannot succeed, so it must fail as a rejected package instead of an
+     *       {@code OutOfMemoryError} that takes the conversion thread down;</li>
+     *   <li>for a package this client did not get from its own user (downloaded from
+     *       the connected server), {@code packageBytes * }{@link #UNTRUSTED_EXPANSION_RATIO}
+     *       plus a 256 MiB ceiling. A real model compresses by roughly 2-15x; the
+     *       cheap attack is a tiny frame that expands thousands of times, and the ratio
+     *       bound refuses that one before any large allocation while leaving every
+     *       legitimate package room to decode.</li>
+     * </ul>
+     */
+    static long decompressionBudget(long packageBytes, boolean untrustedSource) {
+        long budget = Math.min(MAX_DECOMPRESSED_BYTES,
+                Math.max(MIN_HEAP_BUDGET, Runtime.getRuntime().maxMemory() / HEAP_BUDGET_DIVISOR));
+        if (untrustedSource) {
+            long ratioBound = Math.max(UNTRUSTED_MIN_BUDGET,
+                    packageBytes <= 0L ? 0L : packageBytes * UNTRUSTED_EXPANSION_RATIO);
+            budget = Math.min(budget, Math.min(MAX_UNTRUSTED_DECOMPRESSED_BYTES, ratioBound));
+        }
+        return Math.max(1L, budget);
+    }
 
     private YsmFileCrypto() {}
 
@@ -133,6 +181,19 @@ public final class YsmFileCrypto {
      * {@link #containerVersion(byte[])}.
      */
     public static byte[] decryptYsmFile(byte[] fileData) {
+        return decryptYsmFile(fileData, false);
+    }
+
+    /**
+     * {@link #decryptYsmFile(byte[])} with an explicit trust decision.
+     *
+     * @param untrustedSource true for a package this client did not get from its own
+     *                        user (currently: one downloaded from the connected
+     *                        server); its decompression budget is additionally
+     *                        bounded by its compressed size and a fixed ceiling - see
+     *                        {@link #decompressionBudget}.
+     */
+    public static byte[] decryptYsmFile(byte[] fileData, boolean untrustedSource) {
         if (fileData == null || fileData.length < 8 + 24 + 32 + 8) {
             throw new IllegalArgumentException("Invalid YSM file: too short");
         }
@@ -206,7 +267,7 @@ public final class YsmFileCrypto {
         byte[] zstdData = Arrays.copyOfRange(xorredData, zstdOffset, xorredData.length);
 
         byte[] washed = washZstd(zstdData);
-        return zstdDecompress(washed);
+        return zstdDecompress(washed, decompressionBudget(fileData.length, untrustedSource));
     }
 
     /**
@@ -246,6 +307,16 @@ public final class YsmFileCrypto {
      *         real answer is "a generation this reader does not know".
      */
     public static Map<String, byte[]> decryptLegacyYsmFile(byte[] fileData) {
+        return decryptLegacyYsmFile(fileData, false);
+    }
+
+    /**
+     * {@link #decryptLegacyYsmFile(byte[])} with an explicit trust decision; the
+     * decompression budget applies to the sum of all decoded entries.
+     *
+     * @param untrustedSource see {@link #decryptYsmFile(byte[], boolean)}
+     */
+    public static Map<String, byte[]> decryptLegacyYsmFile(byte[] fileData, boolean untrustedSource) {
         if (fileData == null || fileData.length < LEGACY_HEADER_LENGTH) {
             throw new IllegalArgumentException("Invalid YSM file: too short for a legacy container");
         }
@@ -269,27 +340,32 @@ public final class YsmFileCrypto {
             throw new IllegalArgumentException("Invalid YSM file: legacy container checksum mismatch"
                     + " (modified after packaging, or corrupted/truncated)");
         }
-        return readLegacyEntries(body, version);
+        return readLegacyEntries(body, version, decompressionBudget(fileData.length, untrustedSource));
     }
 
     // ------------------------------------------------------------------
     // Legacy container entries
     // ------------------------------------------------------------------
 
-    private static Map<String, byte[]> readLegacyEntries(byte[] body, int version) {
+    private static Map<String, byte[]> readLegacyEntries(byte[] body, int version, long totalBudget) {
         ByteArrayInputStream in = new ByteArrayInputStream(body);
         Map<String, byte[]> files = new LinkedHashMap<>();
-        long decompressedBudget = MAX_DECOMPRESSED_BYTES;
+        // The budget is shared by every entry, and each entry's inflate is given what is
+        // left: a single small entry that expands past the remaining budget is refused
+        // before its buffer grows, not after the whole container has been decoded.
+        long remainingBudget = totalBudget;
         while (in.available() > 0) {
             int before = in.available();
             String name = version == CONTAINER_LEGACY_I
                     ? readLegacyString(in, false)
                     : readLegacyString(in, true);
-            byte[] raw = version == CONTAINER_LEGACY_I ? readLegacyEntryV1(in) : readLegacyEntryV2(in);
-            decompressedBudget -= raw.length;
-            if (decompressedBudget < 0) {
+            byte[] raw = version == CONTAINER_LEGACY_I
+                    ? readLegacyEntryV1(in, remainingBudget)
+                    : readLegacyEntryV2(in, remainingBudget);
+            remainingBudget -= raw.length;
+            if (remainingBudget < 0) {
                 throw new IllegalArgumentException("Invalid YSM file: legacy container inflates beyond the "
-                        + MAX_DECOMPRESSED_BYTES + " byte safety limit");
+                        + totalBudget + " byte safety limit");
             }
             files.put(name, raw);
             if (in.available() >= before) {
@@ -307,23 +383,23 @@ public final class YsmFileCrypto {
      * Version-1 entry: name, size, key (16), iv (16), file. The key and iv are stored in clear -
      * the container's own MD5 is the only protection this generation has.
      */
-    private static byte[] readLegacyEntryV1(ByteArrayInputStream in) {
+    private static byte[] readLegacyEntryV1(ByteArrayInputStream in, long budget) {
         int size = readLegacyInt(in);
         byte[] key = readLegacyBlock(in, AES_KEY_LENGTH);
         byte[] iv = readLegacyBlock(in, AES_IV_LENGTH);
         byte[] fileData = readLegacyBlock(in, size);
-        return inflate(aesDecrypt(key, iv, fileData), MAX_DECOMPRESSED_BYTES);
+        return inflate(aesDecrypt(key, iv, fileData), budget);
     }
 
     /** Version-2 entry: name, size, encrypted key size, encrypted key, iv (16), file. */
-    private static byte[] readLegacyEntryV2(ByteArrayInputStream in) {
+    private static byte[] readLegacyEntryV2(ByteArrayInputStream in, long budget) {
         int fileSize = readLegacyInt(in);
         int cipherKeySize = readLegacyInt(in);
         byte[] cipherSecretKey = readLegacyBlock(in, cipherKeySize);
         byte[] iv = readLegacyBlock(in, AES_IV_LENGTH);
         byte[] fileData = readLegacyBlock(in, fileSize);
         byte[] secretKey = aesDecrypt(legacyKeyFromFileData(fileData), iv, cipherSecretKey);
-        return inflate(aesDecrypt(secretKey, iv, fileData), MAX_DECOMPRESSED_BYTES);
+        return inflate(aesDecrypt(secretKey, iv, fileData), budget);
     }
 
     /**
@@ -409,8 +485,10 @@ public final class YsmFileCrypto {
 
     /**
      * zlib-wrapped deflate, the compression of both legacy generations (YSM's
-     * {@code DeflateUtil#decompressBytes}). Bounded, and it refuses to spin: an inflater that
-     * wants input it will never get is a damaged stream, not a slow one.
+     * {@code DeflateUtil#decompressBytes}). Bounded before every copy - a budget of
+     * 512 MiB on a 1 GiB heap is not a bound the JVM can honour - and it refuses to
+     * spin: an inflater that wants input it will never get is a damaged stream, not
+     * a slow one.
      */
     private static byte[] inflate(byte[] input, long budget) {
         if (input.length == 0) {
@@ -419,8 +497,7 @@ public final class YsmFileCrypto {
         Inflater inflater = new Inflater();
         try {
             inflater.setInput(input);
-            ByteArrayOutputStream out = new ByteArrayOutputStream(
-                    (int) Math.max(64L, Math.min((long) input.length * 4L, 1L << 20)));
+            BoundedBytes out = new BoundedBytes(budget);
             byte[] buffer = new byte[65536];
             while (!inflater.finished()) {
                 int read = inflater.inflate(buffer);
@@ -429,10 +506,6 @@ public final class YsmFileCrypto {
                             "Invalid YSM file: legacy container deflate stream is truncated or stalled");
                 }
                 out.write(buffer, 0, read);
-                if (out.size() > budget) {
-                    throw new IllegalArgumentException("Invalid YSM file: legacy container inflates beyond the "
-                            + budget + " byte safety limit");
-                }
             }
             return out.toByteArray();
         } catch (DataFormatException e) {
@@ -466,27 +539,79 @@ public final class YsmFileCrypto {
     /**
      * Decompress a standard zstd frame. YSM's frames do not carry a content-size
      * field, so a streaming decompressor is used instead of size-based allocation.
-     * The total output is capped to {@link #MAX_DECOMPRESSED_BYTES} so a malicious
-     * or corrupt frame cannot balloon the heap.
+     * The total output is bounded by {@code budget} (see {@link #decompressionBudget}),
+     * checked before every copy and enforced by {@link BoundedBytes}: a tiny frame that
+     * expands without bound is refused before the buffer holding the output can outgrow
+     * the budget.
      */
-    private static byte[] zstdDecompress(byte[] data) {
+    static byte[] zstdDecompress(byte[] data, long budget) {
         try (com.github.luben.zstd.ZstdInputStream stream =
-                     new com.github.luben.zstd.ZstdInputStream(new java.io.ByteArrayInputStream(data));
-             java.io.ByteArrayOutputStream out = new java.io.ByteArrayOutputStream()) {
+                     new com.github.luben.zstd.ZstdInputStream(new java.io.ByteArrayInputStream(data))) {
             byte[] buf = new byte[65536];
-            long total = 0L;
+            BoundedBytes out = new BoundedBytes(budget);
             int read;
             while ((read = stream.read(buf)) != -1) {
-                total += read;
-                if (total > MAX_DECOMPRESSED_BYTES) {
-                    throw new java.io.IOException(
-                            "zstd output exceeds the " + MAX_DECOMPRESSED_BYTES + " byte safety limit");
-                }
                 out.write(buf, 0, read);
             }
             return out.toByteArray();
         } catch (java.io.IOException e) {
             throw new IllegalStateException("zstd decompression failed: " + e.getMessage(), e);
+        }
+    }
+
+    /**
+     * A growable byte sink with a hard limit, for data whose size is controlled by the
+     * package being decoded.
+     *
+     * <p>{@code ByteArrayOutputStream} is the wrong tool here: it doubles its array when
+     * it grows, so writing {@code budget} bytes can allocate up to {@code 2 * budget}
+     * before the first over-limit check could run, and {@code toByteArray()} then copies
+     * the whole thing again. This class appends into 1 MiB chunks whose total never
+     * exceeds the limit, and allocates the result once at the end, so the peak is output
+     * plus result ({@code 2 * budget}) rather than a doubling that can outrun any check.
+     *
+     * <p>Not thread-safe; every use is local to one decompression.
+     */
+    private static final class BoundedBytes {
+        private static final int CHUNK = 1 << 20;
+        private final long limit;
+        private final List<byte[]> chunks = new ArrayList<>();
+        private long size;
+
+        BoundedBytes(long limit) {
+            this.limit = Math.max(1L, Math.min(limit, Integer.MAX_VALUE - 8L));
+        }
+
+        void write(byte[] source, int offset, int length) {
+            if (length < 0 || size + length > limit) {
+                throw new IllegalStateException("decompressed payload exceeds the " + limit
+                        + " byte safety limit (refusing to allocate more)");
+            }
+            int remaining = length;
+            int sourceOffset = offset;
+            while (remaining > 0) {
+                int chunkIndex = (int) (size / CHUNK);
+                int chunkOffset = (int) (size % CHUNK);
+                if (chunkIndex == chunks.size()) {
+                    chunks.add(new byte[CHUNK]);
+                }
+                int copied = Math.min(remaining, CHUNK - chunkOffset);
+                System.arraycopy(source, sourceOffset, chunks.get(chunkIndex), chunkOffset, copied);
+                size += copied;
+                sourceOffset += copied;
+                remaining -= copied;
+            }
+        }
+
+        byte[] toByteArray() {
+            byte[] out = new byte[(int) size];
+            int position = 0;
+            for (int i = 0; i < chunks.size(); i++) {
+                int copied = (int) Math.min(CHUNK, size - (long) i * CHUNK);
+                System.arraycopy(chunks.get(i), 0, out, position, copied);
+                position += copied;
+            }
+            return out;
         }
     }
 

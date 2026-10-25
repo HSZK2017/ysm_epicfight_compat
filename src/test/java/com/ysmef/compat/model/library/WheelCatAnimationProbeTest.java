@@ -1,5 +1,7 @@
-package com.ysmef.compat.model;
+package com.ysmef.compat.model.library;
 
+import com.ysmef.compat.model.JointTable;
+import com.ysmef.compat.model.library.YsmExtraFrameWriter;
 import com.ysmef.compat.ysm.YsmModelPackage;
 import com.ysmef.compat.ysm.script.ScriptAnim;
 import org.junit.jupiter.api.Assumptions;

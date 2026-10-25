@@ -2,7 +2,7 @@ package com.ysmef.compat.renderer;
 
 import com.ysmef.compat.access.YSMBattleMode;
 import com.ysmef.compat.model.YSMMesh;
-import com.ysmef.compat.model.YSMMeshLibrary;
+import com.ysmef.compat.model.library.YSMMeshLibrary;
 import com.ysmef.compat.mixin.accessor.LivingEntityRendererLayersMixin;
 import com.ysmef.compat.renderer.layer.YsmConditionalArmorLayer;
 import com.ysmef.compat.renderer.layer.YsmConditionalElytraLayer;

@@ -283,7 +283,8 @@ public final class TextureStore {
         deleteStaleTextureFiles(keepTexturePaths, PACK_ROOT, TEXTURE_CACHE_DIR);
     }
 
-    static void deleteStaleTextureFiles(Set<String> keepTexturePaths, Path packRoot, Path textureCacheDir) {
+    /** {@link #deleteStaleTextureFiles(Set)} against explicit roots (the cache tests use temporary ones). */
+    public static void deleteStaleTextureFiles(Set<String> keepTexturePaths, Path packRoot, Path textureCacheDir) {
         Path packTextures = packRoot.resolve("assets").resolve(MESH_NAMESPACE).resolve("textures");
         try (var stream = Files.walk(packTextures)) {
             stream.filter(Files::isRegularFile)
@@ -495,7 +496,7 @@ public final class TextureStore {
                         "YSM-EF Compat: refused to write texture cache outside the cache root for {}", rl);
                 return;
             }
-            EFMeshJsonWriter.writeFileAtomic(cacheFile, data);
+            GeneratedPack.writeFileAtomic(cacheFile, data);
         } catch (IOException e) {
             YSMEpicFightCompat.LOGGER.warn("YSM-EF Compat: failed to cache texture bytes for {}", rl);
         }
@@ -603,7 +604,8 @@ public final class TextureStore {
         return verifyTextureCache(TEXTURE_CACHE_DIR, rl, size, hash);
     }
 
-    static boolean verifyTextureCache(Path cacheRoot, ResourceLocation rl, long size, String hash) {
+    /** {@link #verifyTextureCache(ResourceLocation, long, String)} against an explicit cache root. */
+    public static boolean verifyTextureCache(Path cacheRoot, ResourceLocation rl, long size, String hash) {
         Path cacheFile = textureCachePath(cacheRoot, rl);
         if (cacheFile == null) {
             return false;

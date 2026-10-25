@@ -69,7 +69,7 @@ public final class YsmIrisComputePath {
     // draw dispatch through RenderBridgeRegistry, so the model package never
     // imports this class (the model <-> gpu/cpu package cycle is broken).
     static {
-        com.ysmef.compat.model.YSMMeshLibrary.registerMeshReleaser(new com.ysmef.compat.model.MeshReleaser() {
+        com.ysmef.compat.model.library.YSMMeshLibrary.registerMeshReleaser(new com.ysmef.compat.model.MeshReleaser() {
             @Override
             public void disposeMesh(YSMMesh mesh) {
                 YsmIrisComputePath.disposeMesh(mesh);

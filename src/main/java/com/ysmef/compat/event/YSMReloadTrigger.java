@@ -2,7 +2,7 @@ package com.ysmef.compat.event;
 
 import com.ysmef.compat.YSMEpicFightCompat;
 import com.ysmef.compat.access.YSMModelAccess;
-import com.ysmef.compat.model.YSMMeshLibrary;
+import com.ysmef.compat.model.library.YSMMeshLibrary;
 import com.ysmef.compat.network.ModelSyncClient;
 import net.minecraft.client.Minecraft;
 import net.minecraftforge.api.distmarker.Dist;

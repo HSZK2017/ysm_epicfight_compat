@@ -1,5 +1,6 @@
-package com.ysmef.compat.model;
+package com.ysmef.compat.model.library;
 
+import com.ysmef.compat.model.library.EFMeshJsonWriter;
 import com.ysmef.compat.testutil.LocalModelFixtures;
 
 import com.google.gson.JsonObject;

@@ -1,4 +1,7 @@
-package com.ysmef.compat.model;
+package com.ysmef.compat.model.library;
+
+import com.ysmef.compat.model.library.YsmExtraFrameWriter;
+import com.ysmef.compat.model.library.YsmWheelFrameHash;
 
 import com.google.gson.JsonObject;
 import org.junit.jupiter.api.Test;

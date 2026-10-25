@@ -1,6 +1,7 @@
 package com.ysmef.compat.network;
 
 import com.ysmef.compat.YSMEpicFightCompat;
+import com.ysmef.compat.ysm.YsmModelPackage;
 
 import java.util.Map;
 import java.util.Set;
@@ -74,6 +75,19 @@ public final class ModelSyncClient {
                         "YSM-EF Compat: ignoring a model-sync entry with an implausible name (modelId {} chars, "
                                 + "texture {} chars, max {})", modelId.length(),
                         textureName == null ? 0 : textureName.length(), MAX_NAME_LENGTH);
+            }
+            return;
+        }
+        // The id is a name, but it is spent as a relative path on the client (and on
+        // the render thread). An id that is not a legal path on every supported OS is
+        // refused here, at the boundary, instead of being stored and thrown out of the
+        // filesystem later: a Windows client cannot even represent "a?b", and the
+        // rejected entry is only a malformed broadcast, not something to fall back on.
+        if (YsmModelPackage.safeRelativePath(modelId) == null) {
+            if (REPORTED.add("unsafe-path")) {
+                YSMEpicFightCompat.LOGGER.warn(
+                        "YSM-EF Compat: ignoring a model-sync entry whose model id is not a legal model path "
+                                + "({} chars)", modelId.length());
             }
             return;
         }

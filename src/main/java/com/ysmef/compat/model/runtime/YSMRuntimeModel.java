@@ -7,9 +7,8 @@ import com.google.gson.JsonParser;
 import com.ysmef.compat.YSMEpicFightCompat;
 import com.ysmef.compat.access.YsmModelVariableReader;
 import com.ysmef.compat.animation.YsmModelVariableState;
-import com.ysmef.compat.model.EFMeshJsonWriter;
+import com.ysmef.compat.model.GeneratedPack;
 import com.ysmef.compat.model.YSMMesh;
-import com.ysmef.compat.model.YSMMeshLibrary;
 import com.ysmef.compat.ysm.YsmPhysicsBinding;
 import com.ysmef.compat.ysm.script.Molang;
 import com.ysmef.compat.ysm.script.ScriptAnim;
@@ -485,10 +484,10 @@ public final class YSMRuntimeModel {
         List<Integer> idxs = new ArrayList<>();
         for (Map.Entry<String, MeshPart> entry : mesh.getPartEntrySetSafe()) {
             String partName = entry.getKey();
-            if (!partName.startsWith(EFMeshJsonWriter.BONE_PART_PREFIX)) {
+            if (!partName.startsWith(YSMMesh.BONE_PART_PREFIX)) {
                 continue;
             }
-            String boneName = partName.substring(EFMeshJsonWriter.BONE_PART_PREFIX.length());
+            String boneName = partName.substring(YSMMesh.BONE_PART_PREFIX.length());
             Integer boneIdx = boneIndex.get(boneName);
             parts.add(entry.getValue());
             names.add(partName);
@@ -1242,7 +1241,7 @@ public final class YSMRuntimeModel {
     }
 
     private static YSMRuntimeModel loadAndCompile(String modelId) {
-        Path file = YSMMeshLibrary.getRuntimeFile(YSMMeshLibrary.meshIdOf(modelId));
+        Path file = GeneratedPack.runtimeFile(GeneratedPack.meshIdOf(modelId));
         try {
             String json = Files.readString(file);
             return compile(modelId, JsonParser.parseString(json).getAsJsonObject());

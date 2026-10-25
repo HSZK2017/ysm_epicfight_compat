@@ -30,21 +30,23 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
  * camera and layer code below it asked them; the package loader in {@code ysm} reached up into
  * the converter and the physics runtime; the packets and their handlers sat in two packages that
  * called each other; and the mesh draw and the runtime compile called the RealCamera bridge,
- * which reads both. {@code docs/ARCHITECTURE.md} asked for no new back edges, but nothing
- * checked it, and a refactor could not tell which of its moves actually removed a cycle.
+ * which reads both. Under all of that, {@code model} held two layers in one package: the meshes
+ * and joint tables the runtime reads, and the conversion pipeline and mesh library that compile
+ * and invalidate runtime models; they now sit below and above {@code model.runtime}.
+ * {@code docs/ARCHITECTURE.md} asked for no new back edges, but nothing checked it, and a
+ * refactor could not tell which of its moves actually removed a cycle.
  *
  * <p>The rule is read from source, like {@link MixinPackageContractTest}: imports and fully
  * qualified names in code count; comments and string literals do not, so a {@code {@link}} to a
  * higher layer is documentation, not a dependency. References inside one package are not edges.
  *
- * <p>Two deliberate exceptions:
- * <ul>
- *   <li>The mod entry class is the composition root: it wires config, network and model at
- *       startup, and every package may still use its {@code LOGGER} and {@code MODID}.</li>
- *   <li>{@link #KNOWN_BACK_EDGES}: the model package's remaining calls into the runtime it
- *       sits below. The list only shrinks - an entry whose edge no longer exists fails the
- *       test until it is deleted, so a fixed edge cannot quietly come back.</li>
- * </ul>
+ * <p>One deliberate exception: the mod entry class is the composition root. It wires config,
+ * network and model at startup, and every package may still use its {@code LOGGER} and
+ * {@code MODID}.
+ *
+ * <p>When a lower layer has to reach a higher one, the call goes through an interface the lower
+ * layer owns and the higher one registers at client setup - {@code RenderBridgeRegistry} for the
+ * skinning paths, the mesh runtime and RealCamera's capture check - not through an exception here.
  */
 class PackageLayeringContractTest {
 
@@ -72,10 +74,12 @@ class PackageLayeringContractTest {
             // per-entity state queries: battle mode, selected model, model variables
             List.of("access"),
             List.of("animation"),
-            // conversion, generated meshes and their registry
+            // converted meshes, joint tables, textures, the generated pack layout, render bridges
             List.of("model"),
             // compiled runtime models, animators, physics
             List.of("model.runtime"),
+            // the conversion pipeline and the mesh library: convert, cache, register, evict
+            List.of("model.library"),
             // render backends and bridges that consume meshes and runtime models
             List.of("gpu", "realcamera", "renderer.layer"),
             List.of("cpu"),
@@ -83,26 +87,6 @@ class PackageLayeringContractTest {
             List.of("eftlm"),
             // entry points into the game: events and mixins
             List.of("event", "mixin", "mixin.eftlm"));
-
-    /**
-     * Class-level edges from the model package into the runtime above it, frozen at the point
-     * the rest of the package graph became acyclic. Conversion still borrows runtime rules (the
-     * default-hidden bones, the shared joint pivots), the mesh draw still rebinds through the
-     * runtime armature, and the mesh library still invalidates runtime caches directly. Each is
-     * meant to move behind an interface or into a shared lower layer; delete its line here when
-     * it does.
-     */
-    private static final Set<String> KNOWN_BACK_EDGES = Set.of(
-            "model.EFMeshJsonWriter -> model.runtime.YSMRuntimeModel",
-            "model.YSMMesh -> model.runtime.YSMRuntimeBridge",
-            "model.YSMMesh -> model.runtime.YsmBindArmature",
-            "model.YSMMeshLibrary -> model.runtime.YSMRuntimeModel",
-            "model.YSMMeshLibrary -> model.runtime.YsmBindArmature",
-            "model.YSMMeshLibrary -> model.runtime.YsmBoneOverrides",
-            "model.YSMMeshLibrary -> model.runtime.YsmMeshSecondaryMotion",
-            "model.YSMMeshLibrary -> model.runtime.YsmPhysicsOverrides",
-            "model.YsmExtraFrameWriter -> model.runtime.YSMRuntimeModel",
-            "model.YsmExtraFrameWriter -> model.runtime.YsmBindArmature");
 
     private static final Pattern PACKAGE = Pattern.compile("^package\\s+([\\w.]+)\\s*;", Pattern.MULTILINE);
     private static final Pattern IMPORT =
@@ -121,7 +105,6 @@ class PackageLayeringContractTest {
             }
         }
 
-        Set<String> seenKnown = new TreeSet<>();
         for (Edge edge : sources.edges()) {
             if (edge.fromClass().equals(ENTRY_CLASS) && edge.fromPackage().isEmpty()) {
                 continue;
@@ -131,19 +114,9 @@ class PackageLayeringContractTest {
             if (from == null || to == null || to < from) {
                 continue;
             }
-            if (KNOWN_BACK_EDGES.contains(edge.label())) {
-                seenKnown.add(edge.label());
-                continue;
-            }
             problems.add(edge.label() + " (" + display(edge.fromPackage()) + " is layer " + from + ", "
                     + display(edge.toPackage()) + " is layer " + to
                     + (from.equals(to) ? ": the same layer" : "") + ")");
-        }
-
-        for (String known : new TreeSet<>(KNOWN_BACK_EDGES)) {
-            if (!seenKnown.contains(known)) {
-                problems.add("KNOWN_BACK_EDGES lists '" + known + "', which no longer exists - delete the entry");
-            }
         }
 
         assertTrue(problems.isEmpty(),

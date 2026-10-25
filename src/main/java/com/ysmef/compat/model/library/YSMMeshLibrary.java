@@ -1,12 +1,21 @@
-package com.ysmef.compat.model;
+package com.ysmef.compat.model.library;
 
 import com.google.gson.JsonElement;
 import com.google.gson.JsonObject;
 import com.google.gson.JsonParser;
 import com.ysmef.compat.YSMEpicFightCompat;
 import com.ysmef.compat.config.YSMCompatConfig;
-import com.ysmef.compat.model.YsmModelConverter.ModelResult;
-import com.ysmef.compat.model.YsmModelConverter.TextureEntry;
+import com.ysmef.compat.model.GeneratedPack;
+import com.ysmef.compat.model.MeshReleaser;
+import com.ysmef.compat.model.TextureStore;
+import com.ysmef.compat.model.YSMMesh;
+import com.ysmef.compat.model.library.GeneratedModelCache;
+import com.ysmef.compat.model.library.ManifestStore;
+import com.ysmef.compat.model.library.YsmModelConverter;
+import com.ysmef.compat.model.library.YsmModelConverter.ModelResult;
+import com.ysmef.compat.model.library.YsmModelConverter.TextureEntry;
+import com.ysmef.compat.model.library.YsmExtraAnimationLibrary;
+import com.ysmef.compat.model.library.YsmModelManifestEntry;
 import com.ysmef.compat.model.runtime.YSMRuntimeModel;
 import com.ysmef.compat.ysm.YsmModelPackage;
 import com.mojang.blaze3d.systems.RenderSystem;
@@ -61,10 +70,10 @@ import java.util.concurrent.Future;
 public class YSMMeshLibrary {
 
     private static final Path CONFIG_ROOT = Paths.get("config", "ysm_epicfight_compat");
-    /** Mesh JSON output dir inside the generated pack (pack root lives in TextureStore). */
-    private static final Path MESH_DIR = TextureStore.PACK_ROOT.resolve("assets").resolve(YSMEpicFightCompat.MODID).resolve("animmodels").resolve("entity");
+    /** Mesh JSON output dir inside the generated pack (layout in GeneratedPack). */
+    private static final Path MESH_DIR = GeneratedPack.MESH_DIR;
     /** Runtime script JSON output dir inside the generated pack. */
-    private static final Path RUNTIME_DIR = TextureStore.PACK_ROOT.resolve("assets").resolve(YSMEpicFightCompat.MODID).resolve("ysm_runtime").resolve("entity");
+    private static final Path RUNTIME_DIR = GeneratedPack.RUNTIME_DIR;
     private static final GeneratedModelCache MODEL_CACHE = new GeneratedModelCache(MESH_DIR, RUNTIME_DIR);
     private static final YsmModelConverter MODEL_CONVERTER = new YsmModelConverter(MESH_DIR, RUNTIME_DIR);
 
@@ -212,14 +221,6 @@ public class YSMMeshLibrary {
     }
 
     /**
-     * Directory inside the generated pack where Epic Fight animmodels mesh JSONs
-     * live (assets/<modid>/animmodels/entity).
-     */
-    public static Path getMeshDir() {
-        return MESH_DIR;
-    }
-
-    /**
      * Register raw texture bytes (PNG/JPEG or raw RGBA with accompanying info)
      * under our own resource location, ready for on-demand upload to the texture
      * manager (see ensureTextureUploaded).
@@ -230,24 +231,6 @@ public class YSMMeshLibrary {
      */
     public static ResourceLocation registerTextureBytes(String relativePath, byte[] data) {
         return TextureStore.registerTextureBytes(relativePath, data);
-    }
-
-    /**
-     * The runtime script JSON (bone table + molang animations) generated for the
-     * given mesh id, evaluated by YSMRuntimeModel at render time.
-     */
-    public static Path getRuntimeFile(String meshId) {
-        return RUNTIME_DIR.resolve(meshId + ".json");
-    }
-
-    /** The directory holding every converted model's runtime JSON (recursive: per-namespace subdirs). */
-    public static Path getRuntimeEntityDir() {
-        return RUNTIME_DIR;
-    }
-
-    /** modelId -> meshId (sanitized), for runtime lookup. */
-    public static String meshIdOf(String modelId) {
-        return TextureStore.sanitize(modelId);
     }
 
     /**

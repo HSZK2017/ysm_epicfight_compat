@@ -1,8 +1,11 @@
-package com.ysmef.compat.model;
+package com.ysmef.compat.model.library;
 
 import com.google.gson.JsonObject;
-import com.ysmef.compat.model.YsmModelConverter.ModelResult;
-import com.ysmef.compat.model.YsmModelConverter.TextureEntry;
+import com.ysmef.compat.model.TextureStore;
+import com.ysmef.compat.model.library.GeneratedModelCache;
+import com.ysmef.compat.model.library.YsmModelConverter.ModelResult;
+import com.ysmef.compat.model.library.YsmModelConverter.TextureEntry;
+import com.ysmef.compat.model.library.YsmModelManifestEntry;
 import net.minecraft.resources.ResourceLocation;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;

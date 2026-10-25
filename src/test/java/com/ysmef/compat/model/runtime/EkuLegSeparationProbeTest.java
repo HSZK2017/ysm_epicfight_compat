@@ -5,8 +5,9 @@ import com.google.gson.JsonElement;
 import com.google.gson.JsonObject;
 import com.google.gson.JsonParser;
 import com.ysmef.compat.model.BoneAlternateForms;
-import com.ysmef.compat.model.EFMeshJsonWriter;
+import com.ysmef.compat.model.library.EFMeshJsonWriter;
 import com.ysmef.compat.model.JointTable;
+import com.ysmef.compat.model.YSMMesh;
 import com.ysmef.compat.ysm.YsmModelPackage;
 import org.joml.Matrix4f;
 import org.joml.Vector3f;
@@ -439,10 +440,10 @@ class EkuLegSeparationProbeTest {
         Map<Integer, List<Vector3f>> rawVerts = new LinkedHashMap<>();
         for (Map.Entry<String, JsonElement> entry : verticesJson.getAsJsonObject("parts").entrySet()) {
             String partName = entry.getKey();
-            if (!partName.startsWith(EFMeshJsonWriter.BONE_PART_PREFIX)) {
+            if (!partName.startsWith(YSMMesh.BONE_PART_PREFIX)) {
                 continue;
             }
-            Integer boneIndex = indexOfName.get(partName.substring(EFMeshJsonWriter.BONE_PART_PREFIX.length()));
+            Integer boneIndex = indexOfName.get(partName.substring(YSMMesh.BONE_PART_PREFIX.length()));
             if (boneIndex == null) {
                 continue;
             }
@@ -656,10 +657,10 @@ class EkuLegSeparationProbeTest {
             List<YsmBindArmature.BoneGeometry> parts = new ArrayList<>();
             for (Map.Entry<String, JsonElement> entry : verticesJson.getAsJsonObject("parts").entrySet()) {
                 String partName = entry.getKey();
-                if (!partName.startsWith(EFMeshJsonWriter.BONE_PART_PREFIX)) {
+                if (!partName.startsWith(YSMMesh.BONE_PART_PREFIX)) {
                     continue;
                 }
-                Integer boneIndex = indexOfName.get(partName.substring(EFMeshJsonWriter.BONE_PART_PREFIX.length()));
+                Integer boneIndex = indexOfName.get(partName.substring(YSMMesh.BONE_PART_PREFIX.length()));
                 if (boneIndex == null) {
                     continue;
                 }

@@ -1,6 +1,8 @@
-package com.ysmef.compat.model;
+package com.ysmef.compat.model.library;
 
 import com.ysmef.compat.YSMEpicFightCompat;
+import com.ysmef.compat.model.YSMMesh;
+import com.ysmef.compat.model.library.YSMMeshLibrary;
 
 /**
  * Owns meshes evicted from Epic Fight's cache but still potentially referenced

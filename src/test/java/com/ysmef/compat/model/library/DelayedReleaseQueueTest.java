@@ -1,4 +1,6 @@
-package com.ysmef.compat.model;
+package com.ysmef.compat.model.library;
+
+import com.ysmef.compat.model.library.DelayedReleaseQueue;
 
 import org.junit.jupiter.api.Test;
 

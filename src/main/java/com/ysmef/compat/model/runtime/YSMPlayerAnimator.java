@@ -2,7 +2,6 @@ package com.ysmef.compat.model.runtime;
 
 import com.ysmef.compat.YSMEpicFightCompat;
 import com.ysmef.compat.config.YSMCompatConfig;
-import com.ysmef.compat.model.EFMeshJsonWriter;
 import com.ysmef.compat.model.YSMMesh;
 import com.ysmef.compat.ysm.script.Molang;
 import net.minecraft.client.Minecraft;
@@ -708,7 +707,7 @@ public final class YSMPlayerAnimator implements Molang.Env {
             return;
         }
         partMapMesh = mesh;
-        String prefix = EFMeshJsonWriter.BONE_PART_PREFIX;
+        String prefix = YSMMesh.BONE_PART_PREFIX;
         List<Map.Entry<String, MeshPart>> entries = new ArrayList<>();
         List<Integer> boneIdxList = new ArrayList<>();
         for (Map.Entry<String, MeshPart> entry : mesh.getPartEntrySetSafe()) {

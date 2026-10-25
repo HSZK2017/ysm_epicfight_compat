@@ -634,8 +634,35 @@ public class YsmBinaryReader {
         r.readVarInt();
     }
 
+    /**
+     * Upper bound for any count in the modern animation section (animations, bones,
+     * keyframes, timeline events, controller states, transitions, sounds).
+     *
+     * <p>Deliberately lower than the 1,000,000 used by the geometry sections: these
+     * counts allocate one object (or a few) per item, so a legitimately large model is
+     * still far below 100,000 items of one kind (a 20 fps animation channel with
+     * 100,000 keyframes would be 83 minutes long), while 1,000,000 keyframes is roughly
+     * 130 MB of heap from a payload that compresses to a few kilobytes - a decompression
+     * bomb's payload, not a model.
+     */
+    private static final int MAX_ANIMATION_SECTION_COUNT = 100_000;
+
+    /**
+     * Read one count of the modern animation section and refuse an implausible value
+     * before it drives a loop or an allocation. Centralised so a section added later
+     * cannot silently reintroduce the unbounded-count defect (the timeline event array
+     * had exactly that hole; see the note in {@code readAnimations}).
+     */
+    private static int readCount(Reader r, String what) {
+        int count = r.readVarInt();
+        if (count < 0 || count > MAX_ANIMATION_SECTION_COUNT) {
+            throw new IllegalStateException("unreasonable " + what + ": " + count);
+        }
+        return count;
+    }
+
     private static void skipAnimations(Reader r, int format) {
-        int animationCount = r.readVarInt();
+        int animationCount = readCount(r, "animation count");
         for (int animIndex = 0; animIndex < animationCount; ++animIndex) {
             r.readString();
             r.readFloat();
@@ -643,7 +670,7 @@ public class YsmBinaryReader {
             if (format > 9) {
                 r.readVarInt();
                 r.readVarInt();
-                int blendWeightMolangCount = r.readVarInt();
+                int blendWeightMolangCount = readCount(r, "blend weight molang count");
                 for (int i = 0; i < blendWeightMolangCount; i++) {
                     byte datatype = r.readByte();
                     if (datatype == 0x01) {
@@ -654,23 +681,23 @@ public class YsmBinaryReader {
                 }
                 r.readVarInt();
             }
-            int boneCount = r.readVarInt();
+            int boneCount = readCount(r, "bone count");
             for (int i = 0; i < boneCount; ++i) {
                 r.readString();
                 skipChannel(r);
                 skipChannel(r);
                 skipChannel(r);
             }
-            int timelineEventGroupsCount = r.readVarInt();
+            int timelineEventGroupsCount = readCount(r, "timeline event group count");
             for (int i = 0; i < timelineEventGroupsCount; ++i) {
-                int timelineEventsCount = r.readVarInt();
+                int timelineEventsCount = readCount(r, "timeline event count");
                 for (int j = 0; j < timelineEventsCount; ++j) {
                     r.readString();
                 }
                 r.readFloat();
             }
             if (format > 9) {
-                int soundEffectsCount = r.readVarInt();
+                int soundEffectsCount = readCount(r, "sound effect count");
                 for (int i = 0; i < soundEffectsCount; i++) {
                     r.readString();
                     r.readFloat();
@@ -686,10 +713,7 @@ public class YsmBinaryReader {
      * hold/use condition overlays).
      */
     private static void readAnimations(Reader r, int format, Map<String, com.ysmef.compat.ysm.script.ScriptAnim> out) {
-        int animationCount = r.readVarInt();
-        if (animationCount < 0 || animationCount > 1_000_000) {
-            throw new IllegalStateException("unreasonable animation count: " + animationCount);
-        }
+        int animationCount = readCount(r, "animation count");
         for (int animIndex = 0; animIndex < animationCount; ++animIndex) {
             com.ysmef.compat.ysm.script.ScriptAnim anim = new com.ysmef.compat.ysm.script.ScriptAnim();
             anim.name = r.readString();
@@ -706,7 +730,7 @@ public class YsmBinaryReader {
             if (format > 9) {
                 r.readVarInt();
                 r.readVarInt();
-                int blendWeightMolangCount = r.readVarInt();
+                int blendWeightMolangCount = readCount(r, "blend weight molang count");
                 for (int i = 0; i < blendWeightMolangCount; i++) {
                     byte datatype = r.readByte();
                     if (datatype == 0x01) {
@@ -717,7 +741,7 @@ public class YsmBinaryReader {
                 }
                 r.readVarInt();
             }
-            int boneCount = r.readVarInt();
+            int boneCount = readCount(r, "bone count");
             for (int i = 0; i < boneCount; ++i) {
                 String boneName = r.readString();
                 com.ysmef.compat.ysm.script.ScriptAnim.BoneChannels channels =
@@ -729,20 +753,13 @@ public class YsmBinaryReader {
                     anim.bones.put(boneName, channels);
                 }
             }
-            int timelineEventGroupsCount = r.readVarInt();
+            int timelineEventGroupsCount = readCount(r, "timeline event group count");
             for (int i = 0; i < timelineEventGroupsCount; ++i) {
-                int timelineEventsCount = r.readVarInt();
                 // The count comes from untrusted package data and the array below is
-                // allocated from it before the first event has a chance to fail on a
-                // short buffer, so an unbounded value here is a heap request, not a
-                // parse error: a crafted package could declare Integer.MAX_VALUE and
-                // ask for ~8-17 GB. Every other count in this reader carries the same
-                // 1_000_000 bound; this one was the exception, and the sibling count in
-                // skipAnimations needs none because it only drives a loop that stops
-                // when the buffer runs out.
-                if (timelineEventsCount < 0 || timelineEventsCount > 1_000_000) {
-                    throw new IllegalStateException("unreasonable timeline event count: " + timelineEventsCount);
-                }
+                // allocated from it before the first event has a chance to fail on a short
+                // buffer, so it is validated like every count of this section: a crafted
+                // package has to be a parse failure, not a heap request.
+                int timelineEventsCount = readCount(r, "timeline event count");
                 String[] code = new String[timelineEventsCount];
                 for (int j = 0; j < timelineEventsCount; ++j) {
                     code[j] = r.readString();
@@ -753,7 +770,7 @@ public class YsmBinaryReader {
                 }
             }
             if (format > 9) {
-                int soundEffectsCount = r.readVarInt();
+                int soundEffectsCount = readCount(r, "sound effect count");
                 for (int i = 0; i < soundEffectsCount; i++) {
                     r.readString();
                     r.readFloat();
@@ -774,7 +791,9 @@ public class YsmBinaryReader {
     }
 
     private static com.ysmef.compat.ysm.script.ScriptAnim.Channel readScriptChannel(Reader r) {
-        int keyframeCount = r.readVarInt();
+        // One Key + Value per entry: validated before the first object is created,
+        // because a channel declared with a million keyframes is a heap request.
+        int keyframeCount = readCount(r, "keyframe count");
         if (keyframeCount == 0) {
             return null;
         }
@@ -819,7 +838,7 @@ public class YsmBinaryReader {
     }
 
     private static void skipChannel(Reader r) {
-        int keyframeCount = r.readVarInt();
+        int keyframeCount = readCount(r, "keyframe count");
         for (int i = 0; i < keyframeCount; i++) {
             r.readFloat();
             r.readVarInt();
@@ -867,7 +886,7 @@ public class YsmBinaryReader {
     private static void readAnimationControllers(Reader r, int format, boolean readName,
                                                  Map<String, List<String>> out,
                                                  List<com.ysmef.compat.ysm.script.ScriptController> machines) {
-        int controllerCount = r.readVarInt();
+        int controllerCount = readCount(r, "animation controller count");
         for (int i = 0; i < controllerCount; i++) {
             String controllerName;
             if (format <= 15) {
@@ -879,7 +898,7 @@ public class YsmBinaryReader {
                 controllerName = readName ? r.readString() : "";
                 r.readString();
             }
-            int animationCount = r.readVarInt();
+            int animationCount = readCount(r, "controller animation count");
             for (int animIndex = 0; animIndex < animationCount; ++animIndex) {
                 // (animationName, initialState) of this controller entry.
                 String entryName = r.readString();
@@ -888,12 +907,12 @@ public class YsmBinaryReader {
                 if (machines != null) {
                     machines.add(machine);
                 }
-                int statesCount = r.readVarInt();
+                int statesCount = readCount(r, "controller state count");
                 for (int s = 0; s < statesCount; s++) {
                     com.ysmef.compat.ysm.script.ScriptController.State state =
                             new com.ysmef.compat.ysm.script.ScriptController.State();
                     machine.states.put(r.readString(), state);
-                    int animationsSize = r.readVarInt();
+                    int animationsSize = readCount(r, "state animation count");
                     for (int j = 0; j < animationsSize; j++) {
                         String animation = r.readString();
                         String condition = r.readString();
@@ -908,25 +927,25 @@ public class YsmBinaryReader {
                             }
                         }
                     }
-                    int transitionsSize = r.readVarInt();
+                    int transitionsSize = readCount(r, "state transition count");
                     for (int j = 0; j < transitionsSize; j++) {
                         String target = r.readString();
                         String condition = r.readString();
                         state.transitions.add(new com.ysmef.compat.ysm.script.ScriptController.Transition(
                                 target == null ? "" : target, condition == null ? "" : condition));
                     }
-                    int onEntryCount = r.readVarInt();
+                    int onEntryCount = readCount(r, "state on-entry script count");
                     for (int j = 0; j < onEntryCount; j++) {
                         state.scripts.add(r.readString());
                     }
-                    int onExitCount = r.readVarInt();
+                    int onExitCount = readCount(r, "state on-exit script count");
                     for (int j = 0; j < onExitCount; j++) {
                         state.scripts.add(r.readString());
                     }
                     if (r.readVarInt() != 0) {
                         r.readFloat();
                     } else {
-                        int blendTransitionsCount = r.readVarInt();
+                        int blendTransitionsCount = readCount(r, "state blend transition count");
                         for (int j = 0; j < blendTransitionsCount; j++) {
                             r.readFloat();
                             r.readFloat();
@@ -934,7 +953,7 @@ public class YsmBinaryReader {
                     }
                     r.readVarInt();
                     if (format > 26) {
-                        int soundEffectsCount = r.readVarInt();
+                        int soundEffectsCount = readCount(r, "sound effect count");
                         for (int j = 0; j < soundEffectsCount; j++) {
                             r.readString();
                         }

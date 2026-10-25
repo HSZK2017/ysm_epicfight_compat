@@ -1,8 +1,6 @@
 package com.ysmef.compat.model;
 
 import com.mojang.blaze3d.vertex.PoseStack;
-import com.ysmef.compat.model.runtime.YSMRuntimeBridge;
-import com.ysmef.compat.model.runtime.YsmBindArmature;
 import net.minecraft.client.renderer.MultiBufferSource;
 import net.minecraft.client.renderer.RenderType;
 import net.minecraft.resources.ResourceLocation;
@@ -39,11 +37,18 @@ import java.util.concurrent.ConcurrentHashMap;
  *
  * YSM models change shape at runtime through molang-driven bone animations. Each YSM
  * bone is a separate Epic Fight part ("y/<boneName>") whose vanilla part transform is
- * fed from the runtime script evaluator (see YSMRuntimeBridge): every frame the scripts
+ * fed from the runtime script evaluator (reached through RenderBridgeRegistry.MeshRuntime,
+ * implemented by YSMRuntimeBridge): every frame the scripts
  * decide which bones are hidden and which bind-space delta each visible bone gets, so
  * the mesh replicates YSM's model-changing behavior (variant forms, secondary bones).
  */
 public class YSMMesh extends HumanoidMesh {
+
+    /**
+     * Prefix of the Epic Fight part generated for a YSM bone: the part of bone {@code b} is
+     * {@code "y/" + b}. The mesh writer names the parts and the runtime addresses them by it.
+     */
+    public static final String BONE_PART_PREFIX = "y/";
 
     private ResourceLocation textureOverride;
     private String runtimeModelId;
@@ -169,6 +174,7 @@ public class YSMMesh extends HumanoidMesh {
                       Mesh.DrawingFunction drawingFunction, int packedLight, float r, float g, float b, float a,
                       int overlay, @Nullable Armature armature, OpenMatrix4f[] poses) {
         boolean posePushed = false;
+        RenderBridgeRegistry.MeshRuntime runtime = RenderBridgeRegistry.meshRuntime();
         try {
             // 体型适配：Epic Fight 的战斗动画围绕绑定姿势（Steve 体型）的关节旋转，
             // 而转换后的 YSM 网格按自身关节轴心刚性蒙皮，挥砍时四肢会绕 Steve 的
@@ -180,20 +186,15 @@ public class YSMMesh extends HumanoidMesh {
             boolean rebindApplied = false;
             if (this.runtimeModelId != null && armature != null && poses != null
                     && poses == armature.getPoseMatrices()) {
-                yesman.epicfight.api.animation.Pose captured = YsmBindArmature.findPose(armature);
-                if (captured != null) {
-                    yesman.epicfight.model.armature.HumanoidArmature bind = YsmBindArmature.getArmature(this.runtimeModelId, this);
-                    if (bind != null) {
-                        bind.setPose(captured);
-                        // EF will later pass its original armature poses to the item layer.
-                        // Preserve this draw's model-sized palm positions for that layer;
-                        // the bind armature itself is shared between model instances.
-                        YsmWeaponPoseBridge.capture(
-                                YSMRuntimeBridge.getCurrentEntity(), armature, poses, bind);
-                        armature = bind;
-                        poses = bind.getPoseMatrices();
-                        rebindApplied = true;
-                    }
+                Armature bind = runtime.rebind(this, this.runtimeModelId, armature);
+                if (bind != null) {
+                    // EF will later pass its original armature poses to the item layer.
+                    // Preserve this draw's model-sized palm positions for that layer;
+                    // the bind armature itself is shared between model instances.
+                    YsmWeaponPoseBridge.capture(runtime.currentEntity(), armature, poses, bind);
+                    armature = bind;
+                    poses = bind.getPoseMatrices();
+                    rebindApplied = true;
                 }
             }
             // 防御：EntitySnapshot（残影/特效快照）捕获时的 poseMatrices 基于当时的
@@ -204,7 +205,7 @@ public class YSMMesh extends HumanoidMesh {
             if (armature != null && poses != null && poses.length > armature.getJointNumber()) {
                 poses = java.util.Arrays.copyOf(poses, armature.getJointNumber());
             }
-            boolean maidEntity = isMaidEntity();
+            boolean maidEntity = isMaidEntity(runtime.currentEntity());
             // Epic Fight's live renderer passes armature.getPoseMatrices(), while
             // EntitySnapshot and other afterimages keep their own pose array. A
             // snapshot is rendered later without a reliable entity evaluation
@@ -213,7 +214,7 @@ public class YSMMesh extends HumanoidMesh {
             // of inheriting whichever variant the shared mesh last displayed.
             boolean snapshotPose = armature != null && poses != null
                     && poses != armature.getPoseMatrices();
-            YSMRuntimeBridge.apply(this, armature, poses, snapshotPose);
+            runtime.apply(this, armature, poses, snapshotPose);
             ResourceLocation texture = resolveTexture();
             // EpicFight_TouhouLittleMaid renders maids through its MaidPatch with a
             // built-in 0.8 model-matrix scale (MaidPatch#getModelMatrix), tuned for
@@ -258,7 +259,8 @@ public class YSMMesh extends HumanoidMesh {
                                 drawingFunction, packedLight, r, g, b, a, overlay, armature, poses);
                     }
                 }
-                logDrawDiagOnce(runtimeModelId, armature, poses, rebindApplied, maidEntity, "realcamera", poseStack);
+                logDrawDiagOnce(runtimeModelId, armature, poses, rebindApplied, maidEntity, "realcamera", poseStack,
+                        runtime.currentEntity());
                 return;
             }
             // ModernYSM-style direct GPU skinning path (bone SSBO + skinning shader):
@@ -268,7 +270,8 @@ public class YSMMesh extends HumanoidMesh {
                     com.ysmef.compat.model.RenderBridgeRegistry.gpu();
             if (texture != null && gpu != null && gpu.tryRender(this, poseStack, bufferSources, texture,
                     packedLight, r, g, b, a, overlay, armature, poses)) {
-                logDrawDiagOnce(runtimeModelId, armature, poses, rebindApplied, maidEntity, "gpu", poseStack);
+                logDrawDiagOnce(runtimeModelId, armature, poses, rebindApplied, maidEntity, "gpu", poseStack,
+                        runtime.currentEntity());
                 return;
             }
             RenderType finalRenderType = texture != null
@@ -276,14 +279,15 @@ public class YSMMesh extends HumanoidMesh {
                     : renderType;
             drawWithPreferredPath(poseStack, bufferSources, finalRenderType, drawingFunction,
                     packedLight, r, g, b, a, overlay, armature, poses);
-            logDrawDiagOnce(runtimeModelId, armature, poses, rebindApplied, maidEntity, "compute", poseStack);
+            logDrawDiagOnce(runtimeModelId, armature, poses, rebindApplied, maidEntity, "compute", poseStack,
+                    runtime.currentEntity());
         } finally {
             try {
                 if (posePushed) {
                     poseStack.popPose();
                 }
             } finally {
-                YSMRuntimeBridge.clearCurrentEntity();
+                runtime.endDraw();
                 com.ysmef.compat.YsmDiag.onMeshDrawEnd();
             }
         }
@@ -293,7 +297,7 @@ public class YSMMesh extends HumanoidMesh {
     private static final Set<String> DIAG_MESH_DRAW = ConcurrentHashMap.newKeySet();
 
     /** Drop per-mesh/per-model diagnostic once-sets on resource reload. */
-    static void clearDiagnostics() {
+    public static void clearDiagnostics() {
         DIAG_MESH_DRAW.clear();
         COMPUTE_PREFERRED_LOGGED.clear();
         DIAG_CPU_FALLBACK_LOGGED.clear();
@@ -301,7 +305,8 @@ public class YSMMesh extends HumanoidMesh {
     }
 
     private static void logDrawDiagOnce(String modelId, Armature armature, OpenMatrix4f[] poses,
-                                        boolean rebindApplied, boolean maidEntity, String path, PoseStack poseStack) {
+                                        boolean rebindApplied, boolean maidEntity, String path, PoseStack poseStack,
+                                        LivingEntity entity) {
         if (!com.ysmef.compat.YsmDiag.isEnabled()) {
             return;
         }
@@ -325,7 +330,6 @@ public class YSMMesh extends HumanoidMesh {
         // camera offset: the GPU path reconstructs the world transform from these,
         // and a mismatch (poseStack translation 0 while the entity is blocks away)
         // is exactly what renders the mesh at the camera - stretched/invisible.
-        net.minecraft.world.entity.LivingEntity entity = YSMRuntimeBridge.getCurrentEntity();
         float poseStackTranslationLen = -1.0f;
         double entityCameraDist = -1.0d;
         if (poseStack != null) {
@@ -385,8 +389,7 @@ public class YSMMesh extends HumanoidMesh {
      * EpicFight_TouhouLittleMaid's patched renderer. Guarded by an isLoaded check
      * so the EntityMaid reference is never resolved when TLM is absent.
      */
-    private static boolean isMaidEntity() {
-        LivingEntity entity = YSMRuntimeBridge.getCurrentEntity();
+    private static boolean isMaidEntity(LivingEntity entity) {
         if (entity == null) {
             return false;
         }

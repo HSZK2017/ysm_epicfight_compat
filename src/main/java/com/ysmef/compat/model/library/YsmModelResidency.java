@@ -1,4 +1,4 @@
-package com.ysmef.compat.model;
+package com.ysmef.compat.model.library;
 
 import java.util.Iterator;
 import java.util.LinkedHashMap;

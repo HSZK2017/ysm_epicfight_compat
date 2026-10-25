@@ -4,7 +4,7 @@ import com.google.gson.JsonArray;
 import com.google.gson.JsonElement;
 import com.google.gson.JsonObject;
 import com.google.gson.JsonParser;
-import com.ysmef.compat.model.EFMeshJsonWriter;
+import com.ysmef.compat.model.YSMMesh;
 import org.joml.Matrix4f;
 import org.joml.Vector3f;
 import org.junit.jupiter.api.Test;
@@ -263,12 +263,12 @@ class EkuPartDeltaPathTest {
             Bone bone = model.bone(row.name);
             assertTrue(bone != null && bone.part != null,
                     "the deployed build simulated '" + row.name + "' but the converted mesh has no part "
-                            + "named '" + EFMeshJsonWriter.BONE_PART_PREFIX + row.name + "' - the delta "
+                            + "named '" + YSMMesh.BONE_PART_PREFIX + row.name + "' - the delta "
                             + "would be written to no geometry at all");
             withParts++;
             assertFalse(bone.mapped, "'" + row.name + "' is a mapped body bone and must not be simulated");
             assertEquals(bone.joint, bone.vertexJoint,
-                    "the vertices of part '" + EFMeshJsonWriter.BONE_PART_PREFIX + row.name + "' are "
+                    "the vertices of part '" + YSMMesh.BONE_PART_PREFIX + row.name + "' are "
                             + "skinned to joint " + bone.vertexJoint + " while the runtime table binds the "
                             + "bone to joint " + bone.joint + ": the part is drawn by one joint and moved "
                             + "by another");
@@ -285,7 +285,7 @@ class EkuPartDeltaPathTest {
                 reportedParts, model.parts.size()));
         int named = 0;
         for (String partName : model.parts.keySet()) {
-            if (partName.startsWith(EFMeshJsonWriter.BONE_PART_PREFIX)) {
+            if (partName.startsWith(YSMMesh.BONE_PART_PREFIX)) {
                 named++;
             }
         }
@@ -778,7 +778,7 @@ class EkuPartDeltaPathTest {
             model.parts.put(entry.getKey(), indices);
         }
 
-        String prefix = EFMeshJsonWriter.BONE_PART_PREFIX;
+        String prefix = YSMMesh.BONE_PART_PREFIX;
         for (int i = 0; i < bonesArr.size(); i++) {
             JsonObject bone = bonesArr.get(i).getAsJsonObject();
             String name = bone.get("name").getAsString();

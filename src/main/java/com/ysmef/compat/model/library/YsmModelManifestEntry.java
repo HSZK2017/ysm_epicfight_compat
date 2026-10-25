@@ -1,8 +1,8 @@
-package com.ysmef.compat.model;
+package com.ysmef.compat.model.library;
 
 import com.google.gson.JsonObject;
-import com.ysmef.compat.model.YsmModelConverter.ModelResult;
-import com.ysmef.compat.model.YsmModelConverter.TextureEntry;
+import com.ysmef.compat.model.library.YsmModelConverter.ModelResult;
+import com.ysmef.compat.model.library.YsmModelConverter.TextureEntry;
 
 /** Encodes one converted model's output hashes and texture metadata for the manifest. */
 final class YsmModelManifestEntry {

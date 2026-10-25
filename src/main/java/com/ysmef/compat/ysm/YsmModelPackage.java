@@ -8,12 +8,14 @@ import com.google.gson.JsonParser;
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
+import java.nio.file.InvalidPathException;
 import java.nio.file.Path;
 import java.nio.file.Paths;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.stream.Stream;
 
@@ -70,8 +72,19 @@ public final class YsmModelPackage {
     /**
      * Convert an untrusted YSM model id into a safe, strictly relative path under
      * the YSM config roots, or null when it is not a usable relative path.
-     * Rejects absolute paths, drive/UNC forms, ':' (Windows drive-relative
-     * oddities), '..' segments and any path that normalizes above the root.
+     *
+     * <p>The id is a <i>name</i>, not a path expression, and it arrives from server
+     * sync and player NBT. Rejects absolute paths, drive/UNC forms, ':' (Windows
+     * drive-relative oddities), '..' segments, any path that normalizes above the
+     * root, and - independently of the OS - the forms Windows cannot put in a path
+     * name (characters {@code ? * < > | "}, control characters, a trailing dot or
+     * space, the reserved device names). Rejecting those on every platform is
+     * deliberate: a model a Linux server legitimately holds as {@code a?b.ysm} would
+     * otherwise crash every Windows client that syncs it, because
+     * {@link Paths#get(String)} throws {@link InvalidPathException} on Windows for a
+     * string that is a perfectly valid path on the server. This method therefore
+     * never throws {@link InvalidPathException}: an unusable id is answered with
+     * null, the same answer {@code "../evil"} gets.
      */
     static Path relativeModelPath(String modelId) {
         if (modelId == null || modelId.isEmpty()) {
@@ -84,12 +97,29 @@ public final class YsmModelPackage {
         if (forward.startsWith("/")) {
             return null;
         }
+        for (int i = 0; i < forward.length(); i++) {
+            char c = forward.charAt(i);
+            if (c < 0x20 || c == 0x7F || WINDOWS_FORBIDDEN_CHARS.indexOf(c) >= 0) {
+                return null;
+            }
+        }
         for (String segment : forward.split("/")) {
             if (segment.equals("..")) {
                 return null;
             }
+            if (isWindowsUnsuitableSegment(segment)) {
+                return null;
+            }
         }
-        Path path = Paths.get(forward);
+        Path path;
+        try {
+            path = Paths.get(forward);
+        } catch (InvalidPathException e) {
+            // Windows rejects more than the character list above (for example a
+            // segment ending in '.' or an empty path); a string that is not a legal
+            // path there is not a legal model id here either.
+            return null;
+        }
         if (path.isAbsolute()) {
             return null;
         }
@@ -102,6 +132,43 @@ public final class YsmModelPackage {
             return null;
         }
         return normalized;
+    }
+
+    /** Characters Windows forbids anywhere in a file name; see {@link #relativeModelPath}. */
+    private static final String WINDOWS_FORBIDDEN_CHARS = "?*<>|\"";
+
+    /**
+     * Whether one id segment is impossible as a Windows file/directory name: a
+     * trailing dot or space, or a reserved DOS device name ({@code CON}, {@code NUL},
+     * {@code COM1}.., {@code LPT9}..). Empty segments (from {@code a//b}) are fine.
+     */
+    private static boolean isWindowsUnsuitableSegment(String segment) {
+        if (segment.isEmpty() || segment.equals(".")) {
+            // Empty segments (a//b) and '.' segments (a/./b) are normalized away; they
+            // are not names, so the Windows name rules do not apply to them.
+            return false;
+        }
+        char last = segment.charAt(segment.length() - 1);
+        if (last == '.' || last == ' ') {
+            return true;
+        }
+        int dot = segment.indexOf('.');
+        return isReservedDeviceName(dot < 0 ? segment : segment.substring(0, dot));
+    }
+
+    /** The DOS device names Windows reserves in every directory, with or without an extension. */
+    private static boolean isReservedDeviceName(String name) {
+        String upper = name.toUpperCase(Locale.ROOT);
+        switch (upper) {
+            case "CON", "PRN", "AUX", "NUL":
+                return true;
+            default:
+                if (upper.length() == 4 && (upper.startsWith("COM") || upper.startsWith("LPT"))) {
+                    char digit = upper.charAt(3);
+                    return digit >= '1' && digit <= '9';
+                }
+                return false;
+        }
     }
 
     /**
@@ -159,6 +226,11 @@ public final class YsmModelPackage {
     private static List<SearchRoot> searchRoots(String modelId) {
         Path overlay = ServerModelOverlay.rootFor(modelId);
         return overlay == null ? LOCAL_ROOTS : List.of(new SearchRoot(ServerModelOverlay.ROOT_NAME, overlay));
+    }
+
+    /** Whether a package found under this root name was downloaded from the connected server. */
+    private static boolean isDownloaded(String rootName) {
+        return ServerModelOverlay.ROOT_NAME.equals(rootName);
     }
 
     /**
@@ -882,6 +954,11 @@ public final class YsmModelPackage {
                 continue;
             }
             byte[] raw = readAllBytesBounded(ysmFile);
+            // A package under the server-copy root was downloaded from the connected
+            // server, not supplied by this machine's user: its decompression budget is
+            // additionally bounded by its own compressed size (see YsmFileCrypto), so a
+            // tiny hostile package cannot ask for a heap-sized allocation.
+            boolean downloaded = isDownloaded(root);
             // Two container generations answer to the ".ysm" extension and they hold two different
             // model representations: version 3 is a binary model package, versions 1 and 2 are a
             // folder package in a file (main.json + arm.json + flat textures + animation files).
@@ -890,9 +967,9 @@ public final class YsmModelPackage {
             // generation can ever load.
             int container = YsmFileCrypto.containerVersion(raw);
             if (container == YsmFileCrypto.CONTAINER_LEGACY_I || container == YsmFileCrypto.CONTAINER_LEGACY_II) {
-                return loadLegacyContainer(modelId, root, YsmFileCrypto.decryptLegacyYsmFile(raw));
+                return loadLegacyContainer(modelId, root, YsmFileCrypto.decryptLegacyYsmFile(raw, downloaded));
             }
-            byte[] decrypted = YsmFileCrypto.decryptYsmFile(raw);
+            byte[] decrypted = YsmFileCrypto.decryptYsmFile(raw, downloaded);
             YsmBinaryReader.BinaryModel binary = YsmBinaryReader.read(decrypted);
             YSMGeoModel geometry = YSMGeoModel.fromBinary(binary);
             // Compute the content fingerprint here while the decrypted payload
@@ -1211,13 +1288,15 @@ public final class YsmModelPackage {
                 if (modelId.endsWith(".ysm")) {
                     if (isRegularFileInside(base, rootPath)) {
                         byte[] raw = readAllBytesBounded(base);
+                        boolean downloaded = isDownloaded(root);
                         int container = YsmFileCrypto.containerVersion(raw);
                         if (container == YsmFileCrypto.CONTAINER_LEGACY_I
                                 || container == YsmFileCrypto.CONTAINER_LEGACY_II) {
                             return contentFingerprintOfLegacy(root, modelId,
-                                    YsmFileCrypto.decryptLegacyYsmFile(raw));
+                                    YsmFileCrypto.decryptLegacyYsmFile(raw, downloaded));
                         }
-                        return contentFingerprintOfBinary(root, modelId, YsmFileCrypto.decryptYsmFile(raw));
+                        return contentFingerprintOfBinary(root, modelId,
+                                YsmFileCrypto.decryptYsmFile(raw, downloaded));
                     }
                     continue;
                 }

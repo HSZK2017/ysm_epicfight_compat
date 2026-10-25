@@ -4,8 +4,8 @@ import com.google.gson.JsonArray;
 import com.google.gson.JsonElement;
 import com.google.gson.JsonObject;
 import com.google.gson.JsonParser;
-import com.ysmef.compat.model.EFMeshJsonWriter;
 import com.ysmef.compat.model.JointTable;
+import com.ysmef.compat.model.YSMMesh;
 import com.ysmef.compat.ysm.YsmModelPackage;
 import org.joml.Matrix4f;
 import org.joml.Vector3f;
@@ -525,10 +525,10 @@ class YsmTailCeilingInvariantTest {
             for (Map.Entry<String, JsonElement> entry : verticesJson.getAsJsonObject("parts").entrySet()) {
                 String partName = entry.getKey();
                 int thisOrdinal = ordinal++;
-                if (!partName.startsWith(EFMeshJsonWriter.BONE_PART_PREFIX)) {
+                if (!partName.startsWith(YSMMesh.BONE_PART_PREFIX)) {
                     continue;
                 }
-                Integer bone = indexOf.get(partName.substring(EFMeshJsonWriter.BONE_PART_PREFIX.length()));
+                Integer bone = indexOf.get(partName.substring(YSMMesh.BONE_PART_PREFIX.length()));
                 if (bone == null || hidden.contains(bones[bone].name)) {
                     continue;
                 }
@@ -942,10 +942,10 @@ class YsmTailCeilingInvariantTest {
         List<YsmBindArmature.BoneGeometry> parts = new ArrayList<>();
         for (Map.Entry<String, JsonElement> entry : vertices.getAsJsonObject("parts").entrySet()) {
             String partName = entry.getKey();
-            if (!partName.startsWith(EFMeshJsonWriter.BONE_PART_PREFIX)) {
+            if (!partName.startsWith(YSMMesh.BONE_PART_PREFIX)) {
                 continue;
             }
-            Integer bone = indexOf.get(partName.substring(EFMeshJsonWriter.BONE_PART_PREFIX.length()));
+            Integer bone = indexOf.get(partName.substring(YSMMesh.BONE_PART_PREFIX.length()));
             if (bone == null || hidden.contains(names[bone])) {
                 continue;
             }

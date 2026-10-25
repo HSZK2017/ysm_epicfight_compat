@@ -1,4 +1,6 @@
-package com.ysmef.compat.model;
+package com.ysmef.compat.model.library;
+
+import com.ysmef.compat.model.library.YsmExtraFrameWriter;
 
 import yesman.epicfight.api.utils.math.OpenMatrix4f;
 

@@ -4,7 +4,7 @@ import com.google.gson.JsonArray;
 import com.google.gson.JsonElement;
 import com.google.gson.JsonObject;
 import com.google.gson.JsonParser;
-import com.ysmef.compat.model.EFMeshJsonWriter;
+import com.ysmef.compat.model.YSMMesh;
 import com.ysmef.compat.ysm.YsmModelPackage;
 import org.joml.Matrix4f;
 import org.joml.Vector3f;
@@ -394,10 +394,10 @@ class LongHairContactProbeTest {
             Map<String, List<Vector3f>> verticesByBone = new LinkedHashMap<>();
             for (Map.Entry<String, JsonElement> entry : verticesJson.getAsJsonObject("parts").entrySet()) {
                 String partName = entry.getKey();
-                if (!partName.startsWith(EFMeshJsonWriter.BONE_PART_PREFIX)) {
+                if (!partName.startsWith(YSMMesh.BONE_PART_PREFIX)) {
                     continue;
                 }
-                String boneName = partName.substring(EFMeshJsonWriter.BONE_PART_PREFIX.length());
+                String boneName = partName.substring(YSMMesh.BONE_PART_PREFIX.length());
                 JsonArray indices = entry.getValue().getAsJsonObject().getAsJsonArray("array");
                 List<Vector3f> list = verticesByBone.computeIfAbsent(boneName, k -> new ArrayList<>());
                 for (JsonElement index : indices) {

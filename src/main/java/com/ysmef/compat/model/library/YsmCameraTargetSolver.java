@@ -1,5 +1,6 @@
-package com.ysmef.compat.model;
+package com.ysmef.compat.model.library;
 
+import com.ysmef.compat.model.YSMJointMapper;
 import com.ysmef.compat.ysm.YSMGeoModel;
 
 import org.joml.Matrix4f;

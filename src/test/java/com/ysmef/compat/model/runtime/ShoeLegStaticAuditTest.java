@@ -5,9 +5,10 @@ import com.google.gson.JsonElement;
 import com.google.gson.JsonObject;
 import com.google.gson.JsonParser;
 import com.ysmef.compat.model.BoneAlternateForms;
-import com.ysmef.compat.model.EFMeshJsonWriter;
+import com.ysmef.compat.model.library.EFMeshJsonWriter;
 import com.ysmef.compat.model.JointTable;
 import com.ysmef.compat.model.YSMJointMapper;
+import com.ysmef.compat.model.YSMMesh;
 import com.ysmef.compat.ysm.YSMGeoModel;
 import com.ysmef.compat.ysm.YsmModelPackage;
 import org.joml.Matrix4f;
@@ -157,10 +158,10 @@ class ShoeLegStaticAuditTest {
 
         for (Map.Entry<String, int[]> partEntry : fresh.parts.entrySet()) {
             String part = partEntry.getKey();
-            if (!part.startsWith(EFMeshJsonWriter.BONE_PART_PREFIX)) {
+            if (!part.startsWith(YSMMesh.BONE_PART_PREFIX)) {
                 continue;
             }
-            String bone = part.substring(EFMeshJsonWriter.BONE_PART_PREFIX.length());
+            String bone = part.substring(YSMMesh.BONE_PART_PREFIX.length());
             YSMGeoModel.Bone b = geo.bonesByName.get(bone);
             if (b == null) {
                 continue;
@@ -397,10 +398,10 @@ class ShoeLegStaticAuditTest {
         }
         List<YsmBindArmature.BoneGeometry> parts = new ArrayList<>();
         for (Map.Entry<String, int[]> e : mesh.parts.entrySet()) {
-            if (!e.getKey().startsWith(EFMeshJsonWriter.BONE_PART_PREFIX)) {
+            if (!e.getKey().startsWith(YSMMesh.BONE_PART_PREFIX)) {
                 continue;
             }
-            String boneName = e.getKey().substring(EFMeshJsonWriter.BONE_PART_PREFIX.length());
+            String boneName = e.getKey().substring(YSMMesh.BONE_PART_PREFIX.length());
             Integer boneIdx = index.get(boneName);
             if (boneIdx == null) {
                 continue;

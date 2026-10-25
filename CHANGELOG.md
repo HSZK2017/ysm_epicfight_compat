@@ -6,6 +6,10 @@ Release highlights only. See the [development history](docs/development-history.
 
 ## 未发布 / Unreleased
 
+- 加固不可信模型数据：网络同步的模型 ID 在进入客户端时即按"名字"校验（Windows 无法表示的字符、尾随点/空格与保留设备名在任意平台一律拒绝），渲染入口对不可解析的 ID 回退到 Epic Fight 默认模型而不是抛出异常；二进制动画段的 bone/keyframe/controller 计数统一设上限，超限按解析失败处理。
+- `.ysm` 解压改为按预算分配：预算同时受配置、JVM 最大堆与包来源限制，从服务器下载的包额外限制为 32 倍压缩大小且最多 256 MiB；解压缓冲不再越过预算扩容，极小的高压缩比包在分配大缓冲前即被拒绝。
+- Hardened untrusted model data: model ids arriving over the network are validated as *names* when they enter the client (characters, trailing dots/spaces and reserved device names Windows cannot represent are refused on every platform), and the render entry falls back to the Epic Fight default model instead of throwing on an unusable id; the binary animation section now caps its bone/keyframe/controller counts, failing the parse when one is exceeded.
+- `.ysm` decompression now allocates against a budget bounded by the setting, the JVM's maximum heap and the package's source, with downloaded packages additionally limited to 32x their compressed size and at most 256 MiB; the output buffer no longer grows past the budget, so a tiny highly compressed package is refused before a large buffer exists.
 - 修复战斗模式下切换 YSM 自定义选项（如古明地恋的衣服）后无法切回 0：本模组记录的选项只在 YSM 自身尚未生效时代为生效，YSM 的存储一旦追上或自行变化（服务器回传、界面重置等），即以 YSM 为准，与其界面显示保持一致。
 - 关节枢轴新增结构约束：测得的肩部高于颈部、膝盖落在腿部最下方 30%、或肘部高于肩部时，若模型作者为该肢体指定的枢轴左右对称且位于该肢体几何之内，则改用作者的枢轴（如艾斯卡洛的肩甲把肩部枢轴抬到头顶、膝盖落在脚踝）；动作轮动画的转换改用与渲染骨架相同的枢轴，避免播放时关节分离。在 226 个模型上验证，仅 3 个确有缺陷的模型发生变化。
 - 战斗模式下，身体上随武器显示的模型（夜幕楔丸背后的刀鞘、DMC 武器在物品栏中时挂在腰侧的模型等）会跟随 YSM 模型的关节，而不是 Epic Fight 默认骨架。

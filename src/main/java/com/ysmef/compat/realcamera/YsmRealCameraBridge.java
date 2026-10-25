@@ -1,8 +1,9 @@
 package com.ysmef.compat.realcamera;
 
 import com.ysmef.compat.YSMEpicFightCompat;
+import com.ysmef.compat.model.GeneratedPack;
 import com.ysmef.compat.model.RenderBridgeRegistry;
-import com.ysmef.compat.model.YSMMeshLibrary;
+import com.ysmef.compat.model.library.YSMMeshLibrary;
 import com.ysmef.compat.model.runtime.YSMRuntimeModel;
 import net.minecraft.client.renderer.MultiBufferSource;
 import net.minecraftforge.fml.ModList;
@@ -312,7 +313,7 @@ public final class YsmRealCameraBridge {
                 return BIND_RESULT_EMPTY;
             }
             YSMRuntimeModel.CameraTarget camera = model.cameraTarget;
-            String name = "ysmef_head_" + YSMMeshLibrary.meshIdOf(modelRef.modelId());
+            String name = "ysmef_head_" + GeneratedPack.meshIdOf(modelRef.modelId());
             Object target = API_TARGETS.computeIfAbsent(name, key -> createApiTarget(key, camera.roll));
             if (target == null) {
                 return BIND_RESULT_EMPTY;
@@ -378,7 +379,7 @@ public final class YsmRealCameraBridge {
         if (!AVAILABLE || modelId == null || cameraTarget == null) {
             return;
         }
-        String meshId = YSMMeshLibrary.meshIdOf(modelId);
+        String meshId = GeneratedPack.meshIdOf(modelId);
         enqueue("ysmef_head_" + meshId, YSMMeshLibrary.textureIdPrefixOf(modelId), cameraTarget);
     }
 
@@ -483,7 +484,7 @@ public final class YsmRealCameraBridge {
      * the bridge itself (onRuntimeModelLoaded).
      */
     private static void scanConvertedModels() {
-        java.nio.file.Path runtimeDir = YSMMeshLibrary.getRuntimeEntityDir();
+        java.nio.file.Path runtimeDir = GeneratedPack.RUNTIME_DIR;
         if (runtimeDir == null || !java.nio.file.Files.isDirectory(runtimeDir)) {
             return;
         }
@@ -497,7 +498,7 @@ public final class YsmRealCameraBridge {
 
     private static void scanRuntimeFile(java.nio.file.Path file) {
         try {
-            String meshId = YSMMeshLibrary.getRuntimeEntityDir().relativize(file).toString()
+            String meshId = GeneratedPack.RUNTIME_DIR.relativize(file).toString()
                     .replace('\\', '/');
             meshId = meshId.substring(0, meshId.length() - ".json".length());
             com.google.gson.JsonObject root = com.google.gson.JsonParser

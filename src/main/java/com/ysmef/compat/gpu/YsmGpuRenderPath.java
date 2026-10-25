@@ -2,7 +2,7 @@ package com.ysmef.compat.gpu;
 
 import com.ysmef.compat.YSMEpicFightCompat;
 import com.ysmef.compat.model.YSMMesh;
-import com.ysmef.compat.model.YSMMeshLibrary;
+import com.ysmef.compat.model.library.YSMMeshLibrary;
 import com.ysmef.compat.mixin.accessor.RenderSystemAccessorMixin;
 import com.mojang.blaze3d.platform.GlStateManager;
 import com.mojang.blaze3d.systems.RenderSystem;
@@ -63,7 +63,7 @@ public final class YsmGpuRenderPath {
     // draw dispatch through RenderBridgeRegistry, so the model package never
     // imports this class (the model <-> gpu/cpu package cycle is broken).
     static {
-        com.ysmef.compat.model.YSMMeshLibrary.registerMeshReleaser(new com.ysmef.compat.model.MeshReleaser() {
+        com.ysmef.compat.model.library.YSMMeshLibrary.registerMeshReleaser(new com.ysmef.compat.model.MeshReleaser() {
             @Override
             public void disposeMesh(YSMMesh mesh) {
                 YsmGpuRenderPath.disposeMesh(mesh);

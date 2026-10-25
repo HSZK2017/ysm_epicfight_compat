@@ -1,14 +1,16 @@
 package com.ysmef.compat.model.runtime;
 
 import com.ysmef.compat.access.YSMBattleMode;
-import com.ysmef.compat.model.EFMeshJsonWriter;
+import com.ysmef.compat.model.RenderBridgeRegistry;
 import com.ysmef.compat.model.YSMMesh;
 import net.minecraft.client.Minecraft;
 import net.minecraft.world.entity.LivingEntity;
 import net.minecraft.world.entity.player.Player;
+import yesman.epicfight.api.animation.Pose;
 import yesman.epicfight.api.client.model.MeshPart;
 import yesman.epicfight.api.model.Armature;
 import yesman.epicfight.api.utils.math.OpenMatrix4f;
+import yesman.epicfight.model.armature.HumanoidArmature;
 
 import java.util.Map;
 
@@ -25,6 +27,47 @@ public final class YSMRuntimeBridge {
             ThreadLocal.withInitial(java.util.ArrayDeque::new);
 
     private YSMRuntimeBridge() {}
+
+    /**
+     * Hand {@link YSMMesh#draw} the runtime's part of a draw. The mesh class sits below this
+     * package (the runtime reads converted meshes), so it reaches the runtime through
+     * {@link RenderBridgeRegistry} instead of calling this class. Must run at client setup,
+     * before the first converted mesh is drawn; until then meshes draw as converted.
+     */
+    public static void registerMeshRuntime() {
+        RenderBridgeRegistry.registerMeshRuntime(new RenderBridgeRegistry.MeshRuntime() {
+            @Override
+            public Armature rebind(YSMMesh mesh, String modelId, Armature armature) {
+                // The pose Epic Fight last set on its own armature, re-applied to the model's
+                // bind armature (joint pivots from the YSM bones, same rotations and topology).
+                Pose captured = YsmBindArmature.findPose(armature);
+                if (captured == null) {
+                    return null;
+                }
+                HumanoidArmature bind = YsmBindArmature.getArmature(modelId, mesh);
+                if (bind == null) {
+                    return null;
+                }
+                bind.setPose(captured);
+                return bind;
+            }
+
+            @Override
+            public void apply(YSMMesh mesh, Armature armature, OpenMatrix4f[] poses, boolean snapshotPose) {
+                YSMRuntimeBridge.apply(mesh, armature, poses, snapshotPose);
+            }
+
+            @Override
+            public LivingEntity currentEntity() {
+                return getCurrentEntity();
+            }
+
+            @Override
+            public void endDraw() {
+                clearCurrentEntity();
+            }
+        });
+    }
 
     public static void setCurrentEntity(LivingEntity entity) {
         CURRENT_ENTITIES.get().push(entity);
@@ -115,7 +158,7 @@ public final class YSMRuntimeBridge {
      */
     private static void unhideAllBoneParts(YSMMesh mesh) {
         for (Map.Entry<String, MeshPart> entry : mesh.getPartEntrySetSafe()) {
-            if (entry.getKey().startsWith(EFMeshJsonWriter.BONE_PART_PREFIX)) {
+            if (entry.getKey().startsWith(YSMMesh.BONE_PART_PREFIX)) {
                 entry.getValue().setHidden(false);
             }
         }

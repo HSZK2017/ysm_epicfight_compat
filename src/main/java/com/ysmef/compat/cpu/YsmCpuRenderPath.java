@@ -6,7 +6,7 @@ import com.mojang.blaze3d.vertex.BufferUploader;
 import com.mojang.blaze3d.vertex.PoseStack;
 import com.ysmef.compat.YSMEpicFightCompat;
 import com.ysmef.compat.model.YSMMesh;
-import com.ysmef.compat.model.YSMMeshLibrary;
+import com.ysmef.compat.model.library.YSMMeshLibrary;
 import com.ysmef.compat.mixin.accessor.RenderSystemAccessorMixin;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.renderer.texture.AbstractTexture;
@@ -72,7 +72,7 @@ public final class YsmCpuRenderPath {
     // draw dispatch through RenderBridgeRegistry, so the model package never
     // imports this class (the model <-> gpu/cpu package cycle is broken).
     static {
-        com.ysmef.compat.model.YSMMeshLibrary.registerMeshReleaser(new com.ysmef.compat.model.MeshReleaser() {
+        com.ysmef.compat.model.library.YSMMeshLibrary.registerMeshReleaser(new com.ysmef.compat.model.MeshReleaser() {
             @Override
             public void disposeMesh(YSMMesh mesh) {
                 YsmCpuRenderPath.disposeMesh(mesh);

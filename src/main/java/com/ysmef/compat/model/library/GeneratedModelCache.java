@@ -1,8 +1,9 @@
-package com.ysmef.compat.model;
+package com.ysmef.compat.model.library;
 
 import com.google.gson.JsonElement;
 import com.google.gson.JsonObject;
 import com.ysmef.compat.YSMEpicFightCompat;
+import com.ysmef.compat.model.TextureStore;
 import com.ysmef.compat.ysm.YsmModelPackage;
 import net.minecraft.resources.ResourceLocation;
 

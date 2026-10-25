@@ -1,9 +1,10 @@
-package com.ysmef.compat.model;
+package com.ysmef.compat.model.library;
 
 import com.google.gson.JsonElement;
 import com.google.gson.JsonObject;
 import com.google.gson.JsonParser;
 import com.ysmef.compat.YSMEpicFightCompat;
+import com.ysmef.compat.model.GeneratedPack;
 
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
@@ -32,7 +33,7 @@ public final class ManifestStore {
      * the writer-fingerprint mechanism, the key that manifest.json stores and this class compares is
      * {@link #CACHE_KEY} = {@code "<MANUAL_VERSION>:<writer fingerprint>"}, where the fingerprint is
      * derived at build time from the content of every source file under {@code
-     * com/ysmef/compat/model/}. So {@link EFMeshJsonWriter} and the rest of the conversion writers
+     * com/ysmef/compat/model/}. So {@link com.ysmef.compat.model.library.EFMeshJsonWriter} and the rest of the conversion writers
      * are covered automatically and no longer need (or get) a bump: edit them, rebuild, and the key
      * moves by construction. Bump {@link #MANUAL_VERSION} only for a change outside that directory
      * that alters what a cached artefact means (a mixin, a config default, a shader) - and note that
@@ -61,7 +62,7 @@ public final class ManifestStore {
      * to it used the name walk plus the garment rule ("cloth at or below the hips belongs to the
      * Torso"), so on the shipped maid 56 bones - 1800 of its 11283 vertices, 49 of them simulated
      * segments - were <i>drawn</i> on the Chest joint and <i>simulated</i> against the Torso.
-     * {@link EFMeshJsonWriter#bakedJointId} now resolves both sides through the same overload. The
+     * {@link com.ysmef.compat.model.library.EFMeshJsonWriter#bakedJointId} now resolves both sides through the same overload. The
      * mesh has to be rebuilt for that to be visible: a cached mesh whose bytes still hash to the
      * manifest entry is trusted without re-running the writer, so without this bump the fix is a
      * no-op for exactly the models that were tested, and the report it answers is a report about
@@ -412,7 +413,7 @@ public final class ManifestStore {
             manifest.add("models", models);
             try {
                 Files.createDirectories(MANIFEST.getParent());
-                EFMeshJsonWriter.writeFileAtomic(MANIFEST,
+                GeneratedPack.writeFileAtomic(MANIFEST,
                         new com.google.gson.GsonBuilder().create().toJson(manifest).getBytes(StandardCharsets.UTF_8));
             } catch (Exception e) {
                 YSMEpicFightCompat.LOGGER.warn("YSM-EF Compat: failed to write generation manifest", e);

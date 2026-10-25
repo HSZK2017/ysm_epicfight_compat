@@ -4,10 +4,13 @@ import com.mojang.blaze3d.vertex.PoseStack;
 import net.minecraft.client.renderer.MultiBufferSource;
 import net.minecraft.client.renderer.RenderType;
 import net.minecraft.resources.ResourceLocation;
+import net.minecraft.world.entity.LivingEntity;
 import yesman.epicfight.api.client.model.Mesh;
 import yesman.epicfight.api.model.Armature;
 import yesman.epicfight.api.utils.math.OpenMatrix4f;
 import yesman.epicfight.client.renderer.shader.compute.ComputeShaderSetup;
+
+import javax.annotation.Nullable;
 
 /**
  * Render-path bridges used by {@link YSMMesh#draw} to dispatch to the GPU /
@@ -70,10 +73,55 @@ public final class RenderBridgeRegistry {
         boolean isCameraCapture(MultiBufferSource bufferSources);
     }
 
+    /**
+     * The runtime's part of one mesh draw (model.runtime implements it): the model's own bind
+     * armature, the per-draw evaluation of its scripts and physics into the mesh's part
+     * transforms, and the entity being drawn. The runtime compiles and evaluates the models
+     * these meshes are converted from, so it sits above this package and is reached through
+     * here, like the skinning paths.
+     */
+    public interface MeshRuntime {
+        /** The model's own bind armature posed like {@code armature}, or null to draw on {@code armature}. */
+        @Nullable
+        Armature rebind(YSMMesh mesh, String modelId, Armature armature);
+
+        /** Evaluate the mesh's model for this draw into its part transforms and hidden flags. */
+        void apply(YSMMesh mesh, @Nullable Armature armature, OpenMatrix4f[] poses, boolean snapshotPose);
+
+        /** The entity being drawn, or null outside an entity render. */
+        @Nullable
+        LivingEntity currentEntity();
+
+        /** Close the entity scope the renderer opened for this draw. */
+        void endDraw();
+    }
+
+    /** Before the runtime registers (and in tests without one): draw the mesh as converted. */
+    private static final MeshRuntime NO_MESH_RUNTIME = new MeshRuntime() {
+        @Override
+        public Armature rebind(YSMMesh mesh, String modelId, Armature armature) {
+            return null;
+        }
+
+        @Override
+        public void apply(YSMMesh mesh, Armature armature, OpenMatrix4f[] poses, boolean snapshotPose) {
+        }
+
+        @Override
+        public LivingEntity currentEntity() {
+            return null;
+        }
+
+        @Override
+        public void endDraw() {
+        }
+    };
+
     private static volatile GpuSkinRender gpu;
     private static volatile CpuSkinRender cpu;
     private static volatile IrisSkinRender iris;
     private static volatile CameraCaptureProbe cameraCapture;
+    private static volatile MeshRuntime meshRuntime = NO_MESH_RUNTIME;
 
     private RenderBridgeRegistry() {}
 
@@ -93,6 +141,10 @@ public final class RenderBridgeRegistry {
         cameraCapture = probe;
     }
 
+    public static void registerMeshRuntime(MeshRuntime runtime) {
+        meshRuntime = runtime == null ? NO_MESH_RUNTIME : runtime;
+    }
+
     public static GpuSkinRender gpu() {
         return gpu;
     }
@@ -103,6 +155,11 @@ public final class RenderBridgeRegistry {
 
     public static IrisSkinRender iris() {
         return iris;
+    }
+
+    /** Never null: the no-op runtime until model.runtime registers its own. */
+    public static MeshRuntime meshRuntime() {
+        return meshRuntime;
     }
 
     /** False when no probe is registered (RealCamera bridge not set up), like a draw RealCamera never sees. */

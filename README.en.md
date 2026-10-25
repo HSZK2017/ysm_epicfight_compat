@@ -134,7 +134,7 @@ If a part of a particular model is still treated as swinging when it should rema
 | Hair on top of the head or tail sections detach | Version 1.10.0 adds geometric head contact and consistent joint binding along tails. A remaining model specific issue can be constrained with `physics_overrides` |
 | Old YSM / Epic Fight compatibility warning appears | This mod intercepts only that Epic Fight warning in supported YSM builds; other YSM loading warnings are retained |
 | WebP / AVIF textures do not appear | Decoding depends on YSM's reflective support. If unavailable, the texture is skipped with a warning. PNG and JPEG are supported; BMP is not |
-| A very large model package is rejected | Source and decompressed payload limits default to 512 MiB each; see the technical reference for overrides |
+| A very large model package is rejected | Source files default to 512 MiB; the decompressed payload is bounded by the setting, the JVM heap and the source (local packages: min(512 MiB, heap/4); downloaded packages: additionally min(256 MiB, 32 × compressed size)); see the technical reference for overrides |
 
 The Android ES path still needs testing on a device. The optimized Iris path has been tested on one machine, one shader pack, and nine models; models above the 1,000 joint capacity and outline / GUI rendering paths have not been covered.
 

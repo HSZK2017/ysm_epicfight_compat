@@ -1,4 +1,4 @@
-package com.ysmef.compat.model;
+package com.ysmef.compat.model.library;
 
 import com.ysmef.compat.ysm.YSMGeoModel;
 

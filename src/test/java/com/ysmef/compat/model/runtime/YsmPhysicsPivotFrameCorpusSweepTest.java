@@ -40,7 +40,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
  * the origin off the joint rather than found the right frame.
  *
  * <p>The frame the delta acts in is the frame {@code mesh.positions()} is in: the writer
- * ({@link com.ysmef.compat.model.EFMeshJsonWriter}) stores every corner as
+ * ({@link com.ysmef.compat.model.library.EFMeshJsonWriter}) stores every corner as
  * {@code (x, y, z) -> (x * sW, -z * sW, y * sH)}, and Epic Fight's loader reads those numbers back
  * with that map inverted, so the composition is the authored chain scaled once with no turn left in
  * it. {@link YsmPhysicsParts#pivotInMeshSpace} is the shipped pivot, and it is called here rather

@@ -129,8 +129,9 @@ public final class YsmWheelSampler {
         return channel.keys.get(channel.keys.size() - 1).time;
     }
 
-    static final class Env implements Molang.Env {
-        float animTime;
+    /** The conversion-time evaluation scope of a wheel animation (the wheel frame writer samples with it). */
+    public static final class Env implements Molang.Env {
+        public float animTime;
         private final Map<Integer, Double> vars = new HashMap<>();
 
         @Override

@@ -1,6 +1,5 @@
 package com.ysmef.compat.model.runtime;
 
-import com.ysmef.compat.model.EFMeshJsonWriter;
 import com.ysmef.compat.model.YSMMesh;
 import org.joml.Vector3f;
 import yesman.epicfight.api.client.model.MeshPart;
@@ -201,10 +200,10 @@ public final class YsmBodyColliders implements YsmDynamicBoneSolver.Colliders {
         java.util.Set<String> hidden = model.defaultHiddenBoneNames();
         for (Map.Entry<String, MeshPart> entry : mesh.getPartEntrySetSafe()) {
             String partName = entry.getKey();
-            if (!partName.startsWith(EFMeshJsonWriter.BONE_PART_PREFIX)) {
+            if (!partName.startsWith(YSMMesh.BONE_PART_PREFIX)) {
                 continue;
             }
-            Integer boneIndex = model.boneIndex.get(partName.substring(EFMeshJsonWriter.BONE_PART_PREFIX.length()));
+            Integer boneIndex = model.boneIndex.get(partName.substring(YSMMesh.BONE_PART_PREFIX.length()));
             if (boneIndex == null || boneIndex < 0 || boneIndex >= model.bones.length) {
                 continue;
             }

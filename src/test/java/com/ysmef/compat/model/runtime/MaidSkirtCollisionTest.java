@@ -1,5 +1,6 @@
 package com.ysmef.compat.model.runtime;
 
+import com.ysmef.compat.model.YSMMesh;
 import com.ysmef.compat.testutil.LocalModelFixtures;
 
 import com.google.gson.JsonArray;
@@ -431,11 +432,11 @@ class MaidSkirtCollisionTest {
             // the one this test first got wrong: the mesh also carries Epic Fight's own base parts
             // ("head", "leftLeg"), and reading those as bones silently attributed their vertices to
             // whichever bone happened to share the name.
-            if (!entry.getKey().startsWith(com.ysmef.compat.model.EFMeshJsonWriter.BONE_PART_PREFIX)) {
+            if (!entry.getKey().startsWith(YSMMesh.BONE_PART_PREFIX)) {
                 continue;
             }
             String name = entry.getKey().substring(
-                    com.ysmef.compat.model.EFMeshJsonWriter.BONE_PART_PREFIX.length());
+                    YSMMesh.BONE_PART_PREFIX.length());
             Integer boneIndex = indexOf.get(name);
             if (boneIndex == null) {
                 continue;

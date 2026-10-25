@@ -1,4 +1,6 @@
-package com.ysmef.compat.model;
+package com.ysmef.compat.model.library;
+
+import com.ysmef.compat.model.library.ManifestStore;
 
 import com.google.gson.JsonElement;
 import com.google.gson.JsonParser;

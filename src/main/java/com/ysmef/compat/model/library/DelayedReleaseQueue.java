@@ -1,4 +1,4 @@
-package com.ysmef.compat.model;
+package com.ysmef.compat.model.library;
 
 import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
