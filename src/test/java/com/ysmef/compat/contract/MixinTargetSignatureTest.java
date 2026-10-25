@@ -6,6 +6,8 @@ import org.objectweb.asm.ClassReader;
 import org.objectweb.asm.ClassVisitor;
 import org.objectweb.asm.MethodVisitor;
 import org.objectweb.asm.Opcodes;
+import com.google.gson.JsonObject;
+import com.google.gson.JsonParser;
 import com.sun.source.tree.ClassTree;
 import com.sun.source.tree.CompilationUnitTree;
 import com.sun.source.tree.MethodTree;
@@ -21,6 +23,7 @@ import java.util.ArrayList;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Set;
+import java.util.TreeSet;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 import java.util.stream.Stream;
@@ -40,21 +43,38 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
  */
 class MixinTargetSignatureTest {
     private static final Path MIXINS = Path.of("src/main/java/com/ysmef/compat/mixin");
+    private static final Path MIXIN_CONFIG = Path.of("src/main/resources/ysm_epicfight_compat.mixins.json");
+    private static final Path EFTLM_MIXIN_CONFIG =
+            Path.of("src/main/resources/ysm_epicfight_compat.eftlm.mixins.json");
     private static final Pattern CLASS_TARGET = Pattern.compile(
             "@Mixin\\(value\\s*=\\s*([\\w.]+)\\.class|@Mixin\\(targets\\s*=\\s*\"([^\"]+)\"");
     private static final Pattern METHOD_TARGET = Pattern.compile("method\\s*=\\s*(?:\\{\\s*)?\"([^\"]+)\"");
+
+    /**
+     * Mixins whose target class is on the compile classpath (Epic Fight, Minecraft, or the optional
+     * maid mods), so the Mixin annotation processor checks the {@code @Mixin} target at build time and
+     * an unresolved target fails compilation. They are listed here so the coverage check below can
+     * tell "validated by the compiler" from "nobody looks at it"; each must use a class literal, and
+     * a class literal for a missing class cannot compile.
+     */
+    private static final Set<String> COMPILE_CLASSPATH_VERIFIED = Set.of(
+            "AnimationManagerValidationMixin.java",
+            "AnimationRegistryClientFilterMixin.java",
+            "EpicFightRenderLivingEventMixin.java",
+            "DiscreteInputActionTriggerMixin.java",
+            "MouseHandlerMixin.java",
+            "PPlayerRendererMixin.java",
+            "RenderSystemAccessorMixin.java",
+            "SkinnedMeshCpuRenderMixin.java",
+            "LivingEntityRendererLayersMixin.java",
+            "YsmMaidRendererMixin.java");
 
     @Test
     void officialYsmTargetsMatchThePackagedJar() throws IOException {
         Path jar = Path.of("libs/ysm-2.6.5.jar");
         assertTrue(Files.isRegularFile(jar), "official YSM jar missing: " + jar);
         List<String> problems = new ArrayList<>();
-        int checked = checkJar(jar, source -> source.getFileName().toString().startsWith("Ysm")
-                && !source.getFileName().toString().startsWith("YsmUnobf")
-                && !source.getFileName().toString().equals("YsmExtraPlayerOverlayMixin.java")
-                && !source.getFileName().toString().equals("YsmAnimationTransitionGuardMixin.java")
-                && !source.getFileName().toString().equals("YsmLivingMovementPredicateMixin.java")
-                && !source.getFileName().toString().equals("YsmRouletteConfigExpressionMixin.java"), true, problems);
+        int checked = checkJar(jar, MixinTargetSignatureTest::isOfficialJarContractMixin, true, problems);
         assertTrue(checked >= 8, "the contract did not inspect the obfuscated YSM mixins");
         assertTrue(problems.isEmpty(), "official YSM mixin targets drifted: " + problems);
     }
@@ -119,6 +139,103 @@ class MixinTargetSignatureTest {
         }
         assertTrue(checked >= 12, "too few fork mixins were checked: " + checked);
         assertTrue(problems.isEmpty(), fork + " YSM source targets drifted: " + problems);
+    }
+
+    /**
+     * The mixin configurations are the single source of truth for which mixins ship. Every one of
+     * them has to be checked by exactly one mechanism: the official YSM jar, a supplied fork's
+     * source/jar, or the compiler (class-literal targets on the compile classpath). This test makes
+     * that partition explicit.
+     *
+     * <p>Without it, the include predicates above are a name-prefix whitelist: a new fork mixin named
+     * outside {@code OpenYsm*}/{@code YsmUnobf*}/{@code ModernYsm*} would be filtered out of every
+     * check and the suite would stay green - the silent-drift failure mode the rest of this class
+     * exists to prevent. Here it fails instead, with the name to classify.
+     */
+    @Test
+    void everyConfiguredMixinIsCoveredBySomeContract() throws IOException {
+        Set<String> configured = configuredMixinNames();
+        assertTrue(configured.size() >= 38,
+                "the mixin configurations named only " + configured.size() + " mixins; is the parser "
+                        + "reading the right files? " + configured);
+
+        Set<String> covered = new TreeSet<>();
+        covered.addAll(officialContractMixinNames());
+        covered.addAll(forkContractMixinNames("open"));
+        covered.addAll(forkContractMixinNames("modern"));
+        covered.addAll(COMPILE_CLASSPATH_VERIFIED);
+
+        List<String> uncovered = configured.stream()
+                .filter(name -> !covered.contains(name))
+                .sorted()
+                .toList();
+        assertTrue(uncovered.isEmpty(),
+                "these configured mixins are checked by no contract, so their targets can drift "
+                        + "silently: " + uncovered + ". Add each to the official/fork predicate or to "
+                        + "COMPILE_CLASSPATH_VERIFIED (with a class-literal @Mixin target).");
+
+        List<String> stale = COMPILE_CLASSPATH_VERIFIED.stream()
+                .filter(name -> !configured.contains(name))
+                .sorted()
+                .toList();
+        assertTrue(stale.isEmpty(),
+                "these names are listed as compiler-verified but are not in any mixin configuration: "
+                        + stale);
+    }
+
+    /** Every mixin class name in the two shipped mixin configurations, as {@code Name.java}. */
+    private static Set<String> configuredMixinNames() throws IOException {
+        Set<String> names = new TreeSet<>();
+        for (Path config : List.of(MIXIN_CONFIG, EFTLM_MIXIN_CONFIG)) {
+            assertTrue(Files.isRegularFile(config), "mixin configuration missing: " + config);
+            JsonObject root = JsonParser.parseString(Files.readString(config, StandardCharsets.UTF_8))
+                    .getAsJsonObject();
+            for (String section : List.of("mixins", "client")) {
+                if (!root.has(section)) {
+                    continue;
+                }
+                for (var entry : root.getAsJsonArray(section)) {
+                    String name = entry.getAsString();
+                    names.add(name.substring(name.lastIndexOf('.') + 1) + ".java");
+                }
+            }
+        }
+        return names;
+    }
+
+    /** Mixin source files the official-jar check inspects (see {@link #isOfficialJarContractMixin}). */
+    private static Set<String> officialContractMixinNames() throws IOException {
+        Set<String> names = new TreeSet<>();
+        try (Stream<Path> sources = Files.list(MIXINS)) {
+            sources.filter(path -> path.toString().endsWith("Mixin.java"))
+                    .filter(MixinTargetSignatureTest::isOfficialJarContractMixin)
+                    .map(path -> path.getFileName().toString())
+                    .forEach(names::add);
+        }
+        return names;
+    }
+
+    /** Mixin source files the supplied-fork checks inspect for the given fork. */
+    private static Set<String> forkContractMixinNames(String fork) throws IOException {
+        Set<String> names = new TreeSet<>();
+        try (Stream<Path> sources = Files.list(MIXINS)) {
+            sources.filter(path -> path.toString().endsWith("Mixin.java"))
+                    .filter(path -> isSourceContractMixin(path, fork))
+                    .map(path -> path.getFileName().toString())
+                    .forEach(names::add);
+        }
+        return names;
+    }
+
+    /** The official-YSM-jar half of the contract; the four exclusions are branch-only targets. */
+    private static boolean isOfficialJarContractMixin(Path source) {
+        String name = source.getFileName().toString();
+        return name.startsWith("Ysm")
+                && !name.startsWith("YsmUnobf")
+                && !name.equals("YsmExtraPlayerOverlayMixin.java")
+                && !name.equals("YsmAnimationTransitionGuardMixin.java")
+                && !name.equals("YsmLivingMovementPredicateMixin.java")
+                && !name.equals("YsmRouletteConfigExpressionMixin.java");
     }
 
     private static boolean isSourceContractMixin(Path path, String fork) {

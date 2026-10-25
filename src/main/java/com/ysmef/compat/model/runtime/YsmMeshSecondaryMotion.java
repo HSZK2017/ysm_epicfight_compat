@@ -1202,11 +1202,15 @@ public final class YsmMeshSecondaryMotion {
      * separate probe revisions reported tables built from a point that belonged to another piece, a
      * point read after the volume had already moved it, and a frame loop that ran the whole path once
      * per segment. Never read on the frame path.
+     *
+     * <p>Package-private on purpose: a test-only measurement hook, not mod API. Keeping it off the
+     * public surface means no production code outside this package can read it and no other mod can
+     * attach to it; removing it later is not a public-contract change.
      */
-    public static final Map<Integer, Vector3f> PROBE_TESTED_POINTS = new java.util.LinkedHashMap<>();
+    static final Map<Integer, Vector3f> PROBE_TESTED_POINTS = new java.util.LinkedHashMap<>();
 
     /** Clear diagnostic points and disable collision recording. */
-    public static void clearProbePoints() {
+    static void clearProbePoints() {
         PROBE_TESTED_POINTS.clear();
         YsmDynamicBoneSolver.resetProbe();
     }

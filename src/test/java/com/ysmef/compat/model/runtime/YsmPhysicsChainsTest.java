@@ -2,6 +2,7 @@ package com.ysmef.compat.model.runtime;
 
 import org.joml.Matrix4f;
 import org.joml.Vector3f;
+import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 import yesman.epicfight.api.utils.math.OpenMatrix4f;
 
@@ -603,7 +604,7 @@ class YsmPhysicsChainsTest {
         }
         try {
             java.nio.file.Files.writeString(
-                    java.nio.file.Path.of("E:/program/JAVA/epic mod suitable/tmp_verify/T8_chain_trace.txt"),
+                    java.nio.file.Path.of("tmp_verify", "T8_chain_trace.txt"),
                     trace.toString());
         } catch (java.io.IOException ignored) {
             // A probe write; the assertions below are the test.
@@ -632,7 +633,7 @@ class YsmPhysicsChainsTest {
         }
         try {
             java.nio.file.Files.writeString(
-                    java.nio.file.Path.of("E:/program/JAVA/epic mod suitable/tmp_verify/T8_chain_trace.txt"),
+                    java.nio.file.Path.of("tmp_verify", "T8_chain_trace.txt"),
                     trace.toString());
         } catch (java.io.IOException ignored) {
             // A probe write; the assertions below are the test.
@@ -759,7 +760,7 @@ class YsmPhysicsChainsTest {
         }
         try {
             java.nio.file.Files.writeString(
-                    java.nio.file.Path.of("E:/program/JAVA/epic mod suitable/tmp_verify/T7_compose_per_level.txt"),
+                    java.nio.file.Path.of("tmp_verify", "T7_compose_per_level.txt"),
                     trace.toString());
         } catch (java.io.IOException ignored) {
             // A probe write; the assertions above are the test.
@@ -825,6 +826,7 @@ class YsmPhysicsChainsTest {
      * job". This one reads the matrices.
      */
     @Test
+    @Tag("probe")
     void probeTheComposedDeltasOfAChain() throws java.io.IOException {
         int links = 4;
         float lever = 0.2F;
@@ -875,7 +877,10 @@ class YsmPhysicsChainsTest {
                     segments[i].parent()));
         }
         java.nio.file.Files.writeString(
-                java.nio.file.Path.of("E:/program/JAVA/epic mod suitable/tmp_verify/T8_delta_probe.txt"),
+                // Project-relative: the test runs with the project as working directory and
+                // tmp_verify/ is gitignored. A hard-coded checkout path silently produced nothing
+                // on every other machine and hid a machine-layout dependency in the history.
+                java.nio.file.Path.of("tmp_verify", "T8_delta_probe.txt"),
                 sb.toString());
     }
 

@@ -168,6 +168,8 @@ Epic Fight 和 zstd-jni 由 Gradle 获取。运行时女仆联动仍为可选功
 
 `build` 包含全部默认测试；第二条命令核对发行 JAR 的版本、模组元数据、Mixin 配置、转换器指纹和内嵌 zstd-jni。GitHub Actions 在每次推送及拉取请求时执行相同检查，并保存验证通过的 JAR；失败时保存测试报告。单独重跑测试可使用 `.\gradlew.bat test`。
 
+诊断与语料测量用例标有 `@Tag("probe")`，**不进入默认 `test`**（它们需要私人模型语料并输出测量表），需要时用 `.\gradlew.bat testProbes` 单独运行。`.\scripts\summarize-tests.ps1` 在默认回归套件跳过率超过 25% 时失败（`-MaxSkipRatio` 可调）；汇总探针运行时传 `-TaskName testProbes`。
+
 当前版本产物：`build/libs/YSM_EpicFight_Compat-1.20.1-1.10.3-all.jar`，内嵌 zstd-jni。修改项目版本后，文件名随之改变。依赖来源与本地构建 JAR 校验值见[依赖交接](docs/DEPENDENCIES.md)。
 
 可选：提供真实 `.ysm` 文件，运行解密链黄金用例：

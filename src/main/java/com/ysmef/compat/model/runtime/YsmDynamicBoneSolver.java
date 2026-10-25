@@ -534,8 +534,8 @@ public final class YsmDynamicBoneSolver {
      */
     private int probeSegment = -1;
 
-    /** See {@link #probeSegment}. */
-    public void setProbeSegment(int index) {
+    /** See {@link #probeSegment}. Package-private: a test-only hook, not mod API. */
+    void setProbeSegment(int index) {
         this.probeSegment = probeEnabled ? index : -1;
         if (this.probeSegment >= 0 && this.probeSegment < PROBE_LAST_FRAME.length) {
             PROBE_LAST_FRAME[this.probeSegment] = probeFrame;
@@ -579,7 +579,7 @@ public final class YsmDynamicBoneSolver {
      * direction, model space, kept so the swing the piece was asked at can be measured without reading
      * the state, which the response mutates in place.
      */
-    public static final class ProbeQuestion {
+    static final class ProbeQuestion {
         /** Which pass over the segments this question belongs to; see {@link #advanceProbeFrame()}. */
         public final int frame;
         /** The piece's index in the simulated set - the same index the frame path resolves. */
@@ -648,8 +648,13 @@ public final class YsmDynamicBoneSolver {
         }
     }
 
-    /** Test-only collision questions; disabled during normal rendering to avoid retaining every frame. */
-    public static final java.util.List<ProbeQuestion> PROBE_QUESTIONS = new java.util.ArrayList<>();
+    /**
+     * Test-only collision questions; disabled during normal rendering to avoid retaining every
+     * frame. Package-private on purpose: this is a diagnostic hook, not mod API, so no other mod
+     * (and no production code outside this package) can attach to it, and removing it later is
+     * not a public-contract change.
+     */
+    static final java.util.List<ProbeQuestion> PROBE_QUESTIONS = new java.util.ArrayList<>();
 
     private static boolean probeEnabled;
 
@@ -668,7 +673,7 @@ public final class YsmDynamicBoneSolver {
      * diagnose - which is the fault this class of record exists to end. {@link #resetProbe()} is what
      * a test calls between runs.
      */
-    public static void advanceProbeFrame() {
+    static void advanceProbeFrame() {
         if (probeEnabled) {
             probeFrame++;
         }
@@ -681,7 +686,7 @@ public final class YsmDynamicBoneSolver {
     }
 
     /** Forget every recorded question and start again at frame 0. For a test, between runs. */
-    public static void resetProbe() {
+    static void resetProbe() {
         probeEnabled = false;
         INSTANCE.probeSegment = -1;
         PROBE_QUESTIONS.clear();
@@ -690,12 +695,12 @@ public final class YsmDynamicBoneSolver {
     }
 
     /** The pass {@link #ProbeQuestion}s are being tagged with. */
-    public static int probeFrame() {
+    static int probeFrame() {
         return probeFrame;
     }
 
     /** The frame {@code index} was last asked about, or 0 if it never was. */
-    public static int probeFrameOf(int index) {
+    static int probeFrameOf(int index) {
         return index >= 0 && index < PROBE_LAST_FRAME.length ? PROBE_LAST_FRAME[index] : 0;
     }
 
@@ -703,7 +708,7 @@ public final class YsmDynamicBoneSolver {
      * The question recorded for {@code index} during the pass just run, or null if the piece was not
      * asked about in it. There is at most one such record per pass, by construction.
      */
-    public static ProbeQuestion probeQuestionFor(int index) {
+    static ProbeQuestion probeQuestionFor(int index) {
         java.util.List<ProbeQuestion> all = PROBE_QUESTIONS;
         for (int i = all.size() - 1; i >= 0; i--) {
             ProbeQuestion question = all.get(i);

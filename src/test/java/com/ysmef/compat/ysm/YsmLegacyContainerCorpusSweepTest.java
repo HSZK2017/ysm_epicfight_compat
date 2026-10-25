@@ -1,5 +1,6 @@
 package com.ysmef.compat.ysm;
 
+import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 
 import java.nio.charset.StandardCharsets;
@@ -37,6 +38,7 @@ import static org.junit.jupiter.api.Assumptions.assumeTrue;
  * The legacy generation has no such constraint (its largest package decompresses to a few tens of
  * MB), so it is checked end to end right here.
  */
+@Tag("probe")
 class YsmLegacyContainerCorpusSweepTest {
 
     /** The number of legacy containers in the local fixture corpus when this support was added. */

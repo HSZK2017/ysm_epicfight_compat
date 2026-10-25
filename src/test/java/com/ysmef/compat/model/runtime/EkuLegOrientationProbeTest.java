@@ -10,6 +10,7 @@ import com.ysmef.compat.ysm.YsmModelPackage;
 import org.joml.Matrix4f;
 import org.joml.Quaternionf;
 import org.joml.Vector3f;
+import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 import yesman.epicfight.api.animation.Joint;
 import yesman.epicfight.api.utils.math.OpenMatrix4f;
@@ -79,6 +80,7 @@ import static org.junit.jupiter.api.Assumptions.assumeTrue;
  * pose through the same code path the game uses and compare the result against Epic Fight's own
  * biped. What that one measures over the corpus is recorded in the second test's javadoc.
  */
+@Tag("probe")
 class EkuLegOrientationProbeTest {
 
     /** The two models to compare: the model the in-game report names, and a known-good one. */

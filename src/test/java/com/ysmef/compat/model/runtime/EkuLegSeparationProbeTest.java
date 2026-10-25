@@ -11,6 +11,7 @@ import com.ysmef.compat.model.YSMMesh;
 import com.ysmef.compat.ysm.YsmModelPackage;
 import org.joml.Matrix4f;
 import org.joml.Vector3f;
+import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 
 import java.io.IOException;
@@ -61,6 +62,7 @@ import static org.junit.jupiter.api.Assumptions.assumeTrue;
  * <p>Opt-in: skipped unless {@code -Dysmef.golden.ysm_config_root} / {@code YSMEF_YSM_CONFIG_ROOT}
  * names the YSM config directory.
  */
+@Tag("probe")
 class EkuLegSeparationProbeTest {
 
     private static final String MODEL = "EKU(1.0.ysm";

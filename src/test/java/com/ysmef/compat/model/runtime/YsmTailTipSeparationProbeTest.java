@@ -10,6 +10,7 @@ import com.ysmef.compat.ysm.YsmModelPackage;
 import org.joml.Matrix3f;
 import org.joml.Matrix4f;
 import org.joml.Vector3f;
+import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 import yesman.epicfight.api.animation.Joint;
 import yesman.epicfight.api.utils.math.OpenMatrix4f;
@@ -62,6 +63,7 @@ import static org.junit.jupiter.api.Assumptions.assumeTrue;
  *       excursion, and the numbers below are the exchange rate.</li>
  * </ul>
  */
+@Tag("probe")
 class YsmTailTipSeparationProbeTest {
 
     private static final String MAID = "wine_fox/01_taisho_maid";

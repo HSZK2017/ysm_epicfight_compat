@@ -4,11 +4,13 @@
 
 ## 自动测试的边界
 
-运行 `./gradlew.bat clean build` 后，`./scripts/summarize-tests.ps1` 会列出实际执行数和各测试类的跳过数。CI 也在构建摘要中显示这些数字。没有本地模型、游戏安装或分支源码时，相关用例按条件跳过；不要为了减少跳过数而把第三方模型加入仓库。
+运行 `./gradlew.bat clean build` 后，`./scripts/summarize-tests.ps1` 会列出实际执行数和各测试类的跳过数，并在跳过率超过 25% 时失败（`-MaxSkipRatio` 可调）。CI 也在构建摘要中显示这些数字。没有本地模型、游戏安装或分支源码时，相关用例按条件跳过；不要为了减少跳过数而把第三方模型加入仓库。
+
+诊断与语料测量用例（名称含 `Probe`/`Sweep`/`Audit`/`Diag` 等）统一标有 `@Tag("probe")`：默认 `test` 不运行它们，需用 `./gradlew.bat testProbes` 显式运行（汇总时传 `summarize-tests.ps1 -TaskName testProbes`）。这样默认套件的"通过"只描述回归测试，而工具类用例仍可运行并保留其测量输出。
 
 缓存回归测试使用临时网格、运行时文件和纹理字节，覆盖清单生成、逐项校验、同长度损坏、文件缺失及过期文件清理。延迟释放测试覆盖到期释放、重新排队与重载时立即释放。`PivotRuleCorpusSweepTest`、`NeckRuleCorpusSweepTest` 和 `ShoeLegStaticAuditTest` 是对私有样本库的测量工具，报告中的候选规则差异不是预设的通过阈值；几何不变量由独立的断言测试验证。
 
-升级 OpenYSM 或 ModernYSM 时，在本机提供相应源码，运行 README 中的 `MixinTargetSignatureTest` 命令。官方 YSM JAR 的目标检查在默认构建中执行。
+升级 OpenYSM 或 ModernYSM 时，在本机提供相应源码，运行 README 中的 `MixinTargetSignatureTest` 命令。官方 YSM JAR 的目标检查在默认构建中执行；`everyConfiguredMixinIsCoveredBySomeContract` 断言两个 mixin 配置里的每个类都至少被一条检查路径覆盖（官方 JAR、分支源码/JAR、或编译期类字面量目标），新增分支 mixin 若未归类会直接失败而不是被静默过滤。
 
 ## 游戏内验收矩阵
 

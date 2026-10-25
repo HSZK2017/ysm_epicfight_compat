@@ -8,6 +8,7 @@ import com.ysmef.compat.model.JointTable;
 import org.joml.Matrix4f;
 import org.joml.Quaternionf;
 import org.joml.Vector3f;
+import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 import yesman.epicfight.api.animation.Joint;
 import yesman.epicfight.api.utils.math.OpenMatrix4f;
@@ -74,6 +75,7 @@ import static org.junit.jupiter.api.Assumptions.assumeTrue;
  * of the deployed jar (hash-guarded here as in the earlier probe), plus the previous round's
  * synthetic walk as the stress case.
  */
+@Tag("probe")
 class YsmSkirtRebindProbeTest {
 
     private static final String MAID = "wine_fox/01_taisho_maid";

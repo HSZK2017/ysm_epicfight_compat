@@ -194,14 +194,18 @@ Unit tests (`src/test`, JUnit 5, no Minecraft runtime needed):
 .\gradlew.bat test
 # Including the golden test for the real .ysm decryption chain:
 .\gradlew.bat test "-Dysmef.golden.ysm=C:/path/to/model.ysm"
+# Diagnostics and corpus measurement (@Tag("probe") classes/methods; not in the default test):
+.\gradlew.bat testProbes
 ```
+
+`test` runs the regression tests only; the `@Tag("probe")` diagnostics need private models or an install and run explicitly through `testProbes`. `scripts/summarize-tests.ps1` fails by default when the regression run skips more than 25% (`-MaxSkipRatio` adjusts that; `-TaskName testProbes` summarizes the probe run). `MixinTargetSignatureTest` also asserts configuration coverage: every class named in the two mixin configurations must be checked by the official JAR, a supplied fork's source/jar, or a class-literal target verified at compile time.
 
 - **Molang evaluator** (12): arithmetic/variables/ternary/comparison/`??`/functions/statement sequences/division-by-zero sanitizing/error fallback/constant folding/function argument counts
 - **CityHash fixed vectors** (3): bootstrap vectors + consistency of range variants (correctness is pinned end to end by the trailing hash of real .ysm files)
 - **winefox plaintext golden tests** (4, local private sample): 195-bone geometry, 49 animations, pre/post keyframe ground truth (`.local-test-fixtures/golden/winefox/`; skipped when not provided)
 - **Binary keyframe pre/post** (3): encoded in the serializer's on-disk layout, locking in the pre/post semantics fix
 - **`sanitize` path traversal** (5) + **joint table** (3)
-- **`YsmModelPackageTraversalTest`** (4): rejects traversal/absolute paths/drive letters/NUL in model IDs on the read path, and accepts valid relative IDs
+- **`YsmModelPackageTraversalTest`** (6): rejects traversal/absolute paths/drive letters/NUL/Windows-invalid characters and reserved names in model IDs on the read path, and accepts valid relative IDs
 - **Real .ysm decryption chain** (3, requires `-Dysmef.golden.ysm`): CityHash trailing hash check, XChaCha20+MT19937+zstd, binary parsing
 
 ---

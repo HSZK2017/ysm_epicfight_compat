@@ -8,6 +8,7 @@ import com.ysmef.compat.ysm.YsmBinaryReader;
 import com.ysmef.compat.ysm.YsmFileCrypto;
 import org.joml.Matrix4f;
 import org.joml.Vector3f;
+import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 
 import java.nio.charset.StandardCharsets;
@@ -41,6 +42,7 @@ import static org.junit.jupiter.api.Assumptions.assumeTrue;
  *
  * <p>Reported per model: how far the horizontal position moves, and the two rules' height difference.
  */
+@Tag("probe")
 class NeckRuleCorpusSweepTest {
 
     /** Up to this many vertices per joint are sampled for the closest-approach search (grid-bucketed). */

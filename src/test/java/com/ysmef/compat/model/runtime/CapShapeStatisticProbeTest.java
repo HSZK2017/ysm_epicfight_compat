@@ -9,6 +9,7 @@ import com.ysmef.compat.model.YSMMesh;
 import com.ysmef.compat.ysm.YsmModelPackage;
 import org.joml.Matrix4f;
 import org.joml.Vector3f;
+import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 import yesman.epicfight.api.utils.math.OpenMatrix4f;
 
@@ -71,6 +72,7 @@ import static org.junit.jupiter.api.Assumptions.assumeTrue;
  * the bone table is checked against the armature {@code YsmBindArmature} builds from the same mesh, so
  * "where the piece is attached" is not one more unverified frame.
  */
+@Tag("probe")
 class CapShapeStatisticProbeTest {
 
     private static final String[] EKU = {"EKU(1.0.ysm", "eku_1.0.ysm_9a5b9a1f"};

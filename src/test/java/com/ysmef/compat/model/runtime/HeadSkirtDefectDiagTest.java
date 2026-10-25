@@ -13,6 +13,7 @@ import com.ysmef.compat.ysm.YSMGeoModel;
 import com.ysmef.compat.ysm.YsmModelPackage;
 import org.joml.Matrix4f;
 import org.joml.Vector3f;
+import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 
 import java.io.IOException;
@@ -56,6 +57,7 @@ import static org.junit.jupiter.api.Assumptions.assumeTrue;
  *
  * <p>Opt-in: skipped unless the YSM config root is given. Writes {@code build/reports/ysm-head-skirt-*.md}.
  */
+@Tag("probe")
 class HeadSkirtDefectDiagTest {
 
     private static final List<String> MODELS = List.of(

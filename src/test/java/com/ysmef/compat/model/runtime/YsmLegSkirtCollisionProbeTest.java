@@ -12,6 +12,7 @@ import com.ysmef.compat.ysm.YsmModelPackage;
 import org.joml.Matrix4f;
 import org.joml.Quaternionf;
 import org.joml.Vector3f;
+import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 import yesman.epicfight.api.animation.Joint;
 import yesman.epicfight.api.utils.math.OpenMatrix4f;
@@ -68,6 +69,7 @@ import static org.junit.jupiter.api.Assumptions.assumeTrue;
  * per-bone physics binding table, which this model's converted artefact does not carry (its
  * {@code physics} key is absent) - and production falls back to exactly the same defaults when it is.
  */
+@Tag("probe")
 class YsmLegSkirtCollisionProbeTest {
 
     /** The reported model, by its converted runtime's own id. */

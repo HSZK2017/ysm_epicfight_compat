@@ -194,14 +194,18 @@ YSM 自身同步给客户端的模型存放在 `config/yes_steve_model/cache/cli
 .\gradlew.bat test
 # 含真实 .ysm 解密链黄金用例：
 .\gradlew.bat test "-Dysmef.golden.ysm=C:\path\to\model.ysm"
+# 诊断/语料测量用例（@Tag("probe") 的类与类内方法，默认 test 不运行）：
+.\gradlew.bat testProbes
 ```
+
+`test` 只跑回归用例；`@Tag("probe")` 的诊断与语料测量需要私人模型/安装目录，单独用 `testProbes` 运行。`scripts/summarize-tests.ps1` 默认在回归套件跳过率超过 25% 时失败（`-MaxSkipRatio` 可调，`-TaskName testProbes` 可汇总探针运行）。`MixinTargetSignatureTest` 另有配置覆盖断言：两个 mixin 配置里的每个类都必须落入官方 JAR、分支源码/JAR 或编译期类字面量三类检查之一。
 
 - **Molang 求值器**（12）：算术/变量/三元/比较/`??`/函数/语句序列/除零 sanitize/错误回退/常量折叠/函数参数计数
 - **CityHash 固定向量**（3）：自举向量 + 范围变体一致性（正确性由真实 .ysm 文件尾哈希端到端钉死）
 - **winefox 明文黄金用例**（4，本地私有样本）：195 骨骼几何、49 动画、pre/post 关键帧真值（`.local-test-fixtures/golden/winefox/`；未提供时跳过）
 - **二进制关键帧 pre/post**（3）：按序列化器磁盘布局编码，锁定 pre/post 语义修复
 - **`sanitize` 路径穿越**（5）+ **关节表**（3）
-- **`YsmModelPackageTraversalTest`**（4）：读路径模型 ID 的穿越/绝对路径/盘符/NUL 拒绝与合法相对 ID 接受
+- **`YsmModelPackageTraversalTest`**（6）：读路径模型 ID 的穿越/绝对路径/盘符/NUL/Windows 非法字符与保留名拒绝，合法相对 ID 接受
 - **真实 .ysm 解密链**（3，需 `-Dysmef.golden.ysm`）：CityHash 尾哈希校验、XChaCha20+MT19937+zstd、二进制解析
 
 ---

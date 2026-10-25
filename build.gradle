@@ -243,13 +243,49 @@ dependencies {
     testRuntimeOnly 'org.junit.platform:junit-platform-launcher'
 }
 
+// Gradle runs tests in a separate JVM. These properties are shared by the default regression
+// suite and the explicit probe run below.
+def applyTestSystemProperties = { org.gradle.api.tasks.testing.Test task ->
+    // The end-to-end .ysm decryption golden test reads a real model package from
+    // the local YSM folder; it is skipped unless the path is given explicitly:
+    //   gradlew test -Dysmef.golden.ysm="C:\...\config\yes_steve_model\custom\xxx.ysm"
+    task.systemProperty 'ysmef.golden.ysm', System.getProperty('ysmef.golden.ysm', '')
+    def localModelFixtures = System.getProperty('ysmef.localModelFixtures', '')
+    if (!localModelFixtures.isBlank()) {
+        task.systemProperty 'ysmef.localModelFixtures', localModelFixtures
+    }
+    // Set the install root only when supplied: an empty property would activate tests that
+    // check for property presence.
+    def configRoot = System.getProperty('ysmef.golden.ysm_config_root',
+            System.getProperty('ysmef.ysm.configRoot', ''))
+    if (!configRoot.isBlank()) {
+        task.systemProperty 'ysmef.golden.ysm_config_root', configRoot
+        task.systemProperty 'ysmef.ysm.configRoot', configRoot
+    }
+    ['ysmef.acceptance.workspace', 'ysmef.acceptance.sourceRoot'].each { name ->
+        def value = System.getProperty(name, '')
+        if (!value.isBlank()) {
+            task.systemProperty name, value
+        }
+    }
+    // Optional fork-signature contract: -Dysmef.fork=open|modern -Dysmef.fork.jar=<path>
+    task.systemProperty 'ysmef.fork', System.getProperty('ysmef.fork', '')
+    task.systemProperty 'ysmef.fork.jar', System.getProperty('ysmef.fork.jar', '')
+    task.systemProperty 'ysmef.fork.source', System.getProperty('ysmef.fork.source', '')
+}
+
 test {
-    useJUnitPlatform()
+    // Regression suite only: the @Tag("probe") classes are measurement tools (corpus sweeps,
+    // per-frame probes) that need private model fixtures and print tables instead of gating a
+    // change. Keeping them in the default run made "green" mean less than it read - 58% of the
+    // test lines were probes and a clean CI run skipped about a fifth of the suite. They still
+    // run, explicitly: `gradlew testProbes`.
+    useJUnitPlatform { excludeTags 'probe' }
     // Real model packages are big: the local corpus holds version-3 .ysm files whose decrypted
     // payload reaches 210 MB, and decrypting one of those transiently needs several times its own
     // size (the cipher works on whole-array copies and the zstd output buffer doubles as it grows).
-    // Gradle's default fork heap is 512m, which turns the opt-in corpus/install sweeps into an
-    // OutOfMemoryError instead of a measurement.
+    // Gradle's default fork heap is 512m, which turns the probe run into an OutOfMemoryError
+    // instead of a measurement.
     maxHeapSize = '2g'
     // Never let a stale report stand in for a run. On this machine Gradle's
     // up-to-date check has re-read the previous build/test-results XML after sources
@@ -259,32 +295,21 @@ test {
     // to believing a report that describes a different revision.
     outputs.upToDateWhen { false }
     doFirst { delete layout.buildDirectory.dir('test-results') }
-    // The end-to-end .ysm decryption golden test reads a real model package from
-    // the local YSM folder; it is skipped unless the path is given explicitly:
-    //   gradlew test -Dysmef.golden.ysm="C:\...\config\yes_steve_model\custom\xxx.ysm"
-    systemProperty 'ysmef.golden.ysm', System.getProperty('ysmef.golden.ysm', '')
-    def localModelFixtures = System.getProperty('ysmef.localModelFixtures', '')
-    if (!localModelFixtures.isBlank()) {
-        systemProperty 'ysmef.localModelFixtures', localModelFixtures
-    }
-    // Gradle runs tests in a separate JVM. Set the install root only when supplied:
-    // an empty property would activate tests that check for property presence.
-    def configRoot = System.getProperty('ysmef.golden.ysm_config_root',
-            System.getProperty('ysmef.ysm.configRoot', ''))
-    if (!configRoot.isBlank()) {
-        systemProperty 'ysmef.golden.ysm_config_root', configRoot
-        systemProperty 'ysmef.ysm.configRoot', configRoot
-    }
-    ['ysmef.acceptance.workspace', 'ysmef.acceptance.sourceRoot'].each { name ->
-        def value = System.getProperty(name, '')
-        if (!value.isBlank()) {
-            systemProperty name, value
-        }
-    }
-    // Optional fork-signature contract: -Dysmef.fork=open|modern -Dysmef.fork.jar=<path>
-    systemProperty 'ysmef.fork', System.getProperty('ysmef.fork', '')
-    systemProperty 'ysmef.fork.jar', System.getProperty('ysmef.fork.jar', '')
-    systemProperty 'ysmef.fork.source', System.getProperty('ysmef.fork.source', '')
+    applyTestSystemProperties(delegate)
+}
+
+// The probe/diagnostic classes, on demand. Not wired into `build`: they are tools whose output
+// is read, not gates; the CI summary and the skip-ratio check apply to the regression suite only.
+tasks.register('testProbes', Test) {
+    description = 'Runs the @Tag("probe") diagnostics and corpus sweeps (not part of `build`).'
+    group = 'verification'
+    testClassesDirs = sourceSets.test.output.classesDirs
+    classpath = sourceSets.test.runtimeClasspath
+    useJUnitPlatform { includeTags 'probe' }
+    maxHeapSize = '2g'
+    outputs.upToDateWhen { false }
+    doFirst { delete layout.buildDirectory.dir('test-results/testProbes') }
+    applyTestSystemProperties(delegate)
 }
 
 jar.finalizedBy('reobfJar')

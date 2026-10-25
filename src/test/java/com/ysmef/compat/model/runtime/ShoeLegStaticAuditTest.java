@@ -13,6 +13,7 @@ import com.ysmef.compat.ysm.YSMGeoModel;
 import com.ysmef.compat.ysm.YsmModelPackage;
 import org.joml.Matrix4f;
 import org.joml.Vector3f;
+import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 
 import java.io.IOException;
@@ -59,6 +60,7 @@ import static org.junit.jupiter.api.Assumptions.assumeTrue;
  *
  * <p>Skipped unless the YSM config root is given, like the other install-dependent golden tests.
  */
+@Tag("probe")
 class ShoeLegStaticAuditTest {
 
     private static final List<String> MODELS = List.of(

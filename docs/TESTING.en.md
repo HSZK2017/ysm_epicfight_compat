@@ -4,11 +4,13 @@ English · [简体中文](TESTING.md)
 
 ## Limits of the automated tests
 
-After `./gradlew.bat clean build`, `./scripts/summarize-tests.ps1` lists the number of tests actually executed and the skip count for each test class. CI also shows these numbers in the build summary. Without local models, a game installation, or fork sources, the related cases are skipped conditionally; do not add third-party models to the repository just to reduce the skip count.
+After `./gradlew.bat clean build`, `./scripts/summarize-tests.ps1` lists the number of tests actually executed and the skip count for each test class, and fails when more than 25% of the run was skipped (`-MaxSkipRatio` changes that). CI also shows these numbers in the build summary. Without local models, a game installation, or fork sources, the related cases are skipped conditionally; do not add third-party models to the repository just to reduce the skip count.
+
+Diagnostic and corpus-measurement cases (names containing `Probe`/`Sweep`/`Audit`/`Diag` and the like) are tagged `@Tag("probe")`: the default `test` does not run them. Run them explicitly with `./gradlew.bat testProbes` (pass `summarize-tests.ps1 -TaskName testProbes` to summarize them). A green default suite therefore describes the regression tests, while the tooling cases remain runnable and keep their measurement output.
 
 Cache regression tests use temporary meshes, runtime files, and texture bytes, and cover manifest generation, per-entry validation, same-length corruption, missing files, and cleanup of stale files. Deferred release tests cover release when due, requeueing, and immediate release on reload. `PivotRuleCorpusSweepTest`, `NeckRuleCorpusSweepTest`, and `ShoeLegStaticAuditTest` are measurement tools for a private sample library; the candidate rule differences in their reports are not predefined pass thresholds. Geometric invariants are verified by separate assertion tests.
 
-When updating OpenYSM or ModernYSM, provide the corresponding source locally and run the `MixinTargetSignatureTest` command from the README. Target checks for the official YSM JAR run in the default build.
+When updating OpenYSM or ModernYSM, provide the corresponding source locally and run the `MixinTargetSignatureTest` command from the README. Target checks for the official YSM JAR run in the default build; `everyConfiguredMixinIsCoveredBySomeContract` asserts that every mixin named in the two mixin configurations is covered by at least one check (official JAR, fork source/jar, or a class-literal target verified at compile time), so a new fork mixin that is not classified fails instead of being filtered out silently.
 
 ## In-game acceptance matrix
 

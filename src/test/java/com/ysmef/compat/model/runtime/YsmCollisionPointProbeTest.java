@@ -11,6 +11,7 @@ import com.ysmef.compat.ysm.YsmFileCrypto;
 import org.joml.Matrix4f;
 import org.joml.Quaternionf;
 import org.joml.Vector3f;
+import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.AfterEach;
 import yesman.epicfight.api.animation.Joint;
@@ -68,6 +69,7 @@ import static org.junit.jupiter.api.Assumptions.assumeTrue;
  * branch production takes for a piece with no parent). Nothing is reimplemented and nothing is
  * stubbed: the two arms differ only in which {@code Colliders} production is handed.
  */
+@Tag("probe")
 class YsmCollisionPointProbeTest {
 
     @AfterEach

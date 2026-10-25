@@ -166,7 +166,9 @@ Run from the project root:
 .\scripts\verify-release.ps1
 ```
 
-`build` includes all default tests. The second command checks the release JAR's version, mod metadata, Mixin files, converter fingerprint, and bundled zstd-jni. GitHub Actions runs the same checks on every push and pull request, saves the verified JAR, and retains test reports on failure. To rerun tests alone, use `.\gradlew.bat test`.
+`build` includes the regression suite. The second command checks the release JAR's version, mod metadata, Mixin files, converter fingerprint, and bundled zstd-jni. GitHub Actions runs the same checks on every push and pull request, saves the verified JAR, and retains test reports on failure. To rerun tests alone, use `.\gradlew.bat test`.
+
+Diagnostic and corpus-measurement cases are tagged `@Tag("probe")` and are **not part of the default `test`** (they need private model corpora and write measurement tables); run them explicitly with `.\gradlew.bat testProbes`. `.\scripts\summarize-tests.ps1` fails when the regression run skips more than 25% of its tests (`-MaxSkipRatio` changes that); pass `-TaskName testProbes` to summarize the probe run.
 
 The release artifact is `build/libs/YSM_EpicFight_Compat-1.20.1-1.10.3-all.jar`, which includes zstd-jni. Its name changes when the project version changes. See the [dependency handoff](docs/DEPENDENCIES.en.md) for upstream sources and checksums of local build JARs.
 

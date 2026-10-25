@@ -3,6 +3,7 @@ package com.ysmef.compat.acceptance;
 import org.joml.Matrix4f;
 import org.joml.Quaternionf;
 import org.joml.Vector3f;
+import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 
 /**
@@ -15,6 +16,7 @@ import org.junit.jupiter.api.Test;
  * (rotations about a common axis add). Any read of 2^N * theta means one link's delta was
  * composed with itself.
  */
+@Tag("probe")
 public class LeadDeltaCompositionProbeTest {
 
     /** The same construction YsmMeshSecondaryMotion#buildSegmentDelta performs. */

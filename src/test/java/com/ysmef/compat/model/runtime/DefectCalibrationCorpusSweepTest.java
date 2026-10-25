@@ -7,6 +7,7 @@ import com.ysmef.compat.ysm.YsmBinaryReader;
 import com.ysmef.compat.ysm.YsmFileCrypto;
 import org.joml.Matrix4f;
 import org.joml.Vector3f;
+import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 
 import java.nio.charset.StandardCharsets;
@@ -58,6 +59,7 @@ import static org.junit.jupiter.api.Assumptions.assumeTrue;
  * {@code HeadSkirtDefectDiagTest} and {@code DefectRuleFocusedTest}; this sweep is the breadth
  * measurement, those are the point measurements.
  */
+@Tag("probe")
 class DefectCalibrationCorpusSweepTest {
 
     /** The physics bones the game's own log named for the 兽耳酱x1 twin (see HeadSkirtDefectDiagTest). */

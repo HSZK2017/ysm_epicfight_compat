@@ -8,6 +8,7 @@ import com.ysmef.compat.ysm.YsmBinaryReader;
 import com.ysmef.compat.ysm.YsmFileCrypto;
 import org.joml.Matrix4f;
 import org.joml.Vector3f;
+import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 
 import java.nio.charset.StandardCharsets;
@@ -54,6 +55,7 @@ import static org.junit.jupiter.api.Assumptions.assumeTrue;
  * parallel animations, which this offline read does not do), so tier 3 is populated only by the
  * accessory/held-item names here. Stated because it is the one input the sweep cannot reproduce.
  */
+@Tag("probe")
 class PivotRuleCorpusSweepTest {
 
     /** Joint pairs that must mirror each other on any biped rig. */

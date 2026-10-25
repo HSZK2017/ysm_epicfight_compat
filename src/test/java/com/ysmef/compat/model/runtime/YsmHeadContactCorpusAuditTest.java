@@ -5,6 +5,7 @@ import com.ysmef.compat.ysm.YsmBinaryReader;
 import com.ysmef.compat.ysm.YsmFileCrypto;
 import com.ysmef.compat.model.JointTable;
 import org.joml.Vector3f;
+import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 
 import java.nio.charset.StandardCharsets;
@@ -21,6 +22,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.junit.jupiter.api.Assumptions.assumeTrue;
 
 /** Opt-in audit of which formerly simulated parts the head-contact rule would keep rigid. */
+@Tag("probe")
 class YsmHeadContactCorpusAuditTest {
     @Test
     void reportChangesAcrossTheBinaryModelCorpus() throws Exception {

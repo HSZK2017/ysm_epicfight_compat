@@ -8,6 +8,7 @@ import com.google.gson.JsonElement;
 import com.google.gson.JsonObject;
 import com.google.gson.JsonParser;
 import org.joml.Vector3f;
+import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 
 import java.io.IOException;
@@ -33,6 +34,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
  * span matches its bone. A table cannot fail; a fix that regressed to the old rule produced a
  * perfectly readable table saying so.
  */
+@Tag("probe")
 class T12_ProbeTest {
 
     private static final String RUNTIME = "/cloth/taisho_runtime.json";

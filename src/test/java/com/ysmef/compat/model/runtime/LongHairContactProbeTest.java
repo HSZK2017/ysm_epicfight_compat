@@ -8,6 +8,7 @@ import com.ysmef.compat.model.YSMMesh;
 import com.ysmef.compat.ysm.YsmModelPackage;
 import org.joml.Matrix4f;
 import org.joml.Vector3f;
+import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 import yesman.epicfight.api.utils.math.OpenMatrix4f;
 
@@ -72,6 +73,7 @@ import static org.junit.jupiter.api.Assumptions.assumeTrue;
  * names the YSM config directory (the converted mesh and runtime are read out of the instance's
  * converted pack). Writes {@code build/reports/ysm-longhair-contact.txt}.
  */
+@Tag("probe")
 class LongHairContactProbeTest {
 
     /** The model of the legs report; its {@code LeftBackHair1_*} is a four-link strand on the Head. */
