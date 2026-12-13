@@ -133,14 +133,16 @@ public final class YsmClasses {
         if (playerCapabilityClassName == null) {
             return null;
         }
-        for (ClassInfo info : scan()) {
-            if (info.name == null || !info.name.startsWith(YSM_PACKAGE)) {
-                continue;
-            }
-            Holder holder = probeHolder(info.name, playerCapabilityClassName);
-            if (holder != null) {
-                return holder;
-            }
+        return findPlayerCapabilityHolder(names(), name -> probeHolder(name, playerCapabilityClassName));
+    }
+
+    /** Both loader routes feed the same discovery operation, including the module fallback. */
+    static Holder findPlayerCapabilityHolder(Iterable<String> listed,
+                                             java.util.function.Function<String, Holder> probe) {
+        for (String name : listed) {
+            if (!name.startsWith(YSM_PACKAGE)) continue;
+            Holder holder = probe.apply(name);
+            if (holder != null) return holder;
         }
         return null;
     }

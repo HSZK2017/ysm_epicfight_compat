@@ -23,8 +23,9 @@ import java.util.Map;
  */
 public final class YSMRuntimeBridge {
 
-    private static final ThreadLocal<java.util.ArrayDeque<LivingEntity>> CURRENT_ENTITIES =
-            ThreadLocal.withInitial(java.util.ArrayDeque::new);
+    private static final RenderScope<LivingEntity> ENTITY_SCOPE = new RenderScope<>();
+    private static long frameId;
+    private static double frameSeconds;
 
     private YSMRuntimeBridge() {}
 
@@ -62,35 +63,46 @@ public final class YSMRuntimeBridge {
                 return getCurrentEntity();
             }
 
-            @Override
-            public void endDraw() {
-                clearCurrentEntity();
-            }
         });
     }
 
-    public static void setCurrentEntity(LivingEntity entity) {
-        CURRENT_ENTITIES.get().push(entity);
+    /** Scope belongs to the entire entity render, not to mesh selection or any one draw. */
+    public static void withEntity(LivingEntity entity, Runnable render) {
+        try (var scope = ENTITY_SCOPE.open(entity)) {
+            render.run();
+        }
     }
 
-    public static void clearCurrentEntity() {
-        java.util.ArrayDeque<LivingEntity> entities = CURRENT_ENTITIES.get();
-        if (!entities.isEmpty()) {
-            entities.pop();
-        }
-        if (entities.isEmpty()) {
-            CURRENT_ENTITIES.remove();
-        }
+    /** Called once at RenderTick.START; all passes use the same monotonic timestamp. */
+    public static void beginFrame() {
+        frameId++;
+        frameSeconds = System.nanoTime() / 1.0E9D;
     }
+
+    static long frameId() { return frameId; }
+    static double frameSeconds() { return frameSeconds; }
 
     /** Discard all unfinished render scopes when the client leaves a world. */
     public static void resetCurrentEntities() {
-        CURRENT_ENTITIES.remove();
+        ENTITY_SCOPE.clear();
+    }
+
+    /** Capture from the snapshot owner, never from flags left behind by a different player. */
+    public static void captureSnapshot(YSMMesh mesh, OpenMatrix4f[] poses, LivingEntity entity) {
+        String id = mesh.getRuntimeModelId();
+        if (id == null || poses == null) return;
+        YSMRuntimeModel model = YSMRuntimeModel.getIfReady(id);
+        if (model != null) {
+            var hidden = entity instanceof Player player
+                    ? model.snapshotHiddenBoneNames(player, Minecraft.getInstance().getFrameTime())
+                    : model.defaultHiddenBoneNames();
+            mesh.captureSnapshotVisibility(poses, hidden);
+        }
     }
 
     /** The entity currently being drawn (null outside the mesh draw call). */
     public static LivingEntity getCurrentEntity() {
-        return CURRENT_ENTITIES.get().peek();
+        return ENTITY_SCOPE.current();
     }
 
     /**
@@ -109,12 +121,10 @@ public final class YSMRuntimeBridge {
         if (modelId == null) {
             return;
         }
-        YSMRuntimeModel model = YSMRuntimeModel.get(modelId);
+        if (snapshotPose && mesh.restoreSnapshotVisibility(poses)) return;
+        YSMRuntimeModel model = YSMRuntimeModel.getIfReady(modelId);
         if (snapshotPose) {
-            // EntitySnapshot retains the same YSMMesh object but captures poses
-            // independently. Nightfall and DevilMineCraft both draw that object
-            // later, often in two passes, after another render has changed its
-            // hidden flags. Keep every afterimage in the authored t=0 form.
+            // An independent array from another mod may not have an EF creation event.
             if (model != null) {
                 model.applyDefaultVisibility(mesh);
             }

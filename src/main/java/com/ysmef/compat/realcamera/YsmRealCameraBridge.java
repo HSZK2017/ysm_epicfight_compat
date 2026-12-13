@@ -71,6 +71,7 @@ public final class YsmRealCameraBridge {
     private static final Method GET_FIXED_TARGET_LIST = findMethod("getFixedTargetList");
     private static final Method TARGET_NAME = findTargetMethod("name");
     private static final Method TARGET_PRIORITY = findTargetMethod("priority");
+    private static final Method TARGET_DISABLING_DEPTH = findTargetMethod("disablingDepth");
     private static final Method BIND_TARGET_TARGET_CONFIG = findTargetMethod("targetConfig");
     private static final Method BIND_TARGET_BIND_CONFIG = findTargetMethod("bindConfig");
     private static final Method BIND_TARGET_OFFSETS = findTargetMethod("offsets");
@@ -220,7 +221,8 @@ public final class YsmRealCameraBridge {
     private static volatile boolean apiRegistered = false;
 
     /** target name -> our cached API-path BindTarget (never registered in the config lists). */
-    private static final Map<String, Object> API_TARGETS = new ConcurrentHashMap<>();
+    private record ApiTarget(float roll, Object target) {}
+    private static final Map<String, ApiTarget> API_TARGETS = new ConcurrentHashMap<>();
 
     private static Class<?> findBindResultClass() {
         try {
@@ -304,7 +306,7 @@ public final class YsmRealCameraBridge {
             if (modelRef == null) {
                 return BIND_RESULT_EMPTY;
             }
-            YSMRuntimeModel model = YSMRuntimeModel.get(modelRef.modelId());
+            YSMRuntimeModel model = YSMRuntimeModel.getIfReady(modelRef.modelId());
             if (model == null || model.cameraTarget == null) {
                 // Not converted/loaded yet: kick off the lazy conversion (or the
                 // verified-cache restore) so the next frames can bind. Cheap:
@@ -314,11 +316,16 @@ public final class YsmRealCameraBridge {
             }
             YSMRuntimeModel.CameraTarget camera = model.cameraTarget;
             String name = "ysmef_head_" + GeneratedPack.meshIdOf(modelRef.modelId());
-            Object target = API_TARGETS.computeIfAbsent(name, key -> createApiTarget(key, camera.roll));
-            if (target == null) {
-                return BIND_RESULT_EMPTY;
+            ApiTarget cached = API_TARGETS.get(name);
+            if (cached == null || Float.compare(cached.roll(), camera.roll) != 0) {
+                Object target = createApiTarget(name, camera.roll);
+                if (target == null) {
+                    return BIND_RESULT_EMPTY;
+                }
+                cached = new ApiTarget(camera.roll, target);
+                API_TARGETS.put(name, cached);
             }
-            Object result = BIND_RESULT_CTOR.newInstance(target);
+            Object result = BIND_RESULT_CTOR.newInstance(cached.target());
 
             // The same rotation LivingEntityRenderer applies to the body
             // (180 - interpolated body yaw) around +Y.
@@ -364,30 +371,24 @@ public final class YsmRealCameraBridge {
     // ------------------------------------------------------------------
 
     /** Queued registration: target name + texture matcher + camera UVs. */
-    private record PendingTarget(String name, String textureId, YSMRuntimeModel.CameraTarget camera) {}
+    private record PendingTarget(String name, String textureId, YSMRuntimeModel.CameraTarget camera,
+                                 YSMRuntimeModel model) {}
 
     /** target name -> queued registration, waiting for the render-thread drain. */
     private static final Map<String, PendingTarget> PENDING = new ConcurrentHashMap<>();
-    /** target names already registered (or already present in the config). */
-    private static final java.util.Set<String> REGISTERED = ConcurrentHashMap.newKeySet();
     private static volatile boolean unavailableLogged = false;
     private static volatile boolean scanned = false;
     private static volatile boolean staleFixedTargetsCleaned = false;
 
     /** Queues the model's default bind target (called when its runtime model finishes loading). */
-    public static void onRuntimeModelLoaded(String modelId, YSMRuntimeModel.CameraTarget cameraTarget) {
-        if (!AVAILABLE || modelId == null || cameraTarget == null) {
+    public static void onRuntimeModelLoaded(YSMRuntimeModel model) {
+        if (!AVAILABLE) {
             return;
         }
+        String modelId = model.modelId;
         String meshId = GeneratedPack.meshIdOf(modelId);
-        enqueue("ysmef_head_" + meshId, YSMMeshLibrary.textureIdPrefixOf(modelId), cameraTarget);
-    }
-
-    private static void enqueue(String name, String textureId, YSMRuntimeModel.CameraTarget cameraTarget) {
-        if (REGISTERED.contains(name)) {
-            return;
-        }
-        PENDING.putIfAbsent(name, new PendingTarget(name, textureId, cameraTarget));
+        String name = "ysmef_head_" + meshId;
+        PENDING.put(name, new PendingTarget(name, YSMMeshLibrary.textureIdPrefixOf(modelId), model.cameraTarget, model));
     }
 
     /**
@@ -417,16 +418,24 @@ public final class YsmRealCameraBridge {
         boolean changed = false;
         for (Map.Entry<String, PendingTarget> entry : PENDING.entrySet()) {
             PendingTarget pending = entry.getValue();
-            PENDING.remove(entry.getKey());
-            try {
-                changed |= registerTarget(pending);
-            } catch (Throwable t) {
-                YSMEpicFightCompat.LOGGER.warn(
-                        "YSM-EF Compat: failed to register the Real Camera bind target '{}'", pending.name(), t);
+            if (!PENDING.remove(entry.getKey(), pending) || pending.camera() == null) {
+                continue;
             }
+            changed |= pending.model() == null ? tryRegisterTarget(pending)
+                    : YSMRuntimeModel.applyIfCurrent(pending.model(), () -> tryRegisterTarget(pending));
         }
         if (changed) {
             saveConfig();
+        }
+    }
+
+    private static boolean tryRegisterTarget(PendingTarget pending) {
+        try {
+            return registerTarget(pending);
+        } catch (Throwable t) {
+            YSMEpicFightCompat.LOGGER.warn(
+                    "YSM-EF Compat: failed to register the Real Camera bind target '{}'", pending.name(), t);
+            return false;
         }
     }
 
@@ -521,7 +530,8 @@ public final class YsmRealCameraBridge {
                     camera.has("upX") ? camera.get("upX").getAsFloat() : 0.0f,
                     camera.has("upY") ? camera.get("upY").getAsFloat() : 1.0f,
                     camera.has("upZ") ? camera.get("upZ").getAsFloat() : 0.0f);
-            enqueue("ysmef_head_" + meshId, "textures/" + meshId + "/", target);
+            String name = "ysmef_head_" + meshId;
+            PENDING.putIfAbsent(name, new PendingTarget(name, "textures/" + meshId + "/", target, null));
         } catch (Throwable ignored) {
             // one broken runtime JSON must not block the other models
         }
@@ -533,13 +543,9 @@ public final class YsmRealCameraBridge {
      * touches the fixed target list.
      */
     private static boolean registerTarget(PendingTarget pending) throws Exception {
-        if (!REGISTERED.add(pending.name())) {
-            return false;
-        }
         YSMRuntimeModel.CameraTarget camera = pending.camera();
         List<Object> targetList = targetList();
         if (targetList == null) {
-            REGISTERED.remove(pending.name());
             return false;
         }
         Object existing = findTarget(targetList, pending.name());
@@ -557,9 +563,11 @@ public final class YsmRealCameraBridge {
             Object targetConfig = TARGET_CONFIG_CTOR.newInstance(
                     camera.forwardU, camera.forwardV, camera.upwardU, camera.upwardV, camera.posU, camera.posV);
             Object bindConfig = BIND_TARGET_BIND_CONFIG.invoke(existing);
+            float depth = TARGET_DISABLING_DEPTH == null ? 0.2f
+                    : ((Number) TARGET_DISABLING_DEPTH.invoke(existing)).floatValue();
             Object replacement = BIND_TARGET_CTOR.newInstance(
                     pending.name(), pending.textureId(), TARGET_PRIORITY.invoke(existing) instanceof Integer p ? p : 10,
-                    0.2f, targetConfig, bindConfig, offsets, disableConfigs);
+                    depth, targetConfig, bindConfig, offsets, disableConfigs);
             int index = indexOf(targetList, pending.name());
             if (index >= 0) {
                 targetList.set(index, replacement);

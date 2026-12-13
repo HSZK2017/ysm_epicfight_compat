@@ -1,0 +1,228 @@
+{
+  "date": "2026-12-13",
+  "release": {
+    "path": "YSM_EpicFight_Compat-1.20.1-1.10.3-all.jar",
+    "sha256": "967c19c9a008e1d8521cea1f9a0786e113944658564b2887b66cdae2bd75fe87"
+  },
+  "fullBuild": {
+    "tests": 771,
+    "skipped": 7,
+    "failures": 0,
+    "errors": 0,
+    "suites": 143,
+    "passed": 764,
+    "log": {
+      "path": "full-corpus-snapshot.log",
+      "sha256": "d1a9d4027ece2d311a52fd43230a8e2d34256749dadafdb70ec1b4bdea6b9fc5"
+    }
+  },
+  "laterSkirtReplay": {
+    "tests": 1,
+    "skipped": 0,
+    "failures": 0,
+    "errors": 0,
+    "source": {
+      "path": "YsmEfSkirtClipProbeTest.java",
+      "sha256": "e3271a6a88343541256451c9d84fabbc4ecd4dcd35cce81ac5e4f2f520d14a69"
+    },
+    "report": {
+      "path": "skirt-verified.md",
+      "sha256": "caa69bc6741d787d149025a2d1979c49d4c30016315e91036db9a7875b7d38c3"
+    }
+  },
+  "forkContracts": {
+    "open": {
+      "tests": 10,
+      "skipped": 0,
+      "failures": 0,
+      "errors": 0,
+      "required": [
+        "officialYsmTargetsMatchThePackagedJar",
+        "everyConfiguredMixinIsCoveredBySomeContract",
+        "suppliedForkTargetsMatchTheirSource",
+        "suppliedForkTargetsMatchTheirJar"
+      ],
+      "ysmSHA256": "e96c01d99d2c798a5f11d631e04e5c83858f1b4e209d4de37030b68d65c3f101"
+    },
+    "modern": {
+      "tests": 10,
+      "skipped": 0,
+      "failures": 0,
+      "errors": 0,
+      "required": [
+        "officialYsmTargetsMatchThePackagedJar",
+        "everyConfiguredMixinIsCoveredBySomeContract",
+        "suppliedForkTargetsMatchTheirSource",
+        "suppliedForkTargetsMatchTheirJar"
+      ],
+      "ysmSHA256": "86a1b0161df2c8f803f9ccbc53bd0583414c18b1d628e0bec42f2a2297a0aabb"
+    }
+  },
+  "clients": {
+    "official": {
+      "ysm": {
+        "path": "ysm-2.6.5.jar",
+        "sha256": "25b5e902b96f4c298690208f8b433cbc31737c23f87590354dbd86f00207bc8f"
+      },
+      "probeSHA256": "f76f4d75af812c48b28e88ea55e0e30a51a6ac6ca7da8df9ad61aacf1f170574",
+      "architecture": {
+        "passed": true,
+        "packMetadata": true,
+        "scopes": true,
+        "materialAccessor": true,
+        "frames": 21
+      },
+      "effects": {
+        "gl": "4.6.0 Core Profile Context 26.5.2.260413",
+        "ysmFork": "LEGACY_YSM",
+        "transformedMixinTargets": [
+          "O0oOOo00o0oooOo0OoO0OOo0",
+          "ooOOOoOO000oo0o00o00o000",
+          "O000O0O00ooo000O0oOOoo00",
+          "O0o000o0oOoOoOoOOO0oOOoO"
+        ],
+        "snapshotHook": true,
+        "warningFilter": true,
+        "gpuConfigOption": true,
+        "ysmCapability": true,
+        "cpuShader": true,
+        "gpuShader": true,
+        "glBooleanRestore": true,
+        "glBlendRestore": true,
+        "textureReadbackFrame": 2,
+        "textureReleasedFrame": 16,
+        "passed": true
+      },
+      "eventParentLookupErrors": 0,
+      "yggdrasilKeyError": true
+    },
+    "open": {
+      "ysm": {
+        "path": "ysm-smoke-open.jar",
+        "sha256": "e96c01d99d2c798a5f11d631e04e5c83858f1b4e209d4de37030b68d65c3f101"
+      },
+      "probeSHA256": "f76f4d75af812c48b28e88ea55e0e30a51a6ac6ca7da8df9ad61aacf1f170574",
+      "architecture": {
+        "passed": true,
+        "packMetadata": true,
+        "scopes": true,
+        "materialAccessor": true,
+        "frames": 21
+      },
+      "effects": {
+        "gl": "4.6.0 Core Profile Context 26.5.2.260413",
+        "ysmFork": "OPEN_YSM",
+        "transformedMixinTargets": [
+          "client.event.ReplacePlayerRenderEvent",
+          "client.event.ReplacePlayerHandRenderEvent",
+          "client.event.RenderFirstPlayerBackground",
+          "client.gui.ExtraPlayerConfigScreen"
+        ],
+        "snapshotHook": true,
+        "warningFilter": true,
+        "gpuConfigOption": true,
+        "ysmCapability": true,
+        "cpuShader": true,
+        "gpuShader": true,
+        "glBooleanRestore": true,
+        "glBlendRestore": true,
+        "textureReadbackFrame": 2,
+        "textureReleasedFrame": 16,
+        "passed": true
+      },
+      "eventParentLookupErrors": 0,
+      "yggdrasilKeyError": false
+    },
+    "modern": {
+      "ysm": {
+        "path": "ysm-smoke-modern.jar",
+        "sha256": "86a1b0161df2c8f803f9ccbc53bd0583414c18b1d628e0bec42f2a2297a0aabb"
+      },
+      "probeSHA256": "f76f4d75af812c48b28e88ea55e0e30a51a6ac6ca7da8df9ad61aacf1f170574",
+      "architecture": {
+        "passed": true,
+        "packMetadata": true,
+        "scopes": true,
+        "materialAccessor": true,
+        "frames": 21
+      },
+      "effects": {
+        "gl": "4.6.0 Core Profile Context 26.5.2.260413",
+        "ysmFork": "MODERN_YSM",
+        "transformedMixinTargets": [
+          "client.event.ReplacePlayerRenderEvent",
+          "client.event.ReplacePlayerHandRenderEvent",
+          "client.event.RenderFirstPlayerBackground",
+          "client.gui.ExtraPlayerConfigScreen"
+        ],
+        "snapshotHook": true,
+        "warningFilter": true,
+        "gpuConfigOption": true,
+        "modernGpuToggleLinkage": true,
+        "ysmCapability": true,
+        "cpuShader": true,
+        "gpuShader": true,
+        "glBooleanRestore": true,
+        "glBlendRestore": true,
+        "textureReadbackFrame": 2,
+        "textureReleasedFrame": 15,
+        "passed": true
+      },
+      "eventParentLookupErrors": 5,
+      "yggdrasilKeyError": true
+    }
+  },
+  "modernControl": {
+    "standalone": {
+      "withCompat": false,
+      "eventParentLookupErrors": 5,
+      "classesResolvedThroughModLoader": 5,
+      "loadedModels": 27,
+      "defaultModelQueued": true
+    },
+    "combined": {
+      "withCompat": true,
+      "eventParentLookupErrors": 5,
+      "classesResolvedThroughModLoader": 5,
+      "loadedModels": 27,
+      "defaultModelQueued": true
+    },
+    "resolvedChildClasses": [
+      "com.elfmcys.yesstevemodel.client.gui.custom.configs.CheckboxConfig",
+      "com.elfmcys.yesstevemodel.client.gui.custom.configs.RadioConfig",
+      "com.elfmcys.yesstevemodel.client.gui.custom.configs.RangeConfig",
+      "rip.ysm.algorithms.XChaCha20",
+      "rip.ysm.imagestream.utility.DataByteLittle"
+    ]
+  },
+  "negativeControls": {
+    "initialPassingTests": 43,
+    "detected": {
+      "texture-disabled": 1,
+      "incoming-chunks-disabled": 1,
+      "frame-advance-disabled": 1,
+      "runtime-always-miss": 1,
+      "entity-context-disabled": 3,
+      "model-never-ready": 2,
+      "collector-disabled": 3,
+      "budget-rejects-everything": 3,
+      "bone-limits-ignored": 1,
+      "pose-limit-ignored": 1,
+      "post-coupling-projection-disabled": 4,
+      "cpu-rigid-disabled": 2,
+      "cpu-weighted-disabled": 2,
+      "snapshot-capture-disabled": 2,
+      "snapshot-restore-disabled": 2,
+      "skip-always-false": 1
+    },
+    "repeatablePairs": 16
+  },
+  "independentCollisionCheck": {
+    "models": 639,
+    "segments": 17831,
+    "allSkipped": 85,
+    "pieceFrames": 3329,
+    "visits": 69833811,
+    "individualSkips": 3106812
+  }
+}

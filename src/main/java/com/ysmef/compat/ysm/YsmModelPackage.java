@@ -969,7 +969,10 @@ public final class YsmModelPackage {
             if (container == YsmFileCrypto.CONTAINER_LEGACY_I || container == YsmFileCrypto.CONTAINER_LEGACY_II) {
                 return loadLegacyContainer(modelId, root, YsmFileCrypto.decryptLegacyYsmFile(raw, downloaded));
             }
-            byte[] decrypted = YsmFileCrypto.decryptYsmFile(raw, downloaded);
+            // In place: the loader owns this array and never reads it again, so the decode can
+            // overwrite the encrypted payload instead of copying it out (the peak-memory item of
+            // the performance audit).
+            byte[] decrypted = YsmFileCrypto.decryptYsmFileInPlace(raw, downloaded);
             YsmBinaryReader.BinaryModel binary = YsmBinaryReader.read(decrypted);
             YSMGeoModel geometry = YSMGeoModel.fromBinary(binary);
             // Compute the content fingerprint here while the decrypted payload
@@ -1296,7 +1299,7 @@ public final class YsmModelPackage {
                                     YsmFileCrypto.decryptLegacyYsmFile(raw, downloaded));
                         }
                         return contentFingerprintOfBinary(root, modelId,
-                                YsmFileCrypto.decryptYsmFile(raw, downloaded));
+                                YsmFileCrypto.decryptYsmFileInPlace(raw, downloaded));
                     }
                     continue;
                 }

@@ -32,7 +32,7 @@ public final class RenderBridgeRegistry {
         boolean tryRender(YSMMesh mesh, PoseStack poseStack, MultiBufferSource bufferSources,
                           ResourceLocation texture, int packedLight,
                           float r, float g, float b, float a, int overlay,
-                          Armature armature, OpenMatrix4f[] poses);
+                          Armature armature, OpenMatrix4f[] poses, DrawPass pass);
 
         boolean isGuiEntityProjection();
 
@@ -45,15 +45,12 @@ public final class RenderBridgeRegistry {
 
         boolean tryRender(YSMMesh mesh, PoseStack poseStack, Mesh.DrawingFunction drawingFunction,
                           int packedLight, float r, float g, float b, float a, int overlay,
-                          Armature armature, OpenMatrix4f[] poses);
+                          Armature armature, OpenMatrix4f[] poses, DrawPass pass);
 
         boolean tryRenderLastResort(YSMMesh mesh, PoseStack poseStack, Mesh.DrawingFunction drawingFunction,
                                     int packedLight, float r, float g, float b, float a, int overlay,
-                                    Armature armature, OpenMatrix4f[] poses);
+                                    Armature armature, OpenMatrix4f[] poses, DrawPass pass);
 
-        void pushCapturePass();
-
-        void popCapturePass();
     }
 
     /** The optimized Iris compute path (joint-only pose uploads, no MAX_JOINTS cap). */
@@ -61,7 +58,7 @@ public final class RenderBridgeRegistry {
         boolean tryRender(YSMMesh mesh, ComputeShaderSetup setup, PoseStack poseStack,
                           MultiBufferSource bufferSources, RenderType renderType, int packedLight,
                           float r, float g, float b, float a, int overlay,
-                          Armature armature, OpenMatrix4f[] poses);
+                          Armature armature, OpenMatrix4f[] poses, DrawPass pass);
     }
 
     /**
@@ -92,8 +89,6 @@ public final class RenderBridgeRegistry {
         @Nullable
         LivingEntity currentEntity();
 
-        /** Close the entity scope the renderer opened for this draw. */
-        void endDraw();
     }
 
     /** Before the runtime registers (and in tests without one): draw the mesh as converted. */
@@ -112,9 +107,6 @@ public final class RenderBridgeRegistry {
             return null;
         }
 
-        @Override
-        public void endDraw() {
-        }
     };
 
     private static volatile GpuSkinRender gpu;

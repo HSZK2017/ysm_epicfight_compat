@@ -213,15 +213,28 @@ public final class YsmModelVariableState {
      * The tracked assignments that still stand in for YSM this frame, given YSM's storage as
      * read now. Assignments YSM has caught up with, or that YSM has since changed on its own,
      * are retired here (render thread) and leave YSM's value in charge.
+     *
+     * <p>The fast path is the common one: this runs per drawn battle-mode player per frame,
+     * but only a player who has actually changed a customization through YSM's UI has
+     * anything tracked. With nothing tracked there is nothing to retire, so the previous
+     * value needs no snapshot - skipping it avoids the {@code Map.copyOf}/{@code Observed}/
+     * map-node allocation this method used to perform every frame for every player. The one
+     * thing the skipped snapshot would have carried is "YSM changed the value in the frame
+     * before the capture appeared": the first reconcile after a capture then compares against
+     * no previous value and keeps the assignment for one extra frame. That frame is the click
+     * that made the capture, so the assignment is the user's own action and keeping it is
+     * what the mechanism is for.
      */
     public static Map<String, Float> overridesFor(Player player, String modelId, Map<String, Float> observedNow) {
         if (player == null) {
             return Collections.emptyMap();
         }
         UUID uuid = player.getUUID();
-        Observed previous = LAST_OBSERVED.put(uuid, new Observed(modelId, Map.copyOf(observedNow)));
         ModelVars vars = PLAYER_VARS.get(uuid);
-        if (vars == null) return Collections.emptyMap();
+        if (vars == null) {
+            return Collections.emptyMap();
+        }
+        Observed previous = LAST_OBSERVED.put(uuid, new Observed(modelId, Map.copyOf(observedNow)));
         if (!vars.modelId.equals(modelId)) {
             // YSM reinitializes its variables on model selection. Retaining a
             // previous model's shadow could resurrect that outfit on return.

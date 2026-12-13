@@ -6,6 +6,7 @@ import com.mojang.blaze3d.vertex.BufferUploader;
 import com.mojang.blaze3d.vertex.PoseStack;
 import com.ysmef.compat.YSMEpicFightCompat;
 import com.ysmef.compat.model.YSMMesh;
+import com.ysmef.compat.model.DrawPass;
 import com.ysmef.compat.model.library.YSMMeshLibrary;
 import com.ysmef.compat.mixin.accessor.RenderSystemAccessorMixin;
 import net.minecraft.client.Minecraft;
@@ -92,28 +93,19 @@ public final class YsmCpuRenderPath {
             @Override
             public boolean tryRender(YSMMesh mesh, PoseStack poseStack, Mesh.DrawingFunction drawingFunction,
                                      int packedLight, float r, float g, float b, float a, int overlay,
-                                     Armature armature, OpenMatrix4f[] poses) {
+                                     Armature armature, OpenMatrix4f[] poses, DrawPass pass) {
                 return YsmCpuRenderPath.tryRender(mesh, poseStack, drawingFunction,
-                        packedLight, r, g, b, a, overlay, armature, poses);
+                        packedLight, r, g, b, a, overlay, armature, poses, pass);
             }
 
             @Override
             public boolean tryRenderLastResort(YSMMesh mesh, PoseStack poseStack, Mesh.DrawingFunction drawingFunction,
                                                int packedLight, float r, float g, float b, float a, int overlay,
-                                               Armature armature, OpenMatrix4f[] poses) {
+                                               Armature armature, OpenMatrix4f[] poses, DrawPass pass) {
                 return YsmCpuRenderPath.tryRenderLastResort(mesh, poseStack, drawingFunction,
-                        packedLight, r, g, b, a, overlay, armature, poses);
+                        packedLight, r, g, b, a, overlay, armature, poses, pass);
             }
 
-            @Override
-            public void pushCapturePass() {
-                YsmCpuRenderPath.pushCapturePass();
-            }
-
-            @Override
-            public void popCapturePass() {
-                YsmCpuRenderPath.popCapturePass();
-            }
         });
     }
 
@@ -139,14 +131,20 @@ public final class YsmCpuRenderPath {
     private static final float[] ivrScratch = new float[9];
     private static final Vector3f[] currentLights = new Vector3f[2];
 
+    // The caches below are render-thread only and deliberately unsynchronized
+    // (F11): tryRender runs during entity rendering and every mutator
+    // (disposeMesh/disposeAll) is reached through the MeshReleaser contract,
+    // which YSMMeshLibrary invokes from the client tick / reload listener - the
+    // same render thread. Mesh keys are strong identities; armature keys are
+    // weak identities so these derived matrices cannot pin an evicted skeleton.
     /** CPU-path resources per mesh instance (one YSMMesh instance per model, shared by all players). */
     private static final Map<YSMMesh, YsmCpuMesh> CPU_MESHES = new IdentityHashMap<>();
     /** Meshes whose upload failed; never retried until the mesh is rebuilt. */
     private static final Set<YSMMesh> UNSUPPORTED = ConcurrentHashMap.newKeySet();
     /** Per-armature to-origin matrices (joint space -> model space), keyed by armature identity. */
-    private static final Map<Armature, OpenMatrix4f[]> TO_ORIGIN_CACHE = new IdentityHashMap<>();
+    private static final Map<Armature, OpenMatrix4f[]> TO_ORIGIN_CACHE = new com.google.common.collect.MapMaker().weakKeys().makeMap();
     /** Per-armature pose length, keyed by armature identity. */
-    private static final Map<Armature, Integer> POSE_LENGTH_CACHE = new IdentityHashMap<>();
+    private static final Map<Armature, Integer> POSE_LENGTH_CACHE = new com.google.common.collect.MapMaker().weakKeys().makeMap();
 
     // Per-frame skinning scratch. Render thread only - the same ownership model
     // Epic Fight's own drawPosed uses for its static scratch vectors.
@@ -193,6 +191,45 @@ public final class YsmCpuRenderPath {
     private static final Set<YSMMesh> CPU_ACTIVE_LOGGED = ConcurrentHashMap.newKeySet();
     private static boolean failureLogged = false;
 
+    /**
+     * F9: this path has no vertex-count cap. {@code YSMMesh} only applies its
+     * 8192-vertex CPU-vs-compute split for meshes with an Epic Fight compute
+     * setup; on a no-compute context (macOS GL 4.1, GLES 3.0, old desktop GPUs) -
+     * or for the forced/last-resort variants - a model of any size is skinned
+     * here, on the render thread. Changing the routing is not a fix: the
+     * compute/EF paths are exactly what is unavailable in that configuration (and
+     * the last-resort variant exists because EF's static pose array would
+     * overflow), so the honest fix is a one-time warning with the expected cost.
+     * The threshold is the same 8192-vertex split: a mesh above it would have
+     * been kept off this path if a compute setup existed, and the documented CPU
+     * budget is ~12,000 vertices/frame (docs/technical-reference.md:147).
+     */
+    private static final int LARGE_CPU_MESH_WARN_VERTICES = 8_192;
+    /** Once per model id (survives mesh-instance rebuilds, like YSMMesh's own one-time logs). */
+    private static final Set<String> LARGE_CPU_MESH_WARNED = ConcurrentHashMap.newKeySet();
+
+    private static void warnOnceLargeCpuMesh(YSMMesh mesh, boolean guiPreview, int verticesPerFrame) {
+        if (guiPreview || verticesPerFrame <= LARGE_CPU_MESH_WARN_VERTICES) {
+            // GUI entity previews are a single-model pass where Epic Fight itself
+            // disables its compute path, so the CPU path is the intended route.
+            return;
+        }
+        String key = mesh.getRuntimeModelId() == null ? "n/a" : mesh.getRuntimeModelId();
+        if (!LARGE_CPU_MESH_WARNED.add(key)) {
+            return;
+        }
+        YSMEpicFightCompat.LOGGER.warn(
+                "YSM-EF Compat: CPU skinning path is drawing up to {} vertices per frame for model '{}' - this "
+                        + "path has no vertex-count limit. The per-model 8192-vertex CPU/compute split only bounds "
+                        + "it while Epic Fight's compute setup is available; in this configuration (no compute "
+                        + "shader, forced CPU rendering, or over Epic Fight's pose-array capacity) every vertex is "
+                        + "skinned on the render thread (about {} position/normal transforms per frame at this "
+                        + "size, scaling with each visible instance; the documented CPU budget is ~12000 "
+                        + "vertices/frame). If frame time suffers, consider a GPU with compute shader support / "
+                        + "enabling Epic Fight's compute path, or a lower-vertex model.",
+                verticesPerFrame, key, verticesPerFrame * 2L);
+    }
+
     private YsmCpuRenderPath() {}
 
     /**
@@ -226,27 +263,6 @@ public final class YsmCpuRenderPath {
     }
 
     /**
-     * Whether a RealCamera vertex-catcher capture is being drawn on this
-     * thread (set by YSMMesh's capture branch). During those passes the
-     * direct-GL CPU path must step aside: it writes nothing into the passed
-     * buffer, so RealCamera's probe / first-person body render would see an
-     * empty catcher and the camera binding would fail.
-     */
-    private static final ThreadLocal<Boolean> CAPTURE_PASS = ThreadLocal.withInitial(() -> Boolean.FALSE);
-
-    public static void pushCapturePass() {
-        CAPTURE_PASS.set(Boolean.TRUE);
-    }
-
-    public static void popCapturePass() {
-        CAPTURE_PASS.set(Boolean.FALSE);
-    }
-
-    public static boolean isCapturePass() {
-        return CAPTURE_PASS.get();
-    }
-
-    /**
      * Try to draw the mesh with the CPU skinning path. Returns true when the
      * draw happened; false lets the caller use Epic Fight's drawPosed.
      *
@@ -257,6 +273,14 @@ public final class YsmCpuRenderPath {
     public static boolean tryRender(YSMMesh mesh, PoseStack poseStack, Mesh.DrawingFunction drawingFunction,
                                     int packedLight, float r, float g, float b, float a, int overlay,
                                     @Nullable Armature armature, @Nullable OpenMatrix4f[] poses) {
+        return tryRender(mesh, poseStack, drawingFunction, packedLight, r, g, b, a, overlay,
+                armature, poses, mesh.currentDrawPass());
+    }
+
+    public static boolean tryRender(YSMMesh mesh, PoseStack poseStack, Mesh.DrawingFunction drawingFunction,
+                                    int packedLight, float r, float g, float b, float a, int overlay,
+                                    @Nullable Armature armature, @Nullable OpenMatrix4f[] poses, DrawPass pass) {
+        if (pass == null || !pass.allowsDirectMaterial()) return false;
         return tryRender(mesh, poseStack, drawingFunction, packedLight, r, g, b, a, overlay, armature, poses, false);
     }
 
@@ -271,7 +295,9 @@ public final class YsmCpuRenderPath {
      */
     public static boolean tryRenderLastResort(YSMMesh mesh, PoseStack poseStack, Mesh.DrawingFunction drawingFunction,
                                               int packedLight, float r, float g, float b, float a, int overlay,
-                                              @Nullable Armature armature, @Nullable OpenMatrix4f[] poses) {
+                                              @Nullable Armature armature, @Nullable OpenMatrix4f[] poses, DrawPass pass) {
+        if (pass == null || pass.kind() == com.ysmef.compat.model.RenderPathPolicy.Pass.CAPTURE
+                || pass.kind() == com.ysmef.compat.model.RenderPathPolicy.Pass.OUTLINE) return false;
         return tryRender(mesh, poseStack, drawingFunction, packedLight, r, g, b, a, overlay, armature, poses, true);
     }
 
@@ -284,9 +310,6 @@ public final class YsmCpuRenderPath {
         // direct GL, so it must step aside and let Epic Fight's drawPosed
         // emit the vertices instead (otherwise the camera binding breaks
         // whenever a shader pack is NOT active).
-        if (isCapturePass()) {
-            return false;
-        }
         // The CPU path replicates NEW_ENTITY semantics (position/color/uv/overlay/
         // light/normal); other drawing functions write different vertex layouts.
         if (drawingFunction != Mesh.DrawingFunction.NEW_ENTITY) {
@@ -344,6 +367,10 @@ public final class YsmCpuRenderPath {
             cpuSkipDiag(mesh, "build-failed");
             return false;
         }
+        // F9: make the unbounded no-compute CPU skinning cost visible once per
+        // model (see warnOnceLargeCpuMesh). The render routing is deliberately
+        // unchanged.
+        warnOnceLargeCpuMesh(mesh, guiPreview, cpu.capacity);
 
         int writtenCount;
         try {
@@ -864,34 +891,33 @@ public final class YsmCpuRenderPath {
     // ------------------------------------------------------------------
 
     private static OpenMatrix4f[] toOriginOf(@Nullable Armature armature, int jointCount) {
-        synchronized (TO_ORIGIN_CACHE) {
-            OpenMatrix4f[] cached = TO_ORIGIN_CACHE.get(armature);
-            Integer cachedLen = POSE_LENGTH_CACHE.get(armature);
-            if (cached != null && cachedLen != null && cachedLen == jointCount) {
-                return cached;
-            }
-            OpenMatrix4f[] toOrigin = new OpenMatrix4f[jointCount];
-            for (int j = 0; j < jointCount; j++) {
-                if (armature != null) {
-                    Joint joint = armature.searchJointById(j);
-                    toOrigin[j] = joint != null ? joint.getToOrigin() : OpenMatrix4f.IDENTITY;
-                } else {
-                    // armature-less drawPosed callers: no origin correction
-                    toOrigin[j] = OpenMatrix4f.IDENTITY;
-                }
-            }
-            TO_ORIGIN_CACHE.put(armature, toOrigin);
-            POSE_LENGTH_CACHE.put(armature, jointCount);
-            return toOrigin;
+        // Render-thread only, no lock: see the field comment on TO_ORIGIN_CACHE.
+        OpenMatrix4f[] cached = TO_ORIGIN_CACHE.get(armature);
+        Integer cachedLen = POSE_LENGTH_CACHE.get(armature);
+        if (cached != null && cachedLen != null && cachedLen == jointCount) {
+            return cached;
         }
+        OpenMatrix4f[] toOrigin = new OpenMatrix4f[jointCount];
+        for (int j = 0; j < jointCount; j++) {
+            if (armature != null) {
+                Joint joint = armature.searchJointById(j);
+                toOrigin[j] = joint != null ? joint.getToOrigin() : OpenMatrix4f.IDENTITY;
+            } else {
+                // armature-less drawPosed callers: no origin correction
+                toOrigin[j] = OpenMatrix4f.IDENTITY;
+            }
+        }
+        TO_ORIGIN_CACHE.put(armature, toOrigin);
+        POSE_LENGTH_CACHE.put(armature, jointCount);
+        return toOrigin;
     }
 
     private static YsmCpuMesh getOrBuild(YSMMesh mesh) {
-        synchronized (CPU_MESHES) {
-            YsmCpuMesh cpu = CPU_MESHES.get(mesh);
-            if (cpu != null) {
-                return cpu;
-            }
+        // Render-thread only, no lock: build and dispose both run on the render
+        // thread, so the single-threaded check-build-store below cannot race.
+        YsmCpuMesh existing = CPU_MESHES.get(mesh);
+        if (existing != null) {
+            return existing;
         }
         YsmCpuMesh built;
         try {
@@ -906,19 +932,9 @@ public final class YsmCpuRenderPath {
                     mesh.getRuntimeModelId(), t);
             built = null;
         }
-        synchronized (CPU_MESHES) {
-            YsmCpuMesh cpu = CPU_MESHES.get(mesh);
-            if (cpu != null) {
-                if (built != null) {
-                    built.dispose();
-                }
-                return cpu;
-            }
-            if (built != null) {
-                CPU_MESHES.put(mesh, built);
-            }
-        }
-        if (built == null) {
+        if (built != null) {
+            CPU_MESHES.put(mesh, built);
+        } else {
             UNSUPPORTED.add(mesh);
         }
         return built;
@@ -926,10 +942,7 @@ public final class YsmCpuRenderPath {
 
     /** Free the CPU-path resources of one mesh (eviction / reload). Must run on the render thread. */
     public static void disposeMesh(YSMMesh mesh) {
-        YsmCpuMesh cpu;
-        synchronized (CPU_MESHES) {
-            cpu = CPU_MESHES.remove(mesh);
-        }
+        YsmCpuMesh cpu = CPU_MESHES.remove(mesh);
         if (cpu != null) {
             cpu.dispose();
         }
@@ -940,21 +953,17 @@ public final class YsmCpuRenderPath {
 
     /** Free every CPU-path mesh and per-armature cache (resource reload). Must run on the render thread. */
     public static void disposeAll() {
-        synchronized (CPU_MESHES) {
-            for (YsmCpuMesh cpu : CPU_MESHES.values()) {
-                try {
-                    cpu.dispose();
-                } catch (Throwable ignored) {
-                }
+        for (YsmCpuMesh cpu : CPU_MESHES.values()) {
+            try {
+                cpu.dispose();
+            } catch (Throwable ignored) {
             }
-            CPU_MESHES.clear();
         }
+        CPU_MESHES.clear();
         UNSUPPORTED.clear();
         CPU_SKIP_DIAG.clear();
         CPU_ACTIVE_LOGGED.clear();
-        synchronized (TO_ORIGIN_CACHE) {
-            TO_ORIGIN_CACHE.clear();
-            POSE_LENGTH_CACHE.clear();
-        }
+        TO_ORIGIN_CACHE.clear();
+        POSE_LENGTH_CACHE.clear();
     }
 }

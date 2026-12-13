@@ -107,7 +107,7 @@ class PivotRuleCorpusSweepTest {
                 model = YSMGeoModel.fromBinary(binary);
                 widthScale = binary.widthScale;
                 heightScale = binary.heightScale;
-            } catch (Throwable t) {
+            } catch (Exception t) {
                 failed++;
                 continue;
             }
@@ -213,7 +213,7 @@ class PivotRuleCorpusSweepTest {
                 model = YSMGeoModel.fromBinary(binary);
                 sw = binary.widthScale;
                 sh = binary.heightScale;
-            } catch (Throwable t) {
+            } catch (Exception t) {
                 continue;
             }
             parsed++;
@@ -357,7 +357,7 @@ class PivotRuleCorpusSweepTest {
                 model = YSMGeoModel.fromBinary(binary);
                 sw = binary.widthScale;
                 sh = binary.heightScale;
-            } catch (Throwable t) {
+            } catch (Exception t) {
                 continue;
             }
             parsed++;
@@ -538,7 +538,7 @@ class PivotRuleCorpusSweepTest {
                 model = YSMGeoModel.fromBinary(binary);
                 sw = binary.widthScale;
                 sh = binary.heightScale;
-            } catch (Throwable t) {
+            } catch (Exception t) {
                 continue;
             }
             parsed++;

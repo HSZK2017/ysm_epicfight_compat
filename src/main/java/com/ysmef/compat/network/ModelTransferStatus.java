@@ -15,7 +15,9 @@ public enum ModelTransferStatus {
     /** Model transfer is switched off on the server. */
     DISABLED("model transfer is disabled on the server (modelTransfer.enabled)"),
     /** The server could not read or hash the package. */
-    FAILED("the server could not read it");
+    FAILED("the server could not read it"),
+    /** Appended to preserve existing wire ordinals; older clients decode this as FAILED. */
+    BUSY("the server's download queue is full");
 
     private final String description;
 

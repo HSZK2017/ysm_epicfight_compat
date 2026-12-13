@@ -11,6 +11,20 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 
 class YsmModelResidencyTest {
     @Test
+    void memoryBudgetEvictsLruEvenBelowTheModelCountLimitAndKeepsOneLargeActiveModel() {
+        YsmModelResidency residency = new YsmModelResidency();
+        residency.touch("small");
+        residency.estimateBaseBytes("small", 20);
+        residency.touch("large");
+        residency.estimateBaseBytes("large", 100);
+        assertEquals("small", residency.claimEviction(64, 80, ignored -> 10L, ignored -> false));
+        assertEquals(110, residency.estimatedBytes(ignored -> 10L));
+        assertNull(residency.claimEviction(64, 80, ignored -> 10L, ignored -> false));
+        residency.clear();
+        assertEquals(0, residency.estimatedBytes(ignored -> 10L));
+    }
+
+    @Test
     void evictsTheOldestModelThatWasNotUsedAgain() {
         YsmModelResidency residency = new YsmModelResidency();
         residency.touch("first");

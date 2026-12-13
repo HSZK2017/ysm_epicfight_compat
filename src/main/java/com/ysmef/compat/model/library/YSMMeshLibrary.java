@@ -36,7 +36,6 @@ import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
-import java.util.concurrent.Future;
 
 /**
  * Central registry of generated Epic Fight base meshes for YSM models.
@@ -107,18 +106,36 @@ public class YSMMeshLibrary {
      *    so default-form bones are marked directly-mapped in the runtime JSON
      *    and drive their joint (previously unmapped decorations).
      */
-    /**
-     * modelId -> registered mesh accessor. Read lock-free from the render
-     * thread (findMesh) while worker threads register conversion results, so
-     * it must be concurrent.
-     */
-    private static final Map<String, Meshes.MeshAccessor<YSMMesh>> MESHES = new ConcurrentHashMap<>();
+    private static final ModelLoadRegistry<Meshes.MeshAccessor<YSMMesh>> MODELS = new ModelLoadRegistry<>();
 
-    /** Models whose lazy conversion already failed; not retried until invalidateAll. */
-    private static final Set<String> FAILED_MODELS = ConcurrentHashMap.newKeySet();
+    private static final GeneratedCacheMaintenance MAINTENANCE = new GeneratedCacheMaintenance(CONFIG_ROOT,
+            ManifestStore::snapshot, MODELS::liveModelIds, YsmExtraAnimationLibrary::liveTemplateIds,
+            YsmModelPackage::existsLocally);
+    private static final ExecutorService MAINTENANCE_WORKER = Executors.newSingleThreadExecutor(task -> {
+        Thread thread = new Thread(task, "ysm-ef-cache-maintenance");
+        thread.setDaemon(true);
+        return thread;
+    });
+    private static final java.util.concurrent.atomic.AtomicBoolean MAINTENANCE_PENDING = new java.util.concurrent.atomic.AtomicBoolean();
+    private static long lastMaintenanceNanos = Long.MIN_VALUE;
 
-    /** Models currently being converted on the background pool. */
-    private static final Set<String> PENDING_MODELS = ConcurrentHashMap.newKeySet();
+    /** Tick only schedules work; it never scans files or acquires the publication lock. */
+    public static void maintainDiskCache() {
+        long now = System.nanoTime();
+        if (lastMaintenanceNanos != Long.MIN_VALUE && now - lastMaintenanceNanos < 60_000_000_000L) return;
+        if (!MAINTENANCE_PENDING.compareAndSet(false, true)) return;
+        lastMaintenanceNanos = now;
+        MAINTENANCE_WORKER.execute(() -> {
+            try {
+                MAINTENANCE.runPass(System.currentTimeMillis(), 512);
+            } catch (Exception e) {
+                MAINTENANCE.close();
+                YSMEpicFightCompat.LOGGER.debug("YSM-EF Compat: cache maintenance postponed", e);
+            } finally {
+                MAINTENANCE_PENDING.set(false);
+            }
+        });
+    }
 
     /**
      * EF accessor registrations queued by worker threads and executed on the
@@ -141,7 +158,6 @@ public class YSMMeshLibrary {
      * tick with a small time budget per tick, so the first time the player
      * actually SEES the model, its mesh already exists.
      */
-    private static final Set<String> PENDING_PREWARM = ConcurrentHashMap.newKeySet();
     private static final long PREWARM_BUDGET_NANOS = 8_000_000L;
 
     /** In-memory usage and instantiated-mesh bookkeeping; no GL operations live in this owner. */
@@ -283,37 +299,23 @@ public class YSMMeshLibrary {
     public static synchronized boolean ensureModel(String modelId) {
         // Register conversions finished on worker threads. Must run on the
         // render thread (EF's ACCESSORS HashMap), and inside the class lock so
-        // the state transitions (PENDING_MODELS -> registered) are atomic for
+        // the model entry transitions (REGISTERING -> READY) are atomic for
         // the check below.
         drainPendingMeshRegistrations();
-        if (MESHES.containsKey(modelId)) {
+        if (MODELS.accessor(modelId) != null) {
+            preloadRuntimeAsync(modelId);
             RESIDENCY.touch(modelId);
-            return true;
+            trimIfNeeded();
+            return MODELS.accessor(modelId) != null;
         }
-        if (FAILED_MODELS.contains(modelId) || PENDING_MODELS.contains(modelId)) {
+        if (MODELS.failed(modelId) || MODELS.pending(modelId)) {
             return false;
         }
 
-        JsonObject modelEntry = ManifestStore.entry(modelId);
-        if (modelEntry != null) {
-            // Verify + restore from the on-disk cache on the background pool:
-            // hashing the mesh/runtime/texture outputs of a large model on the
-            // render thread caused a first-draw hitch of up to a second. Until
-            // the worker registers the accessor the caller falls back to the
-            // Epic Fight biped (same as the conversion path).
-            PENDING_MODELS.add(modelId);
-            LAZY_POOL.submit(() -> restoreModelAsync(modelId, modelEntry));
-            return false;
-        }
-
-        if (!YsmModelPackage.existsLocally(modelId)) {
-            FAILED_MODELS.add(modelId);
-            reportMissingSource(modelId);
-            return false;
-        }
-
-        PENDING_MODELS.add(modelId);
-        LAZY_POOL.submit(() -> convertModelAsync(modelId));
+        // The manifest lookup, source probe and output verification all belong to the worker.
+        int generation = LOAD_GENERATION.get();
+        MODELS.begin(modelId, generation);
+        LAZY_POOL.submit(() -> loadModelAsync(modelId, generation));
         return false;
     }
 
@@ -359,7 +361,6 @@ public class YSMMeshLibrary {
      * drain), whichever it reaches first. Per model, unlike {@link #LOAD_GENERATION}, so a download
      * finishing does not throw away every other model's conversion.
      */
-    private static final Set<String> REPLACED_WHILE_PENDING = ConcurrentHashMap.newKeySet();
 
     /**
      * Render thread: the transfer settled for {@code modelId}, or its source changed between this
@@ -373,15 +374,16 @@ public class YSMMeshLibrary {
      * re-converted.
      */
     public static synchronized void onModelAvailabilityChanged(String modelId, boolean sourceReplaced) {
-        FAILED_MODELS.remove(modelId);
+        MODELS.allowRetry(modelId);
         MISSING_REPORTED.remove(modelId);
         if (!sourceReplaced) {
             return;
         }
-        if (PENDING_MODELS.contains(modelId)) {
+        YsmExtraAnimationLibrary.invalidateModel(modelId);
+        if (MODELS.pending(modelId)) {
             // The in-flight work clears its own pending mark when it drops its result; clearing it
             // here would let the next lookup start a second conversion alongside it.
-            REPLACED_WHILE_PENDING.add(modelId);
+            MODELS.markReplaced(modelId);
         }
         if (!evictModel(modelId)) {
             // Not loaded, but a restore may already have registered (and uploaded) the old copy's
@@ -391,73 +393,109 @@ public class YSMMeshLibrary {
         }
     }
 
+    private static void loadModelAsync(String modelId, int generation) {
+        if (generation != LOAD_GENERATION.get()) {
+            return;
+        }
+        try {
+            JsonObject modelEntry = ManifestStore.entry(modelId);
+            if (modelEntry != null && restoreModelAsync(modelId, modelEntry, generation)) {
+                return;
+            }
+            if (YsmModelPackage.existsLocally(modelId)) {
+                convertModelAsync(modelId, generation);
+                return;
+            }
+            synchronized (YSMMeshLibrary.class) {
+                if (discardStaleLoad(modelId, generation)) {
+                    return;
+                }
+                MODELS.cancelPending(modelId);
+                MODELS.fail(modelId, generation);
+            }
+            net.minecraft.client.Minecraft.getInstance().execute(() -> {
+                if (generation == LOAD_GENERATION.get() && MODELS.failed(modelId)) {
+                    reportMissingSource(modelId);
+                }
+            });
+        } catch (Exception e) {
+            synchronized (YSMMeshLibrary.class) {
+                if (!discardStaleLoad(modelId, generation)) {
+                    MODELS.cancelPending(modelId);
+                    MODELS.fail(modelId, generation);
+                }
+            }
+            YSMEpicFightCompat.LOGGER.warn("YSM-EF Compat: model lookup failed for '{}'", modelId, e);
+        }
+    }
+
     /**
      * Worker: verify the on-disk cache outputs of one model against the
      * manifest and register the mesh from the verified cache (no decryption
      * involved). Falls back to a full conversion when the cache does not
      * verify (stale, broken or partially removed outputs).
      */
-    private static void restoreModelAsync(String modelId, JsonObject modelEntry) {
-        int generation = LOAD_GENERATION.get();
-        boolean verified;
-        try {
-            verified = MODEL_CACHE.fingerprintMatches(modelId, modelEntry)
-                    && MODEL_CACHE.verifyModelOutputs(modelEntry);
-        } catch (Throwable t) {
-            verified = false;
-            YSMEpicFightCompat.LOGGER.warn("YSM-EF Compat: cache verification failed for '{}'", modelId, t);
+    private static boolean restoreModelAsync(String modelId, JsonObject modelEntry, int generation) throws IOException {
+        JsonElement originalSignature = modelEntry.get("sig");
+        if (!MODEL_CACHE.fingerprintMatches(modelId, modelEntry) || !MODEL_CACHE.verifyModelOutputs(modelEntry)) {
+            return false;
         }
-        // File I/O stays outside the class lock: reading the texture cache (and
-        // re-writing missing pack textures) can take tens of ms for large
-        // models, and the render thread takes the same lock in ensureModel.
-        Map<String, byte[]> textureBytes = new HashMap<>();
-        if (verified && modelEntry.has("textures") && modelEntry.get("textures").isJsonObject()) {
+        // Reads and decoding happen before taking the library lock. Missing or
+        // legacy pack textures are staged and published alongside registration.
+        try (GeneratedPack.StagedFiles staged = new GeneratedPack.StagedFiles()) {
+            Map<String, byte[]> textureBytes = new HashMap<>();
             for (Map.Entry<String, JsonElement> texEntry : modelEntry.getAsJsonObject("textures").entrySet()) {
-                try {
-                    JsonObject tex = texEntry.getValue().getAsJsonObject();
-                    ResourceLocation rl = ResourceLocation.parse(tex.get("rl").getAsString());
-                    byte[] bytes = TextureStore.readTextureCache(rl);
-                    if (bytes != null) {
-                        textureBytes.put(texEntry.getKey(), bytes);
-                        int format = tex.has("fmt") ? tex.get("fmt").getAsInt() : 0;
-                        // WebP/AVIF pack textures written by older builds may be
-                        // blank transparent PNGs (decoded as raw RGBA), so they
-                        // are rewritten on every cache restore.
-                        TextureStore.writePackTexture(rl, bytes, format != 0
-                                ? new int[]{tex.has("w") ? tex.get("w").getAsInt() : 0,
-                                tex.has("h") ? tex.get("h").getAsInt() : 0, format} : null,
-                                format == 4 || format == 5 || TextureStore.isRiffWebp(bytes) || TextureStore.isFtypAvif(bytes));
+                JsonObject tex = texEntry.getValue().getAsJsonObject();
+                ResourceLocation rl = ResourceLocation.parse(tex.get("rl").getAsString());
+                byte[] bytes = TextureStore.readTextureCache(rl);
+                if (bytes == null) {
+                    return false;
+                }
+                textureBytes.put(texEntry.getKey(), bytes);
+                int format = tex.has("fmt") ? tex.get("fmt").getAsInt() : 0;
+                // Old WebP/AVIF pack copies may be blank; regenerate those even if present.
+                TextureStore.stagePackTexture(staged, rl, bytes, format != 0
+                        ? new int[]{tex.has("w") ? tex.get("w").getAsInt() : 0,
+                        tex.has("h") ? tex.get("h").getAsInt() : 0, format} : null,
+                        format == 4 || format == 5 || TextureStore.isRiffWebp(bytes) || TextureStore.isFtypAvif(bytes));
+            }
+            synchronized (YSMMeshLibrary.class) {
+                if (!publishIfCurrent(modelId, generation, staged)) {
+                    return true;
+                }
+                if (registerFromCache(modelId, modelEntry, textureBytes)) {
+                    if (!originalSignature.equals(modelEntry.get("sig"))) {
+                        ManifestStore.update(modelId, modelEntry);
                     }
-                } catch (Exception ignored) {
-                    // a missing/broken cached texture makes the registration skip
-                    // just that texture; the model itself still registers
+                    YsmExtraAnimationLibrary.ensureConvertedAsync(modelId);
+                    return true;
                 }
             }
         }
-        synchronized (YSMMeshLibrary.class) {
-            boolean replaced = REPLACED_WHILE_PENDING.remove(modelId);
-            if (generation != LOAD_GENERATION.get() || replaced) {
-                PENDING_MODELS.remove(modelId);
-                return;
-            }
-            if (verified && registerFromCache(modelId, modelEntry, textureBytes)) {
-                // The accessor registration is queued (EF's ACCESSORS HashMap
-                // must only be written on the render thread); MESHES.put,
-                // touch/trim and PENDING_MODELS.remove happen in
-                // drainPendingMeshRegistrations on the next ensureModel.
-                YsmExtraAnimationLibrary.ensureConvertedAsync(modelId);
-                return;
-            }
-            PENDING_MODELS.remove(modelId);
+        // Keep ownership of the pending mark when the same job falls back to conversion.
+        return false;
+    }
+
+    /** Called with the library lock held through publication and registration. */
+    static boolean publishIfCurrent(String modelId, int generation, GeneratedPack.StagedFiles staged) throws IOException {
+        assert Thread.holdsLock(YSMMeshLibrary.class);
+        if (discardStaleLoad(modelId, generation)) {
+            return false;
         }
-        // Cache unusable: re-convert (queued like the lazy path).
-        if (YsmModelPackage.existsLocally(modelId)) {
-            PENDING_MODELS.add(modelId);
-            LAZY_POOL.submit(() -> convertModelAsync(modelId));
-        } else {
-            FAILED_MODELS.add(modelId);
-            reportMissingSource(modelId);
+        staged.publish();
+        return true;
+    }
+
+    /** Called under the library lock. Old generations cannot clear a new job's mark. */
+    private static boolean discardStaleLoad(String modelId, int generation) {
+        if (generation != LOAD_GENERATION.get()) {
+            return true;
         }
+        if (MODELS.consumeReplacement(modelId)) {
+            MODELS.cancelPending(modelId);
+            return true;
+        }
+        return false;
     }
 
     /**
@@ -468,7 +506,7 @@ public class YSMMeshLibrary {
      * load generation are dropped.
      *
      * Called from {@link #ensureModel} (render thread, class lock held); the
-     * worker side keeps PENDING_MODELS set until this method registers the
+     * worker side keeps the entry pending until this method registers the
      * model, so no duplicate conversion can be scheduled in between.
      */
     private static void drainPendingMeshRegistrations() {
@@ -477,86 +515,114 @@ public class YSMMeshLibrary {
         }
         PendingMeshRegistration registration;
         while ((registration = PENDING_MESH_REGISTRATIONS.poll()) != null) {
-            if (registration.generation() != LOAD_GENERATION.get()) {
+            if (registration.generation() != LOAD_GENERATION.get() || !MODELS.pending(registration.modelId())) {
                 // stale result of a previous load generation: drop, never register
-                REPLACED_WHILE_PENDING.remove(registration.modelId());
-                PENDING_MODELS.remove(registration.modelId());
                 continue;
             }
-            if (REPLACED_WHILE_PENDING.remove(registration.modelId())) {
+            if (MODELS.consumeReplacement(registration.modelId())) {
                 // converted or restored from the source that was just replaced; the textures it
                 // registered belong to that source too
                 TextureStore.releaseTexturesOfModel(registration.modelId());
                 YSMRuntimeModel.invalidate(registration.modelId());
-                PENDING_MODELS.remove(registration.modelId());
+                MODELS.cancelPending(registration.modelId());
                 continue;
             }
             try {
                 Meshes.MeshAccessor<YSMMesh> accessor = Meshes.MeshAccessor.create(
                         YSMEpicFightCompat.MODID, "entity/" + registration.meshId(),
                         (loader) -> loader.loadSkinnedMesh(YSMMesh::new));
-                MESHES.put(registration.modelId(), accessor);
+                MODELS.ready(registration.modelId(), registration.generation(), accessor);
                 RESIDENCY.touch(registration.modelId());
                 // Schedule the mesh instantiation for a later client tick (see
                 // prewarmMeshes) so the first actual draw does not pay the
                 // JSON-parse + mesh-build cost on the render thread.
-                PENDING_PREWARM.add(registration.modelId());
             } catch (Throwable t) {
-                FAILED_MODELS.add(registration.modelId());
+                MODELS.fail(registration.modelId(), registration.generation());
                 YSMEpicFightCompat.LOGGER.warn(
                         "YSM-EF Compat: failed to register converted mesh for '{}'", registration.modelId(), t);
             } finally {
-                PENDING_MODELS.remove(registration.modelId());
+                MODELS.cancelPending(registration.modelId());
             }
         }
         trimIfNeeded();
     }
 
     /** Worker: convert one model off-thread and merge the result under the lock. */
-    private static void convertModelAsync(String modelId) {
-        int generation = LOAD_GENERATION.get();
+    private static void convertModelAsync(String modelId, int generation) {
+        // A large binary package needs both slots: its decode peak is hundreds of megabytes, and
+        // two of those in parallel were the GiB-scale transient the performance audit measured by
+        // arithmetic. Small models keep converting two at a time.
+        int permits = conversionPermitsFor(modelId);
         try {
-            CONVERSION_SLOTS.acquire();
+            CONVERSION_SLOTS.acquire(permits);
         } catch (InterruptedException e) {
             Thread.currentThread().interrupt();
             synchronized (YSMMeshLibrary.class) {
-                REPLACED_WHILE_PENDING.remove(modelId);
-                PENDING_MODELS.remove(modelId);
+                if (!discardStaleLoad(modelId, generation)) {
+                    MODELS.cancelPending(modelId);
+                }
             }
             return;
         }
-        try {
-            ModelResult result = MODEL_CONVERTER.convertModel(modelId);
+        try (GeneratedPack.StagedFiles staged = new GeneratedPack.StagedFiles()) {
             synchronized (YSMMeshLibrary.class) {
-                boolean replaced = REPLACED_WHILE_PENDING.remove(modelId);
-                if (generation != LOAD_GENERATION.get() || replaced) {
-                    // the caches were invalidated (model reload), or this model's source was
-                    // replaced, while converting: the in-memory registration of this (possibly
-                    // stale) result is dropped
-                    PENDING_MODELS.remove(modelId);
+                if (discardStaleLoad(modelId, generation)) {
                     return;
                 }
+            }
+            YsmModelPackage pkg = YsmModelPackage.load(modelId);
+            ModelResult result = MODEL_CONVERTER.convertModel(pkg, staged);
+            Object wheelTicket = null;
+            synchronized (YSMMeshLibrary.class) {
                 if (result != null) {
+                    if (!publishIfCurrent(modelId, generation, staged)) {
+                        return;
+                    }
                     // Registration is queued (see PendingMeshRegistration); the
-                    // accessor + MESHES.put + PENDING_MODELS.remove are done by
+                    // accessor publication and entry transition are done by
                     // drainPendingMeshRegistrations on the render thread.
                     registerModelResult(result);
-                } else {
-                    FAILED_MODELS.add(modelId);
-                    PENDING_MODELS.remove(modelId);
+                    wheelTicket = YsmExtraAnimationLibrary.beginReconversion(modelId);
+                } else if (!discardStaleLoad(modelId, generation)) {
+                    MODELS.fail(modelId, generation);
+                    MODELS.cancelPending(modelId);
                 }
+            }
+            if (wheelTicket != null) {
+                // Sample wheels only after the base job was accepted, using the same package.
+                YsmExtraAnimationLibrary.convertPublishedModel(pkg, wheelTicket);
             }
         } catch (Throwable t) {
             synchronized (YSMMeshLibrary.class) {
-                boolean replaced = REPLACED_WHILE_PENDING.remove(modelId);
-                if (generation == LOAD_GENERATION.get() && !replaced) {
-                    FAILED_MODELS.add(modelId);
+                if (!discardStaleLoad(modelId, generation)) {
+                    MODELS.fail(modelId, generation);
+                    MODELS.cancelPending(modelId);
                 }
-                PENDING_MODELS.remove(modelId);
             }
             YSMEpicFightCompat.LOGGER.warn("YSM-EF Compat: lazy mesh conversion failed for '{}'", modelId, t);
         } finally {
-            CONVERSION_SLOTS.release();
+            CONVERSION_SLOTS.release(permits);
+        }
+    }
+
+    /** Package size above which one conversion takes both slots; see {@link #conversionPermitsFor}. */
+    private static final long LARGE_BINARY_PACKAGE_BYTES = 32L * 1024L * 1024L;
+
+    /**
+     * How many conversion slots one model should hold: one normally, both for a binary package
+     * large enough that its in-memory decode peak (encrypted + decrypted payload, decompression
+     * buffers) is substantial. Deliberately keyed on the on-disk file size, which is a cheap stat
+     * on the worker thread, rather than on a decompressed size that is only known after decoding.
+     */
+    private static int conversionPermitsFor(String modelId) {
+        YsmModelPackage.Located located = YsmModelPackage.locateLocal(modelId);
+        if (located == null || !located.binary()) {
+            return 1;
+        }
+        try {
+            return Files.size(located.path()) > LARGE_BINARY_PACKAGE_BYTES ? 2 : 1;
+        } catch (IOException ignored) {
+            return 1;
         }
     }
 
@@ -570,14 +636,13 @@ public class YSMMeshLibrary {
      */
     private static void trimIfNeeded() {
         int cap = YSMCompatConfig.LAZY_MODEL_CACHE_SIZE.get();
-        if (RESIDENCY.trackedCount() <= cap || !RenderSystem.isOnRenderThread()) {
-            return;
-        }
+        if (!RenderSystem.isOnRenderThread()) return;
+        long byteLimit = YSMCompatConfig.MODEL_CACHE_MIB.get() * 1024L * 1024L;
         synchronized (YSMMeshLibrary.class) {
             int evicted = 0;
             String victim;
-            while ((victim = RESIDENCY.claimEviction(cap,
-                    modelId -> PENDING_MODELS.contains(modelId) || FAILED_MODELS.contains(modelId))) != null) {
+            while ((victim = RESIDENCY.claimEviction(cap, byteLimit, TextureStore::estimatedModelBytes,
+                    modelId -> MODELS.pending(modelId) || MODELS.failed(modelId))) != null) {
                 if (evictModel(victim)) {
                     evicted++;
                 }
@@ -600,7 +665,8 @@ public class YSMMeshLibrary {
      * reload.
      */
     private static boolean evictModel(String modelId) {
-        Meshes.MeshAccessor<YSMMesh> accessor = MESHES.remove(modelId);
+        Meshes.MeshAccessor<YSMMesh> accessor = MODELS.removeAccessor(modelId);
+        RESIDENCY.forget(modelId);
         if (accessor == null) {
             return false;
         }
@@ -674,6 +740,8 @@ public class YSMMeshLibrary {
     private static boolean registerFromCache(String modelId, JsonObject modelEntry, Map<String, byte[]> textureBytes) {
         try {
             String meshId = modelEntry.get("mesh").getAsString();
+            RESIDENCY.estimateBaseBytes(modelId, modelEntry.get("msize").getAsLong() * 4
+                    + modelEntry.get("rsize").getAsLong() * 3);
 
             // Invalidate before scheduling compilation. Doing this when the
             // accessor is drained on the render thread can discard a preload
@@ -698,13 +766,14 @@ public class YSMMeshLibrary {
             // MeshAccessor.create writes its non-thread-safe ACCESSORS map.
             // Enqueued last so a texture-registration failure cannot leave a
             // zombie registration behind (the caller re-converts then).
+            MODELS.queued(modelId);
             PENDING_MESH_REGISTRATIONS.add(new PendingMeshRegistration(modelId, meshId, LOAD_GENERATION.get()));
             // restore path: compile the runtime scripts on the background pool so
             // the first draw does not compile them inline on the render thread
             preloadRuntimeAsync(modelId);
             return true;
         } catch (Exception e) {
-            MESHES.remove(modelId);
+            MODELS.removeAccessor(modelId);
             return false;
         }
     }
@@ -722,6 +791,7 @@ public class YSMMeshLibrary {
      * caller under the YSMMeshLibrary lock (render thread or worker).
      */
     private static void registerModelResult(ModelResult result) {
+        RESIDENCY.estimateBaseBytes(result.modelId(), result.meshSize() * 4 + result.runtimeSize() * 3);
         YSMRuntimeModel.invalidate(result.modelId());
         for (TextureEntry tex : result.textures()) {
             TextureStore.registerTexture(result.modelId(), tex.textureName(), tex.location(), tex.data(), tex.info());
@@ -730,6 +800,7 @@ public class YSMMeshLibrary {
         // The accessor is created on the render thread (see
         // PendingMeshRegistration / drainPendingMeshRegistrations): EF's
         // MeshAccessor.create writes its non-thread-safe ACCESSORS map.
+        MODELS.queued(result.modelId());
         PENDING_MESH_REGISTRATIONS.add(new PendingMeshRegistration(
                 result.modelId(), result.meshId(), LOAD_GENERATION.get()));
         preloadRuntimeAsync(result.modelId());
@@ -748,6 +819,7 @@ public class YSMMeshLibrary {
      * a "/ysm model reload" command.
      */
     public static synchronized void invalidateAll() {
+        YsmExtraAnimationLibrary.invalidateAll();
         LOAD_GENERATION.incrementAndGet();
         com.ysmef.compat.model.runtime.YsmMeshSecondaryMotion.clear();
         MeshReleaseQueue.releaseAll();
@@ -762,7 +834,7 @@ public class YSMMeshLibrary {
         // reload" - so each invalidation would leak one mesh per loaded model.
         // On F3+T this is idempotent with Epic Fight's own reload: whichever
         // runs first removes the entry, the other finds nothing to release.
-        for (Meshes.MeshAccessor<YSMMesh> accessor : java.util.List.copyOf(MESHES.values())) {
+        for (Meshes.MeshAccessor<YSMMesh> accessor : MODELS.accessors()) {
             YSMMesh mesh;
             try {
                 mesh = takeFromEfMeshCache(accessor);
@@ -776,20 +848,15 @@ public class YSMMeshLibrary {
                 }
             }
         }
-        MESHES.clear();
+        MODELS.clear();
         TextureStore.invalidateAll();
-        FAILED_MODELS.clear();
         MISSING_REPORTED.clear();
-        REPLACED_WHILE_PENDING.clear();
-        PENDING_MODELS.clear();
         // No registration survives the invalidation, so nothing left to prewarm.
-        PENDING_PREWARM.clear();
         RESIDENCY.clear();
         YSMMesh.clearDiagnostics();
         disposeAllPaths();
         YSMRuntimeModel.invalidateAll();
         com.ysmef.compat.model.runtime.YsmBindArmature.invalidateAll();
-        YsmExtraAnimationLibrary.invalidateAll();
         // Re-read the user's bone overrides too: an edited hidden-bones.txt should
         // take effect on the same reload that rebuilds the runtime models, without
         // a game restart.
@@ -802,107 +869,6 @@ public class YSMMeshLibrary {
     }
 
     /**
-     * Scan all locally available YSM models, convert them to Epic Fight mesh
-     * JSONs on disk, and register them in Epic Fight's mesh registry.
-     *
-     * The calling thread blocks until every model has been processed and the
-     * manifest is written. Must be called on the render thread: Epic Fight's
-     * {@code Meshes.ACCESSORS} is a plain HashMap and {@code MeshAccessor.create}
-     * writes it; running this off the render thread can corrupt that table.
-     * Conversion concurrency is capped by {@link #CONVERSION_SLOTS} exactly like
-     * the lazy path, so a full rebuild never converts an unbounded number of
-     * large models at once.
-     */
-    public static synchronized void generateAll() {
-        RenderSystem.assertOnRenderThread();
-        preparePackFolder();
-        long start = System.nanoTime();
-
-        Map<String, Boolean> models = YsmModelPackage.scanAvailableModels();
-        int threadCount = Math.max(2, Runtime.getRuntime().availableProcessors());
-        ExecutorService pool = Executors.newFixedThreadPool(threadCount, runnable -> {
-            Thread thread = new Thread(runnable, "ysm-ef-meshgen");
-            thread.setDaemon(true);
-            return thread;
-        });
-
-        Map<String, Meshes.MeshAccessor<YSMMesh>> newMeshes = new LinkedHashMap<>();
-        Map<String, byte[]> newTexData = new LinkedHashMap<>();
-        Map<String, int[]> newTexInfo = new LinkedHashMap<>();
-        Map<String, ResourceLocation> newTexLocations = new LinkedHashMap<>();
-        JsonObject manifestModels = new JsonObject();
-        int converted = 0;
-
-        try {
-            List<Future<ModelResult>> futures = new ArrayList<>();
-            for (String modelId : models.keySet()) {
-                futures.add(pool.submit(() -> {
-                    try {
-                        CONVERSION_SLOTS.acquire();
-                    } catch (InterruptedException e) {
-                        Thread.currentThread().interrupt();
-                        return null;
-                    }
-                    try {
-                        return MODEL_CONVERTER.convertModel(modelId);
-                    } finally {
-                        CONVERSION_SLOTS.release();
-                    }
-                }));
-            }
-
-            for (Future<ModelResult> future : futures) {
-                ModelResult result;
-                try {
-                    result = future.get();
-                } catch (Exception e) {
-                    YSMEpicFightCompat.LOGGER.warn("YSM-EF Compat: failed to convert model ({})", e.toString());
-                    continue;
-                }
-                if (result == null) {
-                    continue;
-                }
-                converted++;
-
-                for (TextureEntry tex : result.textures()) {
-                    newTexLocations.put(result.modelId() + "#" + tex.textureName(), tex.location());
-                    newTexData.put(tex.location().toString(), tex.data());
-                    if (tex.info() != null) {
-                        newTexInfo.put(tex.location().toString(), tex.info());
-                    }
-                }
-
-                Meshes.MeshAccessor<YSMMesh> accessor = Meshes.MeshAccessor.create(
-                        YSMEpicFightCompat.MODID, "entity/" + result.meshId(),
-                        (loader) -> loader.loadSkinnedMesh(YSMMesh::new));
-                newMeshes.put(result.modelId(), accessor);
-
-                manifestModels.add(result.modelId(), YsmModelManifestEntry.from(result));
-
-                if (YSMEpicFightCompat.LOGGER.isDebugEnabled()) {
-                    YSMEpicFightCompat.LOGGER.debug("YSM-EF Compat: converted model '{}' -> {} quads", result.modelId(), result.quads());
-                }
-            }
-        } finally {
-            pool.shutdown();
-        }
-
-        MESHES.clear();
-        MESHES.putAll(newMeshes);
-        TextureStore.replaceAll(newTexLocations, newTexData, newTexInfo);
-
-        MODEL_CACHE.cleanupStaleFiles(manifestModels);
-        // Full rewrite: persist synchronously and keep the mirror consistent
-        // (ManifestStore owns both), so later lazy conversions merge into the
-        // right baseline.
-        ManifestStore.replaceAll(manifestModels);
-
-        YSMEpicFightCompat.LOGGER.info(
-                "YSM-EF Compat: generated {} base meshes from {} YSM model packages on {} threads in {} ms",
-                converted, models.size(), threadCount, (System.nanoTime() - start) / 1_000_000L);
-    }
-
-    /**
      * Find the generated mesh accessor for the given YSM model id, generating
      * (lazily, on the background pool) and registering the model on first use.
      *
@@ -911,7 +877,7 @@ public class YSMMeshLibrary {
      */
     public static Meshes.MeshAccessor<YSMMesh> findMesh(String modelId) {
         ensureModel(modelId);
-        Meshes.MeshAccessor<YSMMesh> accessor = MESHES.get(modelId);
+        Meshes.MeshAccessor<YSMMesh> accessor = MODELS.accessor(modelId);
         if (accessor != null) {
             RESIDENCY.touch(modelId);
         }
@@ -981,23 +947,21 @@ public class YSMMeshLibrary {
      * ticks after registration instead of paying it all on the first draw.
      */
     public static void prewarmMeshes() {
-        if (PENDING_PREWARM.isEmpty()) {
-            return;
-        }
         long deadline = System.nanoTime() + PREWARM_BUDGET_NANOS;
-        while (!PENDING_PREWARM.isEmpty() && System.nanoTime() < deadline) {
-            String modelId = PENDING_PREWARM.iterator().next();
-            PENDING_PREWARM.remove(modelId);
-            Meshes.MeshAccessor<YSMMesh> accessor = MESHES.get(modelId);
+        while (System.nanoTime() < deadline) {
+            String modelId = MODELS.pollPrewarm();
+            if (modelId == null) break;
+            Meshes.MeshAccessor<YSMMesh> accessor = MODELS.accessor(modelId);
             if (accessor == null || RESIDENCY.isLoaded(modelId)
-                    || PENDING_MODELS.contains(modelId) || FAILED_MODELS.contains(modelId)) {
+                    || MODELS.pending(modelId) || MODELS.failed(modelId)) {
                 continue;
             }
             try {
                 accessor.get();
                 RESIDENCY.markLoaded(modelId);
             } catch (Throwable t) {
-                FAILED_MODELS.add(modelId);
+                evictModel(modelId);
+                MODELS.fail(modelId, LOAD_GENERATION.get());
                 YSMEpicFightCompat.LOGGER.warn(
                         "YSM-EF Compat: failed to prewarm mesh for '{}'", modelId, t);
             }

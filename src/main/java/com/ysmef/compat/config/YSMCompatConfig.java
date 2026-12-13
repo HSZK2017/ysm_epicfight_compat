@@ -22,6 +22,10 @@ public class YSMCompatConfig {
      * released) and re-registered from the verified on-disk cache on next use.
      */
     public static final ForgeConfigSpec.IntValue LAZY_MODEL_CACHE_SIZE;
+    /** Estimated combined mesh, runtime and texture residency; also bounded by model count. */
+    public static final ForgeConfigSpec.IntValue MODEL_CACHE_MIB;
+    /** Decoding and decoded images awaiting GL upload share this byte budget. */
+    public static final ForgeConfigSpec.IntValue TEXTURE_PIPELINE_MIB;
 
     /**
      * Evaluate YSM molang scripts on a background thread for entities other than
@@ -69,19 +73,21 @@ public class YSMCompatConfig {
      * Whether the hanging parts of a converted model - hair, tails, skirts, capes -
      * swing after the body instead of being glued to it.
      *
-     * <p>Off by default, and deliberately so: it is a look, not a fix. The pieces to
-     * swing are found by reading the model's bone names, so a model that names its
-     * hair unconventionally either gets no motion or gets motion on the wrong bone.
-     * Broad geometry directly resting across a mapped head is kept rigid before it
-     * becomes a physics segment. For cases this geometric rule cannot distinguish,
-     * a per-model override is available:
+     * <p><b>On by default</b> (see the key's own comment for the full description). It is a
+     * look, not a fix, so a user who wants the model exactly as authored can turn it off. The
+     * pieces to swing are found from the model's own physics declaration first and by reading
+     * bone names as the fallback, so a model that names its hair unconventionally either gets
+     * no motion or gets motion on the wrong bone. Broad geometry directly resting across a
+     * mapped head is kept rigid before it becomes a physics segment. For cases this geometric
+     * rule cannot distinguish, a per-model override is available:
      * {@code config/ysm_epicfight_compat/physics_overrides/<model>.json}, holding
      * {@code {"rigid": ["SomeBone"]}} - bones of that one model that must keep following
      * their joint instead of swinging. See {@code YsmPhysicsOverrides}.
      *
-     * <p>Cost is one damped-spring step per chain per full evaluation, plus one
-     * identity check per bone on the compose path; the chain classification itself runs
-     * once per model, not per frame.
+     * <p>Cost is one pendulum step per simulated segment per frame, plus collision tests
+     * against the model's body volumes; the chain classification itself runs once per model,
+     * not per frame, and the distance LOD cuts the work down from 40 blocks and freezes it
+     * beyond 64 (see {@code AnimatorLod}), so distant models are not integrated at full rate.
      */
     public static final ForgeConfigSpec.BooleanValue ENABLE_SECONDARY_MOTION;
 
@@ -144,6 +150,14 @@ public class YSMCompatConfig {
                         "compiled scripts are released, and they are re-registered from the verified on-disk cache on next use.",
                         "Lower values save VRAM/RAM at the cost of a re-load when a model becomes visible again.")
                 .defineInRange("lazyModelCacheSize", 64, 8, 512);
+
+        MODEL_CACHE_MIB = builder.comment("Estimated RAM/VRAM budget for resident converted models in MiB.",
+                        "The least recently used models are evicted when either this or the model-count limit is exceeded.",
+                        "One oversize model may stay resident so a large active model can still be displayed.")
+                .defineInRange("modelCacheMiB", 512, 64, 8192);
+        TEXTURE_PIPELINE_MIB = builder.comment("Memory budget in MiB for image decoding and images waiting for upload.",
+                        "A texture larger than the entire budget is refused; increase this for unusually large textures.")
+                .defineInRange("texturePipelineMiB", 256, 16, 2048);
 
         ENABLE_SCRIPT_ASYNC_EVAL = builder
                 .comment("Evaluate YSM molang scripts on a background thread for entities other than the local player",
@@ -298,7 +312,10 @@ public class YSMCompatConfig {
                         "0 disables secondary motion entirely. A positive value is a hard cap, counted in bones",
                         "rather than pieces: every bone of a hairdo swings on its own pivot, so a model with a",
                         "ten-segment braid spends ten. Real models land between 4 and 60; set a cap if a model that",
-                        "declares hundreds costs too much on a phone.",
+                        "declares hundreds costs too much on a phone. AUTO itself is still bounded at 512 bones",
+                        "(the upper end of this key's range), because a model package downloaded from a server is",
+                        "not something the client's config author has seen: that ceiling is far above real models",
+                        "and only ever bites on one that declares an unreasonable number.",
                         "A config file written before -1 existed carries 96 (the default then) or 24 (the default",
                         "before that). 24 is still read as 'unset', because honouring it would truncate real",
                         "garments; 96 is honoured as the cap this key's own description always promised.")

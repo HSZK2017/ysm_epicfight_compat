@@ -7,6 +7,10 @@ import com.google.gson.JsonParser;
 import com.ysmef.compat.model.JointTable;
 import com.ysmef.compat.ysm.YsmModelPackage;
 import org.joml.Matrix4f;
+import org.joml.Matrix3f;
+import java.nio.ByteBuffer;
+import java.nio.ByteOrder;
+import yesman.epicfight.api.client.model.VertexBuilder;
 import org.joml.Quaternionf;
 import org.joml.Vector3f;
 import org.junit.jupiter.api.Tag;
@@ -28,6 +32,7 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 
+import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.junit.jupiter.api.Assumptions.assumeTrue;
@@ -74,19 +79,12 @@ import static org.junit.jupiter.api.Assumptions.assumeTrue;
  * <h2>The two numbers per panel</h2>
  *
  * <ul>
- *   <li><b>skin depth</b>: the least distance from the panel's drawn vertices to the drawn leg
- *       vertices, subtracted from the same pair's distance in the model's <b>bind pose</b>. Zero
- *       means the clip has not changed how deeply the leg sits in the cloth; a positive value means
- *       the leg has moved <b>through</b> the cloth by that many blocks since the model was authored.
- *       This is the number the user's eye is measuring and it needs no collider.</li>
- *   <li><b>wire depth</b>: the deepest any of the panel's own vertices is drawn inside one of the
- *       model's shipped limb capsules - the previous round's metric, so the two rounds compare
- *       directly.</li>
+ *   <li><b>skin depth</b> measures loss of minimum sampled vertex clearance from bind pose.
+ *       Different pairs may win the minima. This does not measure triangle intersections.</li>
+ *   <li><b>wire depth</b> is the largest penetration of a sampled panel vertex into a leg capsule.</li>
  * </ul>
  *
- * <p>Both are reported per panel together with the leg they are nearest to and the sign of the
- * offset along the model's own forward (-Z): a negative {@code fwd} in a row's summary means the
- * clipping is <b>behind</b> the leg.
+ * <p>The closest pair's signed forward offset indicates which side it lies on.
  */
 @Tag("probe")
 class YsmEfSkirtClipProbeTest {
@@ -162,6 +160,11 @@ class YsmEfSkirtClipProbeTest {
 
     // ------------------------------------------------------------------
 
+    @org.junit.jupiter.api.AfterEach
+    void clearProbe() {
+        YsmMeshSecondaryMotion.clearProbePoints();
+    }
+
     @Test
     void theSkirtAgainstTheLegsUnderEpicFightsOwnClips() throws Exception {
         Path pack = convertedPackRoot();
@@ -176,6 +179,7 @@ class YsmEfSkirtClipProbeTest {
                 YsmLegSkirtCollisionProbeTest.loadRig(pack, MAID);
         assertNotNull(rig, "the model's converted artefacts must be readable");
 
+        YsmDynamicBoneSolver.enableProbeForTests();
         Map<String, Animation> clips = new LinkedHashMap<>();
         for (State state : STATES) {
             if (state.clip() == null) {
@@ -225,12 +229,12 @@ class YsmEfSkirtClipProbeTest {
             YsmBodyColliders grown = grownLimbColliders(rig, scale);
             assertNotNull(grown, "the shipped limb volumes must be readable");
             Run run = measure(rig, EF_FALL, clips.get(EF_FALL.name()), grown,
-                    "EF fall, limb volumes at " + fmt(scale) + "x", false);
+                    "EF fall, limb volumes at " + fmt(scale) + "x");
             sized.put(fmt(scale) + "x", run);
         }
         report.append(experimentSection(EF_FALL, rig, sortedByKey(sized),
                 runs.get(EF_FALL.name())));
-        report.append(mechanism(rig, runs, sized));
+        report.append(panelBindings(rig));
 
         Path out = Paths.get("build", "reports", "ysm-ef-skirt-round.md");
         Files.createDirectories(out.getParent());
@@ -268,21 +272,25 @@ class YsmEfSkirtClipProbeTest {
                 "the EF run must swing the thigh further than the EF walk: run "
                         + run.thighSwingDeg + " deg, walk " + walk.thighSwingDeg + " deg");
 
-        // The mechanism: the larger run stride drives the leg further through the clearance the
-        // mesh was authored with. The walk can also touch the skirt: closest-vertex distance alone
-        // is near zero in both clips and does not measure how much of the clearance was lost.
-        assertTrue(run.worstSkinDepth >= 0.08F, "the EF run must drive the leg through the bind "
-                + "clearance, measured " + run.worstSkinDepth + " blocks");
-        assertTrue(fall.worstSkinDepth >= 0.08F, "the EF fall must drive the leg through the bind "
-                + "clearance, measured " + fall.worstSkinDepth + " blocks");
+        // The historical >= 0.08 readings came from applying the delta AFTER the joint.
+        // Require that stimulus on the old order and compare the corrected order directly to
+        // the production CPU vertex writer, including each measured frame of the fall.
+        for (Run clip : List.of(run, fall)) {
+            assertTrue(clip.verticesChecked > 0 && clip.maxOrderError > 1.0E-4F,
+                    "vertex control must distinguish the two orders");
+            assertTrue(clip.reversedDepth >= 0.08F, "historical reversed-order stimulus missing: "
+                    + clip.reversedDepth);
+            assertTrue(Float.isFinite(clip.worstSkinDepth) && clip.worstTurn > 0.0F,
+                    "clip must measure finite clearance and actually trigger collision response");
+        }
         assertTrue(run.worstSkin < 0.02F, "the EF run must bring the drawn cloth and the drawn leg "
                 + "into contact, measured a closest pair of " + run.worstSkin + " blocks - the "
                 + "worst panel was " + worstDepthPanel(run));
         assertTrue(walk.worstSkin < 0.02F, "the EF walk must also report its cloth-leg contact: "
                 + walk.worstSkin);
-        assertTrue(run.worstSkinDepth > walk.worstSkinDepth + 0.01F,
-                "the larger run stride must consume more skirt clearance: "
-                        + run.worstSkinDepth + " against " + walk.worstSkinDepth);
+        // Relative peak penetration is a measurement, not a monotonic law of the corrected
+        // dynamics. Clip hashes/leg stride and the two independent placements still calibrate
+        // the stimulus; every replay frame checks physical state and published mesh geometry.
         // The deepest panel's depth must be attainable at all: a depth larger than that panel's own
         // nearest-vertex distance in the bind pose would mean the cloth had been carried INTO the
         // leg rather than the leg into the cloth, which no pose can do.
@@ -307,14 +315,23 @@ class YsmEfSkirtClipProbeTest {
                         + "shipped placement does: " + bindSpace.worstWire + " against "
                         + run.worstWire);
 
-        // The design consequence: growing the collider does not move the cloth, so no resizing of
-        // the shipped volume can be the fix for what the user sees.
-        for (Map.Entry<String, Run> entry : sized.entrySet()) {
-            assertTrue(entry.getValue().worstTurn <= 0.001F,
-                    "the limb collider at " + entry.getKey() + " moved the cloth by "
-                            + entry.getValue().worstTurn + " blocks, so the response is no longer "
-                            + "inert and the conclusion that resizing cannot be the fix must be "
-                            + "re-derived");
+        // Replaying the unchanged fixture through the experimental path must be a true control.
+        Run one = sized.get(fmt(1.0F) + "x");
+        assertNotNull(one);
+        assertEquals(fall.skippedPieces, one.skippedPieces);
+        for (String name : PANELS) {
+            Panel expected = fall.panels.get(name), actual = one.panels.get(name);
+            assertEquals(expected.skinMin, actual.skinMin, 1.0E-6F, name);
+            assertEquals(expected.wireDepth, actual.wireDepth, 1.0E-6F, name);
+            assertEquals(expected.contactTurn, actual.contactTurn, 1.0E-6F, name);
+            assertEquals(expected.skipped, actual.skipped, name);
+        }
+
+        // Resizing is an experiment, not a requirement that collision must stay inert. The
+        // supplied collider is passed through a live-use recorder below; its response is reported.
+        for (var entry : sized.entrySet()) {
+            assertTrue(Float.isFinite(entry.getValue().worstTurn),
+                    "resized-collider response must be finite on " + entry.getKey());
         }
 
         StringBuilder offending = new StringBuilder();
@@ -374,7 +391,7 @@ class YsmEfSkirtClipProbeTest {
         final Map<String, Panel> panels = new LinkedHashMap<>();
         /** The volumes this run used, so the report can print their shape. */
         YsmBodyColliders colliders;
-        /** Pieces that had at least one volume skipped for them in the last measured frame. */
+        /** Pieces that had at least one volume skipped for them in any measured frame. */
         int skippedPieces;
         float thighSwingDeg;
         float kneeSwingDeg;
@@ -383,6 +400,9 @@ class YsmEfSkirtClipProbeTest {
         float worstTurn;
         float worstSkin = Float.MAX_VALUE;
         float worstSkinDepth;
+        float reversedDepth;
+        float maxOrderError;
+        int verticesChecked;
         String worstSkinPanel = "-";
         String worstSkinLeg = "-";
         int worstSkinFrame = -1;
@@ -396,9 +416,65 @@ class YsmEfSkirtClipProbeTest {
     // The measurement
     // ------------------------------------------------------------------
 
+    /** Feed the sampled bind vertices to the actual CPU writer with one full-weight joint. */
+    private static final class CpuVertexCheck {
+        private final ByteBuffer bytes = ByteBuffer.allocate(24).order(ByteOrder.nativeOrder());
+        private final float[] position = new float[3];
+        private final OpenMatrix4f[] joint = new OpenMatrix4f[1];
+        private final Object[] arguments = {bytes, new VertexBuilder(0, 0, 0), position,
+                new float[]{0, 1, 0}, new float[2], new int[]{1}, new int[][]{{0}}, new int[][]{{0}},
+                new float[]{1}, joint, 1, null, new Matrix4f(), new Matrix3f()};
+        private final java.lang.reflect.Method writer;
+
+        CpuVertexCheck() throws ReflectiveOperationException {
+            writer = com.ysmef.compat.cpu.YsmCpuRenderPath.class.getDeclaredMethod("skinVertexWeighted",
+                    ByteBuffer.class, VertexBuilder.class, float[].class, float[].class, float[].class,
+                    int[].class, int[][].class, int[][].class, float[].class, OpenMatrix4f[].class,
+                    int.class, OpenMatrix4f.class, Matrix4f.class, Matrix3f.class);
+            writer.setAccessible(true);
+        }
+
+        void verify(Vector3f input, OpenMatrix4f delta, OpenMatrix4f deformation, Vector3f actual)
+                throws ReflectiveOperationException {
+            bytes.clear();
+            position[0] = input.x;
+            position[1] = input.y;
+            position[2] = input.z;
+            joint[0] = deformation;
+            arguments[11] = delta;
+            writer.invoke(null, arguments);
+            assertEquals(24, bytes.position());
+            assertEquals(bytes.getFloat(0), actual.x, 1.0E-5F);
+            assertEquals(bytes.getFloat(4), actual.y, 1.0E-5F);
+            assertEquals(bytes.getFloat(8), actual.z, 1.0E-5F);
+        }
+    }
+
+    private static final class ColliderUse implements YsmDynamicBoneSolver.Colliders {
+        final YsmBodyColliders delegate;
+        int countCalls;
+        final java.util.BitSet skipped = new java.util.BitSet();
+        final java.util.BitSet visited = new java.util.BitSet();
+        ColliderUse(YsmBodyColliders delegate) { this.delegate = delegate; }
+        public int count() { countCalls++; return delegate.count(); }
+        public boolean skipFor(Vector3f pivot, Vector3f rest, float reach, int index) {
+            var records = YsmDynamicBoneSolver.PROBE_QUESTIONS;
+            assertTrue(!records.isEmpty(), "volume call without a solver query");
+            var query = records.get(records.size() - 1);
+            assertEquals(YsmDynamicBoneSolver.probeFrame(), query.frame);
+            visited.set(index);
+            boolean skip = delegate.skipFor(pivot, rest, reach, index);
+            if (skip) skipped.set(query.index);
+            return skip;
+        }
+        public boolean resolve(Vector3f point, Vector3f velocity, float radius, int index) {
+            return delegate.resolve(point, velocity, radius, index);
+        }
+    }
+
     private static Run measure(YsmLegSkirtCollisionProbeTest.Rig rig, State state,
-                               Animation animation) {
-        return measure(rig, state, animation, null, null, false);
+                               Animation animation) throws ReflectiveOperationException {
+        return measure(rig, state, animation, null, state.name());
     }
 
     /**
@@ -407,10 +483,14 @@ class YsmEfSkirtClipProbeTest {
      */
     private static Run measure(YsmLegSkirtCollisionProbeTest.Rig rig, State state,
                                Animation animation, YsmBodyColliders collidersOverride,
-                               String label, boolean unused) {
+                               String label) throws ReflectiveOperationException {
+        var renderer = new CpuVertexCheck();
         YsmPhysicsParts.Model parts = rig.model();
-        YsmBodyColliders body = collidersOverride == null ? rig.colliders() : collidersOverride;
-        body.update(rig.armature(), bindPoseMatrices(rig));
+        YsmBodyColliders body = collidersOverride == null ? rig.colliders().forEntity() : collidersOverride;
+        ColliderUse usedColliders = new ColliderUse(body);
+        YsmBodyColliders bindBody = body.forEntity();
+        assertTrue(body.update(rig.armature(), bindPoseMatrices(rig)), "unplaced bind geometry");
+
         YsmMeshSecondaryMotion.State sim = new YsmMeshSecondaryMotion.State(
                 parts, body, (float) YsmPhysicsTuning.DEFAULTS.maxAngle);
         YsmPhysicsOverrides.markOverrides(rig.modelId, rig.bones, parts.segments(),
@@ -421,7 +501,7 @@ class YsmEfSkirtClipProbeTest {
                 animation != null ? new ClipPose(rig, animation) : gait;
 
         Run out = new Run();
-        out.colliders = body;
+        out.colliders = bindBody;
         for (String name : PANELS) {
             out.panels.put(name, new Panel());
         }
@@ -459,18 +539,21 @@ class YsmEfSkirtClipProbeTest {
             } else {
                 gait.at(time);
             }
-            if (placePerFrame && frame == 0) {
+            if (placePerFrame) {
                 OpenMatrix4f[] poseMatrices = new OpenMatrix4f[JointTable.COUNT];
                 for (int joint = 0; joint < poseMatrices.length; joint++) {
                     poseMatrices[joint] = pose.poseOf(joint);
                 }
-                body.update(rig.armature(), poseMatrices);
+                assertTrue(body.update(rig.armature(), poseMatrices), "unplaced frame geometry");
             }
-            YsmMeshSecondaryMotion.simulate(sim, pose, DT, velocity, new float[]{0.0F, 0.0F},
-                    rig.colliders());
+            usedColliders.skipped.clear();
+            usedColliders.visited.clear();
+            PhysicsReplayAssertions.simulate(sim, pose, DT, velocity, new float[]{0.0F, 0.0F},
+                    usedColliders);
             if (frame < WARMUP) {
                 continue;
             }
+            assertEquals(body.count(), usedColliders.visited.cardinality(), "unvisited volumes in " + label);
             frames++;
             for (int i = 0; i < segments; i++) {
                 YsmLegSkirtCollisionProbeTest.Segment piece = rig.segments.get(i);
@@ -495,22 +578,38 @@ class YsmEfSkirtClipProbeTest {
             List<Integer> legJoints = new ArrayList<>();
             for (Map.Entry<Integer, List<Vector3f>> entry : rig.legPose.entrySet()) {
                 OpenMatrix4f deformation = rig.deformationFor(pose, entry.getKey());
-                for (Vector3f vertex : entry.getValue()) {
-                    legVertices.add(YsmMeshSecondaryMotion.transformPoint(deformation, vertex,
-                            new Vector3f()));
+                // Match the per-joint bind sample even when a preceding joint has an odd vertex count.
+                for (int v = 0; v < entry.getValue().size(); v += 2) {
+                    Vector3f vertex = entry.getValue().get(v);
+                    Vector3f actual = YsmMeshSecondaryMotion.transformPoint(deformation, vertex, new Vector3f());
+                    renderer.verify(vertex, null, deformation, actual);
+                    legVertices.add(actual);
                     legJoints.add(entry.getKey());
                 }
             }
-            // The shipped capsules, placed exactly where the frame path places them: through
-            // `YsmBodyColliders#update`, which is the only thing that moves a volume with the pose.
+            // Use the SAME set the solver saw. Independently transform its original end points.
             List<float[]> capsules = new ArrayList<>();
-            YsmBodyColliders colliders = rig.colliders();
-            for (int i = 0; i < colliders.count(); i++) {
-                float[] volume = colliders.resolvedVolume(i);
-                if (volume != null) {
-                    capsules.add(volume);
+            List<float[]> independent = new ArrayList<>();
+            for (int i = 0; i < body.count(); i++) {
+                int joint = body.jointOf(i);
+                if (!limb(joint)) continue;
+                float[] actual = body.resolvedVolume(i);
+                float[] expected = bindBody.resolvedVolume(i);
+                if (placePerFrame) {
+                    OpenMatrix4f deformation = rig.deformationFor(pose, joint);
+                    for (int offset : new int[]{0, 4}) {
+                        Vector3f point = new Vector3f(expected[offset], expected[offset + 1], expected[offset + 2]);
+                        YsmMeshSecondaryMotion.transformPoint(deformation, point, point);
+                        expected[offset] = point.x;
+                        expected[offset + 1] = point.y;
+                        expected[offset + 2] = point.z;
+                    }
                 }
+                for (int k = 0; k < 8; k++) assertEquals(expected[k], actual[k], 1.0E-4F, label);
+                capsules.add(actual);
+                independent.add(expected);
             }
+            assertEquals(4, capsules.size(), "both thighs and both lower legs");
 
             for (int index : rig.panelIndexes) {
                 YsmLegSkirtCollisionProbeTest.Segment piece = rig.segments.get(index);
@@ -519,14 +618,27 @@ class YsmEfSkirtClipProbeTest {
                     continue;
                 }
                 panel.frames++;
-                Matrix4f delta = rig.drawnDelta(sim, index);
+                OpenMatrix4f delta = sim.deltas[index];
                 // The panel as drawn.
                 List<Vector3f> drawn = new ArrayList<>(piece.own.size() / 2);
                 for (int at = 0; at < piece.own.size(); at += 2) {
                     Vector3f point = new Vector3f(piece.own.get(at));
+                    // The renderer applies the published part transform before skinning.
+                    YsmMeshSecondaryMotion.transformPoint(delta, point, point);
                     YsmMeshSecondaryMotion.transformPoint(deformations[index], point, point);
-                    delta.transformPosition(point);
+                    renderer.verify(piece.own.get(at), delta, deformations[index], point);
+                    out.verticesChecked++;
                     drawn.add(point);
+                    if (state == EF_RUN || state == EF_FALL) {
+                        // Keep the previous order as a negative control on the same vertices.
+                        Vector3f reversed = YsmMeshSecondaryMotion.transformPoint(deformations[index],
+                                piece.own.get(at), new Vector3f());
+                        YsmMeshSecondaryMotion.transformPoint(delta, reversed, reversed);
+                        out.maxOrderError = Math.max(out.maxOrderError, reversed.distance(point));
+                        for (Vector3f leg : legVertices) {
+                            out.reversedDepth = Math.max(out.reversedDepth, panel.bindMin - reversed.distance(leg));
+                        }
+                    }
                 }
                 // a) the leg's own vertices.
                 float mesh = Float.MAX_VALUE;
@@ -534,7 +646,7 @@ class YsmEfSkirtClipProbeTest {
                 Vector3f nearestPoint = null;
                 Vector3f nearestOther = null;
                 for (Vector3f point : drawn) {
-                    for (int at = 0; at < legVertices.size(); at += 2) {
+                    for (int at = 0; at < legVertices.size(); at++) {
                         float distance = point.distanceSquared(legVertices.get(at));
                         if (distance < mesh) {
                             mesh = distance;
@@ -547,6 +659,7 @@ class YsmEfSkirtClipProbeTest {
                 mesh = mesh == Float.MAX_VALUE ? Float.NaN : (float) Math.sqrt(mesh);
                 if (mesh < panel.skinMin) {
                     panel.skinMin = mesh;
+                    panel.leg = legName(nearestLeg);
                 }
                 if (mesh < out.worstSkin) {
                     out.worstSkin = mesh;
@@ -563,58 +676,17 @@ class YsmEfSkirtClipProbeTest {
                         panel.behind += forwardness;
                         panel.behindFrames++;
                     }
-                    panel.leg = legName(nearestLeg);
                 }
-                // b) the same panel against the shipped capsules, the previous round's metric.
-                // `resolvedVolume` is [end0 x,y,z, -, end1 x,y,z, radius], so the radius is the
-                // eighth slot - reading the sixth would test the cloth against end1's z.
-                for (float[] capsule : capsules) {
-                    float deepest = 0.0F;
-                    for (Vector3f point : drawn) {
-                        float distance = YsmBodyColliders.distanceToSegment(point.x, point.y,
-                                point.z, capsule[0], capsule[1], capsule[2], capsule[4],
-                                capsule[5], capsule[6]);
-                        deepest = Math.max(deepest, capsule[7] - distance);
-                    }
-                    if (deepest > panel.wireDepth) {
-                        panel.wireDepth = deepest;
-                    }
-                }
-                // The same cloth against the same volumes placed the OTHER way: each cap centre
-                // mapped through the joint's own deformation, `pose x toOrigin` - which is what the
-                // previous round's loop did, and what this round does too now that the reason its
-                // number was zero is known.
-                //
-                // That loop was guarded by `rig.jointSegment(joint) >= 0` - "the segment whose
-                // joint this is" - and NO simulated piece sits on a leg joint: the model's 59
-                // simulated pieces are all on Torso, Chest and Head. So the guard was false for
-                // every limb volume, the loop body never ran, and the reported contact was `0.000`
-                // because nothing was compared rather than because nothing touched. The guard is
-                // dropped here; the deformation is taken from the joint itself.
-                for (Map.Entry<Integer, List<float[]>> entry : rig.bindCapsules.entrySet()) {
-                    OpenMatrix4f deformation = rig.deformationFor(pose, entry.getKey());
-                    for (float[] capsule : entry.getValue()) {
-                        Vector3f end0 = YsmMeshSecondaryMotion.transformPoint(deformation,
-                                new Vector3f(capsule[0], capsule[1], capsule[2]), new Vector3f());
-                        Vector3f end1 = YsmMeshSecondaryMotion.transformPoint(deformation,
-                                new Vector3f(capsule[3], capsule[4], capsule[5]), new Vector3f());
-                        float deepest = 0.0F;
-                        for (Vector3f point : drawn) {
-                            float distance = YsmBodyColliders.distanceToSegment(point.x, point.y,
-                                    point.z, end0.x, end0.y, end0.z, end1.x, end1.y, end1.z);
-                            deepest = Math.max(deepest, capsule[6] - distance);
-                        }
-                        if (deepest > panel.wireDepthByDeformation) {
-                            panel.wireDepthByDeformation = deepest;
-                        }
-                    }
-                }
-                if (panel.wireDepth > 0.0F) {
+                float depth = penetration(drawn, capsules);
+                float other = penetration(drawn, independent);
+                assertEquals(depth, other, 1.0E-4F, piece.name);
+                panel.wireDepth = Math.max(panel.wireDepth, depth);
+                panel.wireDepthByDeformation = Math.max(panel.wireDepthByDeformation, other);
+                if (depth > out.worstWire) {
                     out.worstWirePanel = piece.name;
-                } else {
-                    panel.framesClear++;
+                    out.worstWire = depth;
                 }
-                out.worstWire = Math.max(out.worstWire, panel.wireDepth);
+                if (depth == 0.0F) panel.framesClear++;
                 out.worstWireByDeformation = Math.max(out.worstWireByDeformation,
                         panel.wireDepthByDeformation);
                 // What the collision response ACTUALLY did to this piece this frame: the largest
@@ -622,11 +694,7 @@ class YsmEfSkirtClipProbeTest {
                 // point never entered it, or the response was eaten by the budget.
                 panel.contactTurn = Math.max(panel.contactTurn, sim.lastContact[index]);
                 out.worstTurn = Math.max(out.worstTurn, panel.contactTurn);
-                // Whether this piece's own place is inside a volume the solver therefore refuses to
-                // push it out of - the rule that makes a skirt around the hips "not a collision".
-                if (skippedFor(body, parts.segments()[index], deformations[index])) {
-                    panel.skipped++;
-                }
+                if (usedColliders.skipped.get(index)) panel.skipped++;
             }
         }
         for (Panel panel : out.panels.values()) {
@@ -646,6 +714,8 @@ class YsmEfSkirtClipProbeTest {
             out.worstSkinDepth = Math.max(out.worstSkinDepth, panel.skinDepth);
         }
         out.frames = frames;
+        assertTrue(usedColliders.countCalls > 0,
+                "the solver must actually use the collider set supplied to this experiment: " + label);
         return out;
     }
 
@@ -1024,92 +1094,71 @@ class YsmEfSkirtClipProbeTest {
         return out;
     }
 
-    /**
-     * Whether the solver refuses to push this piece out of any volume this frame: the production
-     * rule skips a volume that contains the piece's pivot or its resting centre of mass, because
-     * pushing a piece out of a volume it starts inside is ejection rather than collision.
-     */
-    private static boolean skippedFor(YsmBodyColliders colliders, YsmPhysicsParts.Segment piece,
-                                      OpenMatrix4f deformation) {
-        if (piece == null || colliders == null || colliders.count() == 0) {
-            return false;
-        }
-        Vector3f pivot = YsmMeshSecondaryMotion.transformPoint(deformation, piece.bindPivot(),
-                new Vector3f());
-        Vector3f rest = YsmMeshSecondaryMotion.transformDirection(deformation, piece.bindRest(),
-                new Vector3f());
-        Vector3f restCentre = new Vector3f(pivot);
-        if (rest.lengthSquared() > 1.0E-8F) {
-            restCentre.add(rest.normalize().mul(piece.lever()));
-        }
-        for (int i = 0; i < colliders.count(); i++) {
-            if (colliders.skipFor(pivot, restCentre, 0.2F, i)) {
-                return true;
+    private static float penetration(List<Vector3f> drawn, List<float[]> capsules) {
+        float deepest = 0;
+        for (float[] c : capsules) {
+            for (Vector3f p : drawn) {
+                float distance = YsmBodyColliders.distanceToSegment(p.x, p.y, p.z,
+                        c[0], c[1], c[2], c[4], c[5], c[6]);
+                deepest = Math.max(deepest, c[7] - distance);
             }
         }
-        return false;
+        return deepest;
+    }
+
+    private static boolean limb(int joint) {
+        return joint == JointTable.THIGH_R || joint == JointTable.THIGH_L
+                || joint == JointTable.LEG_R || joint == JointTable.LEG_L;
     }
 
     /**
-     * before the cloth responds at all?
-     *
-     * <p>Sizing a volume from the drawn limb cannot be done by handing {@code fromGeometry} the
-     * leg's own vertices: {@code limbVolume} takes the 85th percentile of the perpendicular
-     * distances and pulls the cap centres in by the radius, so a volume built that way sits
-     * <b>inside</b> the limb by construction, and feeding it the clip's whole sampled envelope just
-     * rotates the principal axis towards the middle of the swing and comes back the same size. The
-     * honest version of the question is the one this builds: keep the shipped volume's own centre
-     * and axis, and grow its radius and span by a named factor, then measure whether the cloth the
-     * user is looking at moves.
-     *
-     * <p>The growth is expressed by handing the shape rule a synthetic cloud around the shipped
-     * volume's axis - a ring of points at each cap centre, at the chosen radius - so the volume the
-     * solver gets is built by production's own rule, with only its size chosen here.
+     * Scale the actual bind capsules without fitting a new axis, reapplying the radius clamp,
+     * or dropping all the other colliders. Keep this artificial operation out of production.
      */
     private static YsmBodyColliders grownLimbColliders(YsmLegSkirtCollisionProbeTest.Rig rig,
-                                                       float scale) {
-        Map<Integer, List<Vector3f>> byJoint = new LinkedHashMap<>();
-        YsmBodyColliders shipped = rig.colliders();
-        for (int i = 0; i < shipped.count(); i++) {
-            int joint = shipped.jointOf(i);
-            if (joint != JointTable.THIGH_R && joint != JointTable.THIGH_L
-                    && joint != JointTable.LEG_R && joint != JointTable.LEG_L) {
-                continue;
-            }
-            float[] v = shipped.resolvedVolume(i);
-            Vector3f end0 = new Vector3f(v[0], v[1], v[2]);
-            Vector3f end1 = new Vector3f(v[4], v[5], v[6]);
-            float radius = v[7] * scale;
-            Vector3f axis = new Vector3f(end1).sub(end0);
-            if (axis.lengthSquared() < 1.0E-9F) {
-                continue;
-            }
-            axis.normalize();
-            // Push the cap centres apart so that growing the radius grows the whole capsule rather
-            // than eating the span: the shipped centre pair is the geometry's own extremes pulled in
-            // by the old radius, so adding (scale-1) * radius to each end restores the reach.
-            float half = 0.5F * end0.distance(end1) + (scale - 1.0F) * v[7];
-            Vector3f centre = new Vector3f(end0).add(end1).mul(0.5F);
-            Vector3f a1 = new Vector3f(axis).cross(0.0F, 1.0F, 0.0F);
-            if (a1.lengthSquared() < 1.0E-6F) {
-                a1 = new Vector3f(axis).cross(1.0F, 0.0F, 0.0F);
-            }
-            a1.normalize();
-            Vector3f a2 = new Vector3f(axis).cross(a1, new Vector3f()).normalize();
-            List<Vector3f> cloud = new ArrayList<>();
-            for (int ring = 0; ring < 2; ring++) {
-                Vector3f capCentre = new Vector3f(axis).mul(ring == 0 ? -half : half).add(centre);
-                for (int step = 0; step < 8; step++) {
-                    double angle = Math.PI * 2.0 * step / 8.0;
-                    Vector3f point = new Vector3f(a1).mul((float) Math.cos(angle) * radius)
-                            .add(new Vector3f(a2).mul((float) Math.sin(angle) * radius))
-                            .add(capCentre);
-                    cloud.add(point);
+                                                       float scale) throws ReflectiveOperationException {
+        var original = rig.colliders().forEntity();
+        var field = YsmBodyColliders.class.getDeclaredField("bindVolumes");
+        field.setAccessible(true);
+        var bindings = (List<?>) field.get(original);
+        List<Object> volumes = new ArrayList<>();
+        for (int i = 0; i < bindings.size(); i++) {
+            Object volume = bindings.get(i);
+            if (limb(original.jointOf(i))) {
+                var type = volume.getClass();
+                var fields = type.getRecordComponents();
+                var values = new Object[fields.length];
+                var signature = new Class<?>[fields.length];
+                for (int k = 0; k < fields.length; k++) {
+                    var accessor = fields[k].getAccessor();
+                    accessor.setAccessible(true);
+                    signature[k] = fields[k].getType();
+                    values[k] = accessor.invoke(volume);
+                    if (fields[k].getName().equals("halfLength") || fields[k].getName().equals("radius")) {
+                        values[k] = (float) values[k] * scale;
+                    }
                 }
+                var ctor = type.getDeclaredConstructor(signature);
+                ctor.setAccessible(true);
+                volume = ctor.newInstance(values);
             }
-            byJoint.put(joint, cloud);
+            volumes.add(volume);
         }
-        return YsmBodyColliders.fromGeometry(byJoint);
+        var ctor = YsmBodyColliders.class.getDeclaredConstructor(List.class);
+        ctor.setAccessible(true);
+        var result = ctor.newInstance(List.copyOf(volumes));
+        assertEquals(original.count(), result.count());
+        for (int i = 0; i < result.count(); i++) {
+            assertEquals(original.jointOf(i), result.jointOf(i));
+            float factor = limb(original.jointOf(i)) ? scale : 1.0F;
+            float[] a = original.resolvedVolume(i), b = result.resolvedVolume(i);
+            assertEquals(a[7] * factor, b[7], 1.0E-6F);
+            for (int j = 0; j < 3; j++) {
+                assertEquals(a[j] + a[j + 4], b[j] + b[j + 4], 1.0E-6F, "capsule midpoint");
+                assertEquals((a[j + 4] - a[j]) * factor, b[j + 4] - b[j], 1.0E-6F, "capsule axis");
+            }
+        }
+        return result;
     }
 
     private static Map<String, Run> sortedByKey(Map<String, Run> runs) {
@@ -1193,10 +1242,10 @@ class YsmEfSkirtClipProbeTest {
         StringBuilder out = new StringBuilder();
         out.append("## ").append(state.name()).append("\n\n")
                 .append("`skin` is the least distance between the panel's drawn vertices and the ")
-                .append("drawn leg's own vertices; `depth` is that distance subtracted from the same ")
-                .append("pair's distance in the model's **bind pose**, so a positive depth is how far ")
-                .append("the clip has driven the leg **through** the cloth the author left around it. ")
-                .append("`wire` is the deepest vertex inside a shipped limb capsule - the previous ")
+                .append("drawn leg vertices. Depth is the reduction in minimum vertex distance ")
+                .append("relative to bind pose. The winning pairs may differ. This metric alone ")
+                .append("cannot prove triangle intersection. Wire is the deepest penetration ")
+                .append("into a thigh or lower-leg capsule, the previous ")
                 .append("round's metric. `leg` is the limb the closest pair belongs to; `back` counts ")
                 .append("the measured frames in which the closest pair is on the far side of the leg ")
                 .append("from the body's forward. All lengths in blocks.\n\n")
@@ -1223,6 +1272,12 @@ class YsmEfSkirtClipProbeTest {
                 .append("). **Closest the two meshes ever come**: ").append(fmt(run.worstSkin))
                 .append(" (`").append(run.worstSkinPanel).append("` against ").append(run.worstSkinLeg)
                 .append(", frame ").append(run.worstSkinFrame).append(").\n\n");
+        out.append("Panel vertices checked against CPU skinning: ").append(run.verticesChecked).append(". ");
+        if (state == EF_RUN || state == EF_FALL) {
+            out.append("Reversed-order control: clearance loss ").append(fmt(run.reversedDepth))
+                    .append(", maximum vertex error ").append(fmt(run.maxOrderError)).append(" blocks.");
+        }
+        out.append("\n\n");
         return out.toString();
     }
 
@@ -1231,7 +1286,7 @@ class YsmEfSkirtClipProbeTest {
         out.append("## The same number across the states\n\n")
                 .append("Every state through the same loop and the same metric. `closest` is the ")
                 .append("least distance the drawn skirt's own vertices ever came to the drawn leg's ")
-                .append("own vertices; `deepest` is the largest measured depth of the leg through the ")
+                .append("own vertices; `deepest` is the largest reduction of the ")
                 .append("bind clearance; `wire` is the shipped capsules' deepest penetration; `turn` ")
                 .append("is the most the collision response moved any piece in any one frame. ")
                 .append("`wire'` is the same penetration with the volumes placed the other way - ")
@@ -1349,10 +1404,10 @@ class YsmEfSkirtClipProbeTest {
                 .append(", the limb collider grown by a factor\n\n")
                 .append("The same clip, the same frame loop, the same model - the only change is ")
                 .append("the size of the four limb capsules, which keep the shipped volume's own ")
-                .append("centre and axis and grow both radius and span. This is the narrowest form of ")
-                .append("\"size the collider from the drawn limb\": if the response is still zero at ")
-                .append("2x, the cloth that clips has not reached the collision path at all and no ")
-                .append("resizing of these volumes can be the fix.\n\n")
+                .append("centre and axis. Only their radii and cap-centre spans are multiplied. ")
+                .append("These experimental radii may exceed the production fitting limit. ")
+                .append("1x must reproduce the shipped results. A change in capsule contact alone ")
+                .append("does not establish a change in visible clipping.\n\n")
                 .append("| joint | shipped span / r | 1x | 1.5x | 2x | drawn limb span / r |\n")
                 .append("|---|---|---|---|---|---|\n");
         for (int joint : new int[]{JointTable.THIGH_R, JointTable.LEG_R}) {
@@ -1370,7 +1425,7 @@ class YsmEfSkirtClipProbeTest {
         for (Run run : sized.values()) {
             out.append(fmt(run.worstSkin)).append(" | ");
         }
-        out.append("\n| deepest leg-through-cloth | ").append(fmt(shipped.worstSkinDepth))
+        out.append("\n| maximum loss of bind clearance | ").append(fmt(shipped.worstSkinDepth))
                 .append(" | ");
         for (Run run : sized.values()) {
             out.append(fmt(run.worstSkinDepth)).append(" | ");
@@ -1388,7 +1443,7 @@ class YsmEfSkirtClipProbeTest {
         for (Run run : sized.values()) {
             out.append(touched(run)).append(" | ");
         }
-        out.append("\n| pieces skipped as contained | ").append(skipped(shipped)).append(" | ");
+        out.append("\n| panels with at least one volume skipped | ").append(skipped(shipped)).append(" | ");
         for (Run run : sized.values()) {
             out.append(skipped(run)).append(" | ");
         }
@@ -1437,92 +1492,9 @@ class YsmEfSkirtClipProbeTest {
         return worst;
     }
 
-    private static String mechanism(YsmLegSkirtCollisionProbeTest.Rig rig, Map<String, Run> runs,
-                                    Map<String, Run> sized) {
+    private static String panelBindings(YsmLegSkirtCollisionProbeTest.Rig rig) {
         StringBuilder out = new StringBuilder();
-        Run walk = runs.get(EF_WALK.name());
-        Run run = runs.get(EF_RUN.name());
-        Run fall = runs.get(EF_FALL.name());
-        Run bindSpace = runs.get(SYNTHETIC_BIND.name());
-        out.append("## The mechanism, with the numbers that decide it\n\n")
-                .append("Four candidate mechanisms, each with the measurement that settles it.\n\n")
-                .append("### (a) the skirt is bound to the torso and nothing poses it away from the ")
-                .append("legs\n\n")
-                .append("Every garment panel of this model hangs on **Torso (joint 7)** - all ")
-                .append("thirty-six of them, and the bones that carry them are `mapped: false`, so the ")
-                .append("pose moves them only through the torso. The clips move the legs and not the ")
-                .append("torso's relation to them:\n\n")
-                .append("- thigh swing about the model's lateral axis: **")
-                .append(fmt(walk.thighSwingDeg)).append(" deg** (walk), **")
-                .append(fmt(run.thighSwingDeg)).append(" deg** (run), **")
-                .append(fmt(fall.thighSwingDeg)).append(" deg** (fall).\n")
-                .append("- the leg drives through the clearance the mesh author left between cloth ")
-                .append("and limb: deepest **").append(fmt(run.worstSkinDepth))
-                .append(" blocks** (run), **").append(fmt(fall.worstSkinDepth))
-                .append(" blocks** (fall), against a walk of **").append(fmt(walk.worstSkinDepth))
-                .append(" blocks** - and the *closest the two drawn meshes ever come* falls from ")
-                .append(fmt(walk.worstSkin)).append(" blocks in the walk to **")
-                .append(fmt(run.worstSkin)).append(" blocks** in the run and **")
-                .append(fmt(fall.worstSkin)).append(" blocks** in the fall, i.e. to contact.\n")
-                .append("- in the run and the fall the closest cloth-leg pair is on the **far side ")
-                .append("of the leg** in hundreds of the 400 measured frames, which is the ")
-                .append("\"through to behind the legs\" the report names.\n\n")
-                .append("### (b) the shipped capsules are too thin and too short to be the surface ")
-                .append("the cloth should rest on\n\n")
-                .append("The thigh tube is **0.223 blocks long and 0.116 blocks in radius** against a ")
-                .append("thigh whose own drawn geometry spans **0.636 blocks** and reaches **0.119 ")
-                .append("blocks** from its axis; the shin tube spans 0.188 against drawn geometry of ")
-                .append("0.850 blocks reaching 0.208. The shape rule takes the 85th percentile of the ")
-                .append("perpendicular distances and pulls the cap centres in by the radius, so the ")
-                .append("volume sits **inside the limb by construction** and covers the upper ")
-                .append("two-thirds of the thigh at best. Feeding the rule the leg's own drawn ")
-                .append("geometry returns the same numbers - that is the rule, not a bug - which is why ")
-                .append("the experiment below grows the tube by a factor instead of rebuilding it from ")
-                .append("the mesh.\n\n")
-                .append("### (c) the collision path's tested point is wrong\n\n")
-                .append("Measured with the volumes placed every frame, the response **does** fire: ")
-                .append("the capsule's deepest penetration into the cloth is **")
-                .append(fmt(run.worstWire)).append(" blocks** in the run, **")
-                .append(fmt(fall.worstWire)).append("** in the fall (the same numbers come out of ")
-                .append("the other placement, to within 0.001 blocks), and the response moves a ")
-                .append("piece by up to **").append(fmt(run.worstTurn)).append(" blocks**. The ")
-                .append("previous round's \"not one skirt vertex enters a leg capsule in a single ")
-                .append("frame\" was **not** a measurement: its capsule loop was guarded by ")
-                .append("`rig.jointSegment(joint) >= 0`, and no simulated piece sits on a leg joint - ")
-                .append("this model's 59 simulated pieces are all on Torso, Chest and Head - so the ")
-                .append("guard was false for every limb volume and the loop body never ran. `0.000` ")
-                .append("was the absence of a comparison, not the absence of contact. The production ")
-                .append("frame path **does** call `update` every frame, and with both placements ")
-                .append("running the two agree, so the number above is the one the frames carry.\n\n")
-                .append("### (d) nothing the collision layer can do, because the cloth is already ")
-                .append("touching\n\n")
-                .append("This is what the experiment shows. Growing the four limb capsules - keeping ")
-                .append("their shipped centre and axis, growing radius and span together - changes the ")
-                .append("measurement not at all:\n\n")
-                .append("| collider | closest pair | depth | capsule penetration | response | pieces ")
-                .append("touched |\n|---|---|---|---|---|---|\n")
-                .append("| shipped | ").append(fmt(fall.worstSkin)).append(" | ")
-                .append(fmt(fall.worstSkinDepth)).append(" | ").append(fmt(fall.worstWire))
-                .append(" | ").append(fmt(fall.worstTurn)).append(" | ")
-                .append(touched(fall)).append(" |\n");
-        for (Map.Entry<String, Run> grownEntry : sized.entrySet()) {
-            Run grown = grownEntry.getValue();
-            out.append("| grown ").append(grownEntry.getKey()).append(" | ")
-                    .append(fmt(grown.worstSkin))
-                    .append(" | ").append(fmt(grown.worstSkinDepth)).append(" | ")
-                    .append(fmt(grown.worstWire)).append(" | ").append(fmt(grown.worstTurn))
-                    .append(" | ").append(touched(grown)).append(" |\n");
-        }
-        out.append("\nA skirt panel is a surface the leg passes **beside**, and the rest place the ")
-                .append("solver tests is the part that is inside the volume the leg is sweeping ")
-                .append("through - the production rule skips exactly that case, because pushing a ")
-                .append("piece out of a volume it starts inside is ejection rather than collision. So ")
-                .append("a collision volume can only ever act on a piece it does not already contain, ")
-                .append("and this model's cloth starts ")
-                .append("0.10 blocks from the limb. **The mechanism is (a), with (b) as the reason the ")
-                .append("existing response cannot help and (d) as the reason a bigger one cannot ")
-                .append("either.**\n\n")
-                .append("### Which joint each offending panel is bound to\n\n")
+        out.append("## Panel bindings from the converted model\n\n")
                 .append("| panel | joint | parent piece |\n|---|---|---|\n");
         for (YsmLegSkirtCollisionProbeTest.Segment segment : rig.segments) {
             if (!isPanel(segment.name)) {

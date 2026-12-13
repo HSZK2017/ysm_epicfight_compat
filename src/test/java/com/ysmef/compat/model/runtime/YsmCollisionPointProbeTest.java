@@ -25,6 +25,7 @@ import java.nio.file.Path;
 import java.nio.file.Paths;
 import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.BitSet;
 import java.util.Comparator;
 import java.util.HashMap;
 import java.util.LinkedHashMap;
@@ -41,33 +42,10 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.junit.jupiter.api.Assumptions.assumeTrue;
 
 /**
- * The point the secondary-motion solver tests a piece against, set beside the point the piece is
- * <b>drawn</b> at - and what moving the first onto the second does to every model in the corpus.
- *
- * <h2>The invariant</h2>
- *
- * <p>The mesh draws a part as {@code pose[joint] x toOrigin[joint] x delta x vertex}, the delta being
- * the one the simulation wrote ({@code YsmMeshSecondaryMotion#simulate}: the piece's own swing
- * composed under its parent's, all the way up). The solver's collision test asks about
- * {@code pivot + direction*lever} in the model's frame, where {@code direction} is its own integrated
- * answer and the pivot is {@code deformation x bindPivot}. The piece's own swing is therefore already
- * in the tested point; the only transform it lacks is the <b>ancestors'</b> delta. What this probe
- * measures is:
- *
- * <pre>
- *   tested point, rotated by the parent's delta  ==  drawn centre of mass
- *   tested point, unrotated (today)              ==  the drawn centre minus the ancestors' share
- * </pre>
- *
- * <h2>How the "before" arm is produced</h2>
- *
- * <p>Not with a copy of the old code. Production reaches the fix through one value: for a piece with a
- * parent it wraps the collider set, and for a piece with none it hands the solver the colliders it was
- * given. Each state is therefore run <b>twice through the production frame loop</b> - once with the
- * real {@link YsmBodyColliders} (the shipped path, parent delta folded in) and once with a wrapper
- * that forwards every call to the same {@code YsmBodyColliders} and changes nothing (bit for bit the
- * branch production takes for a piece with no parent). Nothing is reimplemented and nothing is
- * stubbed: the two arms differ only in which {@code Colliders} production is handed.
+ * Compare collision queries and published centres at their respective instants. Both arms
+ * use the production pose, contact hinge and parent transform. The control ("before") never
+ * responds. The body ("after") can change position or only angular velocity after the query.
+ * Two independent replays of the body arm must agree with each other.
  */
 @Tag("probe")
 class YsmCollisionPointProbeTest {
@@ -146,7 +124,7 @@ class YsmCollisionPointProbeTest {
         try {
         StringBuilder report = new StringBuilder();
         report.append("# The collision test point, moved onto the point the piece is drawn at\n\n")
-                .append("**Probe revision R8** (instrument: one `frame`-tagged question record per piece ")
+                .append("**Probe revision R8** (instrument: last `frame`-tagged question per active piece ")
                 .append("per pass, read at the moment it is answered; probe-side delta composition ")
                 .append("`parent x own`, as production builds it; **the drawn point is ")
                 .append("`deformation x delta x vertex`** - the mesh's own order, pinned by the ")
@@ -158,8 +136,8 @@ class YsmCollisionPointProbeTest {
                 .append(" simulated pieces. Both arms are the production frame loop ")
                 .append("(`YsmMeshSecondaryMotion.simulate`), ").append(frames)
                 .append(" frames of ").append(fmt(DT)).append(" s, the first ").append(warmup)
-                .append(" skipped. **before** = production handed an identity collider wrapper; ")
-                .append("**after** = production's own parent-frame wrapper. See the class comment.")
+                .append(" warmup frames. **before** = no collision response. ")
+                .append("**after** = real body. The gap includes any displacement due to the response.")
                 .append(System.getenv(SHORT_PROBE) == null ? ""
                         : "\n\n> **SHORT RUN** (`" + SHORT_PROBE + "` set): the frame counts above are "
                                 + "reduced, so the gap and drift columns are a geometry check and not "
@@ -194,19 +172,9 @@ class YsmCollisionPointProbeTest {
         assertTrue(sprint.smallestOffset <= 0.05F,
                 "a control piece must exist: the smallest |anchor - pivot| on this model is "
                         + fmt(sprint.smallestOffset) + " blocks (`" + sprint.smallestOffsetPiece + "`)");
-        // ------------------------------------------------------------------
-        // What the two arms are, and what the assertion is.
-        //
-        // `before` is production handed a pass-through wrapper: every call forwarded to the real
-        // `YsmBodyColliders` and nothing changed, which is bit for bit the branch production took for
-        // every piece before the ancestors' frame existed. That arm is not a re-implementation of the
-        // old code - it IS the old behaviour, reached through the same `simulate` - so the "before"
-        // column is a measurement of the shipped defect and not a model of it.
-        //
-        // `after` is production handed the real collider set, which is what the frame path does.
-        // The claim is that the point a volume is asked about is then the point the piece is drawn at.
-        // ------------------------------------------------------------------
-        System.out.println("YSCOLLISION-POINT EF run/sprint: worst tested-vs-drawn gap before="
+        // Both arms use the current coordinate pipeline. The before arm rejects collision
+        // responses; the after arm applies real body contact. They are not historical binaries.
+        System.out.println("YSCOLLISION-POINT EF run/sprint: raw query-to-post-response gap before="
                 + fmt(sprint.worstBefore) + " (`" + sprint.worstBeforePiece + "`) after="
                 + fmt(sprint.worstAfter) + " (`" + sprint.worstAfterPiece + "`)"
                 + "; control piece `" + sprint.smallestOffsetPiece
@@ -226,22 +194,22 @@ class YsmCollisionPointProbeTest {
                 "the frame path must be deterministic: the same arm run twice on the same pose must "
                         + "draw every piece in the same place, and `" + sprint.worstReplayPiece
                         + "` moved " + fmt(sprint.worstReplayDrift) + " blocks");
-        assertTrue(sprint.worstBefore > 0.05F,
-                "the defect must be visible before the fix: worst tested-vs-drawn gap "
+        // This arm rejects collision responses; it does not run an older coordinate pipeline.
+        // Its queries must therefore agree with its rendered geometry too. The independent
+        // offset-hinge/scaled-parent test supplies the failing legacy-coordinate control.
+        assertTrue(sprint.worstBefore <= 1.0E-3F,
+                "no-contact queries must agree with the drawn centre: "
                         + fmt(sprint.worstBefore) + " blocks on `" + sprint.worstBeforePiece + "`");
-        // TEMPORARY, for the baseline run only: production is at HEAD for this measurement, so the
-        // "after" arm is today's behaviour and the assertion below is the one the fix must make pass.
-        if (System.getenv("YSMEF_ROUND2_BASELINE") == null) {
-            assertTrue(sprint.worstAfter <= 1.0E-3F,
-                    "after the fix the point a volume is asked about must BE the drawn centre of mass: "
-                            + "worst " + fmt(sprint.worstAfter) + " blocks on `"
-                            + sprint.worstAfterPiece + "` (was " + fmt(sprint.worstBefore) + " on `"
-                            + sprint.worstBeforePiece + "`)");
-        }
+        // A collision response intentionally moves the last queried point. Its pre-response
+        // geometry and the final published geometry are independently checked in assertInstrument
+        // on BOTH arms, every measured frame. The raw after gap remains a reported diagnostic.
+        assertTrue(sprint.instrumentChecks == 2 * (frames - warmup),
+                "both arms must run the query and final-draw geometry checks on every measured frame");
         // The red line: a piece whose collision was untouched on either arm must be drawn in the same
         // place. The frame is applied to the collision question only, so this must be zero.
+        assertTrue(sprint.independentSamples > 0, "sprint must have independent controls");
         assertTrue(sprint.worstUntouchedDrift <= 1.0E-4F,
-                "a piece neither arm's collision touched must be drawn in the same place on both: "
+                "a piece outside the contact-dependent component must be drawn in the same place on both: "
                         + "worst drift " + fmt(sprint.worstUntouchedDrift) + " blocks on `"
                         + sprint.worstUntouchedPiece + "`");
         } finally {
@@ -373,7 +341,8 @@ class YsmCollisionPointProbeTest {
                     volume.place(lastAsked, 0.12F);
                 }
                 YsmMeshSecondaryMotion.simulate(state, pose, DT, velocity, NO_TURN, counting);
-                if (counting.sawPoint()) {
+                if (!armedRun && frame == 60) {
+                    assertTrue(counting.sawPoint(), "the control must supply a real stimulus");
                     // Read back through the same interface the solver uses, without changing it: in
                     // the far run this is where the point IS, and in the armed run it is where the
                     // sphere was put.
@@ -391,7 +360,8 @@ class YsmCollisionPointProbeTest {
             if (armedRun) {
                 onResolves[0] = volume.resolves;
                 onContacts[0] = volume.contacts;
-                place[0] = point(lastAsked);
+                assertEquals(lastAsked, volume.centre, "the armed run must use the far run sample");
+                place[0] = point(volume.centre);
             } else {
                 farResolves[0] = volume.resolves;
                 farContacts[0] = volume.contacts;
@@ -409,6 +379,36 @@ class YsmCollisionPointProbeTest {
                 + "still ask it");
         assertTrue(onContacts[0] > 0.0F, "the forced volume must fire: contact count "
                 + (int) onContacts[0] + " over 240 frames, sphere at " + place[0]);
+    }
+
+    @Test
+    void recorderSeparatesSkippedVolumesFromMissesAndRealHitsAcrossFrames() {
+        YsmDynamicBoneSolver.enableProbeForTests();
+        var solver = YsmDynamicBoneSolver.INSTANCE;
+        var volume = new ControlVolume();
+        var recording = new RecordingColliders(volume, new Arm(), false);
+        var origin = new Vector3f();
+        var down = new Vector3f(0, -1, 0);
+        // Same piece in three successive passes. The first volume contains the pivot, the
+        // second is far away, and the last clips the tip from the side.
+        Vector3f[] centres = {origin, new Vector3f(0, 100, 0), new Vector3f(0.04F, -1, 0)};
+        var state = new YsmDynamicBoneSolver.SegmentState();
+        // The production solver initializes from the pose without consulting any volume.
+        solver.update(state, 0, 0, 0, down, origin, down, 1,
+                1, 0.8F, 1, 1, origin, recording, 0.01F, null, DT, new Quaternionf());
+        assertTrue(recording.visited.isEmpty(), "initialization should not report a volume visit");
+        for (int frame = 0; frame < centres.length; frame++) {
+            recording.beginFrame();
+            YsmDynamicBoneSolver.advanceProbeFrame();
+            solver.setProbeSegment(7);
+            volume.place(centres[frame], 0.1F);
+            solver.update(state, 0, 0, 0, down, origin, down, 1,
+                    1, 0.8F, 1, 1, origin, recording, 0.01F, null, DT, new Quaternionf());
+            assertTrue(recording.visited.get(7), "missing solver call on pass " + frame);
+            assertEquals(frame == 0, recording.fullySkipped(7), "skipped on pass " + frame);
+            assertEquals(frame == 2, recording.hits.get(7), "hit on pass " + frame);
+            assertTrue(!recording.fullySkipped(6) && !recording.hits.get(6), "wrong segment");
+        }
     }
 
     /** A recorder that keeps its own last-asked point, for the control above. */
@@ -452,10 +452,8 @@ class YsmCollisionPointProbeTest {
      *
      * <p>{@code count()} is 1 so the solver really enters the collision step and really asks the
      * questions - the arm has to exercise the same path, or the two arms would differ in whether the
-     * collision code ran rather than in which frame it asked about. {@code skipFor} returns false and
-     * {@code resolve} returns false, so no volume is skipped and no point is ever moved: this is the
-     * behaviour of production before the ancestors' frame existed, where the point asked about was the
-     * solver's own {@code pivot + direction * lever} and nothing carried it.
+     * collision code ran. The control sees the same coordinates as the real body would,
+     * but never skips or displaces the point.
      */
     private static final class RejectingColliders implements YsmDynamicBoneSolver.Colliders {
         @Override
@@ -511,7 +509,7 @@ class YsmCollisionPointProbeTest {
 
     /** The same assertion as {@link #assertEqualsZero(float, String, StateRun)}, for a bare value. */
     private static void assertZero(float value, String what) {
-        assertTrue(value <= 1.0E-4F, what + " must be exact; measured " + fmt(value));
+        assertTrue(value <= 1.0E-4F, () -> what + " must be exact; measured " + value);
     }
 
     private static void assertEqualsZero(float value, String what, StateRun run) {
@@ -900,6 +898,7 @@ class YsmCollisionPointProbeTest {
                                          YsmMeshSecondaryMotion.PoseSource pose,
                                          Map<Integer, QuestionView> asked, int frame, String arm) {
         int checked = 0;
+        int inactive = 0;
         for (YsmLegSkirtCollisionProbeTest.Segment piece : rig.segments) {
             QuestionView question = asked.get(piece.index);
             if (question == null) {
@@ -907,31 +906,56 @@ class YsmCollisionPointProbeTest {
                 assertTrue(last < frame, "`" + piece.name + "` has no question on frame " + frame
                         + " but the frame path recorded one for it on frame " + last + " (" + arm
                         + "): the record the measurement reads is not this frame's");
+                assertTrue(!state.integrated[piece.index],
+                        "an integrated piece must leave a query record: " + rig.modelId + "/" + piece.name);
+                // Verify the geometry and fixed-pose fallback; unexplained missing queries fail.
+                OpenMatrix4f d = rig.deformationFor(pose, piece.joint);
+                Vector3f lever = new Vector3f(piece.bindPivot).add(piece.bindRest).sub(piece.bindAnchor);
+                YsmMeshSecondaryMotion.transformDirection(d, lever, lever);
+                assertTrue(lever.lengthSquared() < 1.0E-8F,
+                        "missing query without a proven degenerate lever: " + rig.modelId + "/" + piece.name
+                                + ", posed offset=" + lever);
+                assertTrue(state.jomlDeltas[piece.index].equals(new Matrix4f(), 1.0E-6F),
+                        "a zero-lever piece must publish the fixed-pose fallback");
+                if (inactivePieces.add(rig.modelId + "/" + piece.name)) {
+                    System.out.println("YSCOLLISION-INACTIVE zero contact-to-centre lever: "
+                            + rig.modelId + "/" + piece.name + "; fixed-pose fallback verified");
+                }
+                inactive++;
                 continue;
             }
             checked++;
             assertEquals(frame, question.frame(), "`" + piece.name + "` was asked about on another pass ("
                     + arm + ")");
-            assertZero(question.askedSphereError(), "the sphere invariant of `" + piece.name
+            assertTrue(question.askedSphereError() <= 1.0E-4F, () -> "the sphere invariant of `" + piece.name
                     + "`'s asked point (asked " + point(question.askedModelPoint()) + " pivot "
                     + point(question.modelPivot()) + " direction " + point(question.askedDirection())
                     + " lever " + fmt(question.lever()) + ", " + arm + ")");
-            assertZero(question.carriedSphereError(), "the sphere invariant of `" + piece.name
+            assertTrue(question.carriedSphereError() <= 1.0E-4F, () -> "the sphere invariant of `" + piece.name
                     + "`'s point in the volumes' frame (asked " + point(question.askedPoint())
                     + " carried pivot " + point(question.carried() ? question.transformedPivot()
                     : question.modelPivot()) + ", " + arm + ")");
-            assertZero(question.anchorSphereError(), "the sphere invariant of `" + piece.name
+            assertTrue(question.anchorSphereError() <= 1.0E-4F, () -> "the sphere invariant of `" + piece.name
                     + "`'s anchor point (" + arm + ")");
             assertEquals(question.lever(), question.askedRadius(), 1.0E-4F,
                     "`" + piece.name + "` was asked about a point that is not `lever` from its pivot ("
                             + arm + ")");
-            assertEquals(question.lever(), question.carriedRadius(), 1.0E-4F,
+            float carriedLever = question.carried()
+                    ? question.ancestorFrame().transformDirection(
+                            new Vector3f(question.askedDirection()).mul(question.lever())).length()
+                    : question.lever();
+            assertEquals(carriedLever, question.carriedRadius(), 1.0E-4F,
                     "the volumes were handed a point that is not `lever` from the pivot they were "
                             + "handed, on `" + piece.name + "` (" + arm + ")");
             assertEquals(1.0F, question.askedDirection().length(), 1.0E-4F,
                     "the direction `" + piece.name + "` was asked about is not a unit vector (" + arm + ")");
             OpenMatrix4f deformation = rig.deformationFor(pose, piece.joint);
-            Vector3f pivotModel = YsmMeshSecondaryMotion.transformPoint(deformation, piece.bindPivot,
+            assertQueryAndDrawGeometry(rig, state, piece, deformation, question, arm);
+            if ("before".equals(arm)) {
+                assertZero(rig.drawnCentre(piece, deformation, state).distance(question.askedPoint()),
+                        "no-contact final draw against the actual query on " + piece.name);
+            }
+            Vector3f pivotModel = YsmMeshSecondaryMotion.transformPoint(deformation, piece.bindAnchor,
                     new Vector3f());
             assertZero(pivotModel.distance(question.modelPivot()), "`" + piece.name + "`'s recorded "
                     + "model pivot against the probe's own build of the same frame's deformation ("
@@ -963,9 +987,15 @@ class YsmCollisionPointProbeTest {
                 YsmMeshSecondaryMotion.transformPoint(deformation,
                         published.transformPosition(anchorProbe), anchorProbe);
                 float anchorDrift = drawnAnchor.distance(anchorProbe);
-                assertTrue(anchorDrift <= 1.0E-5F, "the mesh's delta is applied in BIND space, so on a "
+                assertTrue(anchorDrift <= 1.0E-5F, () -> "the mesh's delta is applied in BIND space, so on a "
                         + "ROOT piece the drawn anchor is exactly `D(bindAnchor)`; `" + piece.name
-                        + "` drifts " + fmt(anchorDrift) + " blocks under the other order (" + arm + ")");
+                        + "` drifts " + fmt(anchorDrift) + " blocks (" + arm + ")"
+                        + "; actualParent=" + state.parts.segments()[piece.index].parent()
+                        + "; actualAnchor=" + state.parts.segments()[piece.index].bindAnchor()
+                        + "; expectedAnchor=" + piece.bindAnchor + "; queryPivot=" + question.modelPivot()
+                        + "; finalPivot=" + state.pivots[piece.index]
+                        + "; D=" + deformation + "; delta=" + published
+                        + "; stateD=" + state.deformations[piece.index]);
                 // (2) the drawn RADIUS the solver is missing. The drawn offset from the pivot is
                 //     `D(delta(bindPivot + bindRest)) - D(delta(bindPivot))`, and because the same
                 //     linear map produces both points the offset is that map applied to the
@@ -991,11 +1021,14 @@ class YsmCollisionPointProbeTest {
                 float drawnOffset = drawnPivot.distance(centreProbe);
                 float drawnRadius = offsetDirection.length();
                 float radiusDrift = Math.abs(drawnOffset - drawnRadius);
-                assertTrue(radiusDrift <= 1.0E-4F, "the drawn pivot-to-centre offset must be the same "
+                assertTrue(radiusDrift <= 1.0E-4F, () -> "the drawn pivot-to-centre offset must be the same "
                         + "map applied to both ends, read through the mesh's own reader: `"
                         + piece.name + "` is " + fmt(drawnOffset) + " against " + fmt(drawnRadius)
                         + ", drift " + fmt(radiusDrift) + " (" + arm + ")");
-                trace("YSMCOLLISION-ORDER-PROOF `" + piece.name + "` arm=" + arm
+                // Check every frame above; print one example per piece/pass family instead of
+                // retaining millions of identical proof lines during a full corpus sweep.
+                if (!orderProofs.containsKey(arm + "/" + piece.name)) {
+                    trace("YSMCOLLISION-ORDER-PROOF `" + piece.name + "` arm=" + arm
                         + " root=" + (piece.parent < 0)
                         + " bindAnchor=" + point(piece.bindAnchor)
                         + " bindPivot=" + point(piece.bindPivot)
@@ -1010,6 +1043,7 @@ class YsmCollisionPointProbeTest {
                         + " deltaOffset=" + point(deltaOffset)
                         + " drawScale=" + colon(drawnRadius
                                 / Math.max(1.0E-6F, piece.bindRest.length())));
+                }
                 // Kept as well as printed, so the diagnostic TABLE can carry it: Gradle on this machine
                 // swallows a test's stdout, and the one thing a reader must be able to check for
                 // themselves - whether the drawn point is the mesh's own transform - cannot live only
@@ -1018,8 +1052,51 @@ class YsmCollisionPointProbeTest {
                         anchorDrift, radiusDrift, drawnRadius, piece.bindRest.length()});
             }
         }
-        assertEquals(rig.segments.size(), checked,
-                "every piece must carry a question on the frame just simulated (" + arm + ")");
+        assertEquals(rig.segments.size(), checked + inactive,
+                () -> "every piece must carry a question on the frame just simulated (" + arm + ") on "
+                        + rig.modelId + "; missing=" + rig.segments.stream()
+                        .filter(piece -> !asked.containsKey(piece.index))
+                        .map(piece -> piece.name + ": integrated=" + state.integrated[piece.index]
+                                + ", rest=" + state.restDirections[piece.index]
+                                + ", bindAnchor=" + piece.bindAnchor
+                                + ", bindCentre=" + new Vector3f(piece.bindPivot).add(piece.bindRest))
+                        .toList());
+    }
+
+    /**
+     * Independently place the mesh centre at the queried direction, then at the final direction.
+     * Collision's response separates these two instants. Neither oracle uses the recorded lever or
+     * query pivot, and the final oracle reads the actual published mesh matrix.
+     */
+    private static void assertQueryAndDrawGeometry(YsmLegSkirtCollisionProbeTest.Rig rig,
+            YsmMeshSecondaryMotion.State state, YsmLegSkirtCollisionProbeTest.Segment piece,
+            OpenMatrix4f deformation, QuestionView question, String arm) {
+        Vector3f anchor = YsmMeshSecondaryMotion.transformPoint(deformation, piece.bindAnchor, new Vector3f());
+        Vector3f offset = new Vector3f(piece.bindPivot).add(piece.bindRest).sub(piece.bindAnchor);
+        YsmMeshSecondaryMotion.transformDirection(deformation, offset, offset);
+        Vector3f rest = new Vector3f(offset).normalize();
+        Quaternionf queriedSwing = new Quaternionf();
+        Quaternionf finalSwing = new Quaternionf();
+        YsmDynamicBoneSolver.rotationFromTo(queriedSwing, rest, question.askedDirection());
+        YsmDynamicBoneSolver.rotationFromTo(finalSwing, rest, state.states[piece.index].direction);
+        Vector3f queriedGeometry = new Vector3f(offset).rotate(queriedSwing).add(anchor);
+        Vector3f finalGeometry = new Vector3f(offset).rotate(finalSwing).add(anchor);
+        if (piece.parent >= 0) {
+            // The mesh multiplies parent deltas in bind space. Carry that map through D to
+            // place the same geometry in posed space, using the mesh's xyz position convention.
+            Matrix4f d = new Matrix4f().set(deformation.m00, deformation.m01, deformation.m02, 0,
+                    deformation.m10, deformation.m11, deformation.m12, 0,
+                    deformation.m20, deformation.m21, deformation.m22, 0,
+                    deformation.m30, deformation.m31, deformation.m32, 1);
+            Matrix4f carry = new Matrix4f(d).mul(rig.publishedDelta(state, piece.parent))
+                    .mul(new Matrix4f(d).invert());
+            carry.transformPosition(queriedGeometry);
+            carry.transformPosition(finalGeometry);
+        }
+        assertZero(queriedGeometry.distance(question.askedPoint()),
+                "actual collision query against independently posed mesh geometry on " + piece.name + " (" + arm + ")");
+        assertZero(finalGeometry.distance(rig.drawnCentre(piece, deformation, state)),
+                "final physical direction against the published mesh geometry on " + piece.name + " (" + arm + ")");
     }
 
     /** The root-piece order proof for one row of the table, or a placeholder for a chained piece. */
@@ -1661,7 +1738,11 @@ class YsmCollisionPointProbeTest {
         /** Pieces whose granted swing differs between the arms at any frame. */
         final Set<String> swingChanged = new LinkedHashSet<>();
         float worstSwingDelta;
-        /** The largest drawn move of a piece whose contact was zero on both arms. */
+        // A hit can change angular velocity without changing the instantaneous direction.
+        final BitSet influenced = new BitSet();
+        long independentSamples;
+        int untouchedFrame;
+        /** Maximum over every measured frame, outside the graph of all hits so far. */
         float worstUntouchedDrift;
         String worstUntouchedPiece;
         /**
@@ -1713,6 +1794,9 @@ class YsmCollisionPointProbeTest {
         // A new run starts with an empty record: the questions of the previous drive must not be
         // readable as this one's. The frame path tags every question with its pass, so a stale record
         // would also be caught by the instrument's own assertion - this just keeps the two honest.
+        // Detailed samples belong to one model/drive; aggregate results are retained by StateRun.
+        DIAGNOSTIC_LINES.clear();
+        orderProofs.clear();
         YsmDynamicBoneSolver.enableProbeForTests();
         YsmPhysicsParts.Model parts = rig.model();
         YsmBodyColliders body = rig.colliders();
@@ -1752,17 +1836,7 @@ class YsmCollisionPointProbeTest {
                 out.smallestOffsetPiece = piece.name;
             }
         }
-        // The two arms. The before arm wraps the colliders in a pass-through, which is bit for bit the
-        // branch production takes for a piece with no parent; the after arm hands production the real
-        // set. Both are wrapped by the recorder, so the point a volume was asked about is read from
-        // what ran rather than re-derived.
-        //
-        // `before` is a DO-NOTHING delegate and not the real set with a flag: the whole point of the
-        // arm is to be the behaviour production had before the ancestors' frame existed, and a wrapper
-        // that forwards to the real colliders while claiming to be inert would silently measure the
-        // fixed code twice. The rejection stub is null for every question, which is what "there is
-        // nothing to collide with" means to the solver and is the branch it takes for a piece whose
-        // model has no usable body geometry.
+        // The rejecting volume keeps the control queries live without applying a response.
         RecordingColliders beforeColliders =
                 new RecordingColliders(new RejectingColliders(), out.before, true);
         RecordingColliders afterColliders = new RecordingColliders(body, out.after, false);
@@ -1851,13 +1925,11 @@ class YsmCollisionPointProbeTest {
 
         for (int frame = 0; frame < frames; frame++) {
             pose.at(frame * DT);
-            if (frame == 0) {
-                OpenMatrix4f[] poseMatrices = new OpenMatrix4f[JointTable.COUNT];
-                for (int joint = 0; joint < poseMatrices.length; joint++) {
-                    poseMatrices[joint] = pose.poseOf(joint);
-                }
-                body.update(rig.armature(), poseMatrices);
+            OpenMatrix4f[] poseMatrices = new OpenMatrix4f[JointTable.COUNT];
+            for (int joint = 0; joint < poseMatrices.length; joint++) {
+                poseMatrices[joint] = pose.poseOf(joint);
             }
+            body.update(rig.armature(), poseMatrices);
             // The production frame loop, exactly as the frame path calls it. The recorder wraps the
             // colliders on both arms, so the point a volume was asked about is read from what ran.
             beforeColliders.beginFrame();
@@ -1876,6 +1948,13 @@ class YsmCollisionPointProbeTest {
             // runs, and the question they are read from is tagged with the pass it belongs to. A point
             // that is not this frame's cannot be mistaken for one: see assertInstrument.
             YsmMeshSecondaryMotion.simulate(beforeState, pose, DT, velocity, NO_TURN, beforeColliders);
+            int beforeFrame = YsmDynamicBoneSolver.probeFrame();
+            Map<Integer, QuestionView> beforeQuestions = questionsOfPass(beforeFrame);
+            if (frame >= warmup) {
+                assertInstrument(rig, beforeState, pose, beforeQuestions, beforeFrame, "before");
+                out.instrumentChecks++;
+                out.recordedQuestions = Math.max(out.recordedQuestions, beforeQuestions.size());
+            }
             // ------------------------------------------------------------------
             // THE BARE PAIR: two states advanced in lockstep from frame 0, handed the REAL collider
             // object itself rather than a recording wrapper around it, with nothing between their two
@@ -1906,15 +1985,12 @@ class YsmCollisionPointProbeTest {
                     out.bareFirstPiece = rig.segments.get(index).name;
                 }
             }
-            int beforeFrame = YsmDynamicBoneSolver.probeFrame();
-            Map<Integer, QuestionView> beforeQuestions = questionsOfPass(beforeFrame);
-            if (frame >= warmup) {
-                assertInstrument(rig, beforeState, pose, beforeQuestions, beforeFrame, "before");
-                out.instrumentChecks++;
-                out.recordedQuestions = Math.max(out.recordedQuestions, beforeQuestions.size());
-            }
             YsmMeshSecondaryMotion.simulate(afterState, pose, DT, velocity, NO_TURN, afterColliders);
             int afterFrame = YsmDynamicBoneSolver.probeFrame();
+            // A contact during warmup can affect the trajectory many frames later.
+            out.influenced.or(beforeColliders.hits);
+            out.influenced.or(afterColliders.hits);
+            extendContactDependencies(out.influenced, afterState);
             Map<Integer, QuestionView> afterQuestions = questionsOfPass(afterFrame);
             if (frame >= warmup) {
                 assertInstrument(rig, afterState, pose, afterQuestions, afterFrame, "after");
@@ -2168,6 +2244,16 @@ class YsmCollisionPointProbeTest {
                         rig.publishedDelta(beforeState, index), drawnBefore, beforeQuestions);
                 afterColliders.endPiece(afterState, index, piece, deformation,
                         rig.publishedDelta(afterState, index), drawnAfter, afterQuestions);
+                if (!out.influenced.get(index)) {
+                    float drift = drawnBefore.get(piece.name).distance(drawnAfter.get(piece.name));
+                    assertTrue(Float.isFinite(drift), "non-finite position on " + piece.name);
+                    out.independentSamples++;
+                    if (drift > out.worstUntouchedDrift) {
+                        out.worstUntouchedDrift = drift;
+                        out.worstUntouchedPiece = piece.name;
+                        out.untouchedFrame = frame;
+                    }
+                }
                 out.before.lastDrawn.put(piece.name, drawnBefore.get(piece.name));
                 out.after.lastDrawn.put(piece.name, drawnAfter.get(piece.name));
                 out.replay.lastDrawn.put(piece.name, drawnReplay.get(piece.name));
@@ -2207,6 +2293,13 @@ class YsmCollisionPointProbeTest {
         out.before.frames = frames - warmup;
         out.after.frames = frames - warmup;
         finish(out, rig);
+        assertEquals(2 * (frames - warmup), out.instrumentChecks, "missing checks on " + rig.modelId);
+        assertTrue(out.worstReplayDrift <= 1.0E-6F && out.worstReplay2Drift <= 1.0E-6F,
+                () -> "nondeterministic replay on " + rig.modelId + ": " + out.worstReplayDrift
+                        + " / " + out.worstReplay2Drift);
+        assertTrue(out.worstUntouchedDrift <= 1.0E-4F,
+                () -> "drift outside contact graph on " + rig.modelId + "/" + out.worstUntouchedPiece
+                        + " frame " + out.untouchedFrame + ": " + out.worstUntouchedDrift);
         return out;
     }
 
@@ -2505,37 +2598,14 @@ class YsmCollisionPointProbeTest {
         }
     }
 
-    /**
-     * The two arms, and the one wrapper both of them run behind.
-     *
-     * <p><b>before</b> hands production a pass-through wrapper: every call forwarded to the real
-     * {@link YsmBodyColliders} and nothing changed, which is bit for bit the branch production takes
-     * for a piece with no parent. <b>after</b> hands it the real collider set, so production builds its
-     * own {@code CarriedColliders} around it.
-     *
-     * <p>Both arms are recorded by the same wrapper, and that is the point: rather than deriving where
-     * the solver's tested point ends up, the recorder reads the <b>exact point the volume was asked
-     * about</b> - whatever frame production decided to ask in - and the gap is that point's distance
-     * from the drawn centre of mass. A metric that re-derives the point can be wrong about the frame;
-     * this one cannot, and it is applied identically to both arms.
-     */
+    /** Record actual collider calls across all iterations, including post-coupling queries. */
     private static final class RecordingColliders implements YsmDynamicBoneSolver.Colliders {
         private final YsmDynamicBoneSolver.Colliders delegate;
         private final Arm arm;
         private final boolean passThrough;
-        /**
-         * This frame's points, keyed by the segment's own NAME.
-         *
-         * <p>By name and not by joint, which is the mistake this recorder made first: several segments
-         * of this model resolve for different bones that share one Epic Fight joint, so a joint key
-         * hands every one of them the same entry and the whole table reads as one piece's point
-         * repeated. Names are unique per segment by construction (`Rig.buildSegments` builds one per
-         * bone).
-         */
-        private final Map<String, Vector3f> askedThisFrame = new LinkedHashMap<>();
-        private String currentName;
-        private int volumes;
-        private int skipped;
+        private final BitSet visited = new BitSet();
+        private final BitSet consulted = new BitSet();
+        private final BitSet hits = new BitSet();
 
         RecordingColliders(YsmDynamicBoneSolver.Colliders delegate, Arm arm, boolean passThrough) {
             this.delegate = delegate;
@@ -2544,15 +2614,23 @@ class YsmCollisionPointProbeTest {
         }
 
         void beginFrame() {
-            askedThisFrame.clear();
-            currentName = null;
+            visited.clear();
+            consulted.clear();
+            hits.clear();
         }
 
-        /** The segment the frame loop is about to resolve; every call below belongs to it. */
-        void startPiece(YsmLegSkirtCollisionProbeTest.Segment piece) {
-            currentName = piece.name;
-            volumes = 0;
-            skipped = 0;
+        private static int activeSegment() {
+            var records = YsmDynamicBoneSolver.PROBE_QUESTIONS;
+            if (records.isEmpty()) throw new AssertionError("volume call without an active query");
+            var latest = records.get(records.size() - 1);
+            if (latest.frame != YsmDynamicBoneSolver.probeFrame()) {
+                throw new AssertionError("volume call attributed to a stale pass");
+            }
+            return latest.index;
+        }
+
+        boolean fullySkipped(int index) {
+            return visited.get(index) && !consulted.get(index);
         }
 
         void endPiece(YsmMeshSecondaryMotion.State state, int index,
@@ -2560,12 +2638,14 @@ class YsmCollisionPointProbeTest {
                       Matrix4f delta, Map<String, Vector3f> drawnCentres,
                       Map<Integer, QuestionView> askedQuestions) {
             String mine = piece.name;
-            if (currentName != null && volumes > 0 && skipped == volumes) {
+            assertEquals(askedQuestions.containsKey(index), visited.get(index),
+                    () -> "recorded query and volume visits disagree on " + mine);
+            if (fullySkipped(index)) {
                 arm.skippedFrames.merge(mine, 1, Integer::sum);
             }
             // The point this arm's own pass was asked about, read from where the frame path built it.
             //
-            // Not from the recorder, and that is the lesson of two rounds: the recorder cannot know
+            // This uses the query record. A recorder keyed by the outer caller cannot know
             // which piece is asking, because `simulate` resolves every segment it is handed and a
             // per-segment loop therefore re-answers all 59 names 59 times. Three separate measurements
             // were lost to that, each producing a plausible table of one point repeated. The frame
@@ -2611,24 +2691,19 @@ class YsmCollisionPointProbeTest {
 
         @Override
         public boolean skipFor(Vector3f pivot, Vector3f restCentre, float swingReach, int index) {
-            volumes++;
+            visited.set(activeSegment());
             arm.skipCalls++;
-            boolean skip = delegate.skipFor(pivot, restCentre, swingReach, index);
-            if (skip) {
-                skipped++;
-            }
-            return skip;
+            return delegate.skipFor(pivot, restCentre, swingReach, index);
         }
 
         @Override
         public boolean resolve(Vector3f centre, Vector3f velocity, float radius, int index) {
-            // Counted only. What the volume was asked about is read from the frame path's own record;
-            // this wrapper's job is to prove the path ran and to count what it did. An earlier revision
-            // also captured `centre` here, which was wrong twice over: it read the point after the
-            // delegate had moved it, and it filed the answer under whichever piece the wrapper last
-            // heard about rather than the one asking.
+            int segment = activeSegment();
             arm.resolveCalls++;
-            return delegate.resolve(centre, velocity, radius, index);
+            consulted.set(segment);
+            boolean hit = delegate.resolve(centre, velocity, radius, index);
+            if (hit) hits.set(segment);
+            return hit;
         }
     }
     /**
@@ -2668,7 +2743,26 @@ class YsmCollisionPointProbeTest {
         return pivot.add(rest.mul(piece.lever));
     }
 
-    /** The cross-arm differences: what the fix changed, and what it must not have. */
+    private static void extendContactDependencies(BitSet influenced, YsmMeshSecondaryMotion.State state) {
+        boolean grew;
+        do {
+            grew = false;
+            for (int i = 0; i < state.states.length; i++) {
+                if (influenced.get(i)) continue;
+                int parent = state.parts.segments()[i].parent();
+                boolean linked = parent >= 0 && influenced.get(parent);
+                for (int k = 0; k < state.knits.count[i]; k++) {
+                    linked |= influenced.get(state.knits.partners[state.knits.start[i] + k]);
+                }
+                if (linked) {
+                    influenced.set(i);
+                    grew = true;
+                }
+            }
+        } while (grew);
+    }
+
+    /** Keep the measured correction arcs separate from the history of actual volume hits. */
     private static void finish(StateRun out, YsmLegSkirtCollisionProbeTest.Rig rig) {
         for (YsmLegSkirtCollisionProbeTest.Segment piece : rig.segments) {
             String name = piece.name;
@@ -2729,18 +2823,6 @@ class YsmCollisionPointProbeTest {
             if (skippedBefore > 0 && skippedAfter == 0) {
                 out.noLongerSkipped.add(name);
             }
-            // The red line: a piece neither arm's collision touched must be drawn in the same place.
-            if (beforeContact <= 0.0F && afterContact <= 0.0F) {
-                Vector3f was = out.before.lastDrawn.get(name);
-                Vector3f now = out.after.lastDrawn.get(name);
-                if (was != null && now != null) {
-                    float drift = was.distance(now);
-                    if (drift > out.worstUntouchedDrift) {
-                        out.worstUntouchedDrift = drift;
-                        out.worstUntouchedPiece = name;
-                    }
-                }
-            }
         }
     }
 
@@ -2779,6 +2861,7 @@ class YsmCollisionPointProbeTest {
      * in the report file rather than only on a swallowed stdout.
      */
     private static final Map<String, float[]> orderProofs = new LinkedHashMap<>();
+    private static final Set<String> inactivePieces = new java.util.HashSet<>();
 
     /** Record one diagnostic line: printed, and kept for {@link #dumpDiagnostics}. */
     private static void trace(String line) {
@@ -2858,7 +2941,7 @@ class YsmCollisionPointProbeTest {
                 .append(one(run.worstSwingDelta)).append(" deg)")
                 .append(list(run.swingChanged)).append(". Pieces with contact: ")
                 .append(run.contactBefore).append(" -> ").append(run.contactAfter)
-                .append(". Largest drawn move of a piece neither arm touched: **")
+                .append(". Largest drawn move outside the contact-dependent component: **")
                 .append(fmt(run.worstUntouchedDrift)).append("** blocks")
                 .append(run.worstUntouchedPiece == null ? ""
                         : " (`" + run.worstUntouchedPiece + "`)")
@@ -3379,7 +3462,7 @@ class YsmCollisionPointProbeTest {
         return Files.isRegularFile(file) ? file : null;
     }
 
-    private static List<Path> corpusFiles() {
+    private static List<Path> corpusFiles() throws IOException {
         String root = System.getenv(CORPUS_ROOT);
         if (root == null || root.isEmpty()) {
             return null;
@@ -3390,8 +3473,6 @@ class YsmCollisionPointProbeTest {
                     .filter(path -> path.getFileName().toString().toLowerCase(Locale.ROOT)
                             .endsWith(".ysm"))
                     .forEach(out::add);
-        } catch (IOException e) {
-            return null;
         }
         out.sort(Comparator.comparing(Path::toString));
         return out;
@@ -3407,18 +3488,19 @@ class YsmCollisionPointProbeTest {
         assumeTrue(files != null, "set " + CORPUS_ROOT + " to sweep the model corpus");
         StringBuilder report = new StringBuilder();
         report.append("# The blast radius of moving the collision test point\n\n")
-                .append("Every parseable package in the corpus, assembled through the production seams ")
+                .append("Every binary package in the corpus, assembled through the production seams ")
                 .append("(`YsmLegSkirtCollisionProbeTest.Rig.fromRawModel`) and driven by the rounds' ")
                 .append("synthetic gait, ").append(CORPUS_FRAMES).append(" frames of ")
                 .append(fmt(DT)).append(" s, the first ").append(CORPUS_WARMUP)
-                .append(" skipped. Both arms run the production frame loop: the identity wrapper ")
-                .append("(today) against production's own parent-frame wrapper (this round).\n\n")
+                .append(" warmup frames. The control has no response. The body arm uses real colliders. ")
+                .append("Contact changed counts nonzero correction arcs. Fully skipped counts pieces ")
+                .append("with at least one measured frame on which every volume was skipped.\n\n")
                 .append("| | models | pieces | chained | contact changed | newly skipped | no longer ")
                 .append("skipped | swing changed | untouched drift (max) |\n")
                 .append("|---|---|---|---|---|---|---|---|---|\n");
 
         int parsed = 0;
-        int failed = 0;
+        int legacy = 0;
         int withPieces = 0;
         int pieces = 0;
         int chained = 0;
@@ -3430,46 +3512,33 @@ class YsmCollisionPointProbeTest {
         String worstUntouchedModel = null;
         float worstGapBefore = 0.0F;
         float worstGapAfter = 0.0F;
-        String worstGapModel = null;
+        String worstBeforeModel = null;
+        String worstAfterModel = null;
+        long independentSamples = 0;
         List<String> changedModels = new ArrayList<>();
         int number = 0;
         for (Path file : files) {
-            YSMGeoModel model;
-            float scaleW;
-            float scaleH;
-            try {
-                YsmBinaryReader.BinaryModel binary = YsmBinaryReader.read(
-                        YsmFileCrypto.decryptYsmFile(Files.readAllBytes(file)));
-                model = YSMGeoModel.fromBinary(binary);
-                scaleW = binary.widthScale;
-                scaleH = binary.heightScale;
-            } catch (Throwable t) {
-                failed++;
+            byte[] raw = Files.readAllBytes(file);
+            int version = YsmFileCrypto.containerVersion(raw);
+            if (version == YsmFileCrypto.CONTAINER_LEGACY_I || version == YsmFileCrypto.CONTAINER_LEGACY_II) {
+                legacy++; // Covered by YsmLegacyContainerCorpusSweepTest.
                 continue;
             }
+            assertEquals(YsmFileCrypto.CONTAINER_BINARY, version, () -> "unknown container: " + file);
+            YsmBinaryReader.BinaryModel binary = YsmBinaryReader.read(YsmFileCrypto.decryptYsmFile(raw));
+            YSMGeoModel model = YSMGeoModel.fromBinary(binary);
+            float scaleW = binary.widthScale;
+            float scaleH = binary.heightScale;
             parsed++;
             String stem = file.getFileName().toString();
-            YsmLegSkirtCollisionProbeTest.Rig rig;
-            try {
-                rig = YsmLegSkirtCollisionProbeTest.fromRawModel(model, scaleW, scaleH, stem);
-            } catch (Throwable t) {
-                failed++;
-                parsed--;
-                continue;
-            }
+            YsmLegSkirtCollisionProbeTest.Rig rig =
+                    YsmLegSkirtCollisionProbeTest.fromRawModel(model, scaleW, scaleH, stem);
             if (rig.segments.isEmpty() || rig.colliders() == null || rig.colliders().count() == 0) {
                 continue;
             }
             withPieces++;
-            StateRun run;
-            try {
-                YsmMeshSecondaryMotion.clear();
-                run = measure(rig, Drive.synthetic("synthetic walk"), CORPUS_FRAMES, CORPUS_WARMUP);
-            } catch (Throwable t) {
-                failed++;
-                withPieces--;
-                continue;
-            }
+            YsmMeshSecondaryMotion.clear();
+            StateRun run = measure(rig, Drive.synthetic("synthetic walk"), CORPUS_FRAMES, CORPUS_WARMUP);
             pieces += run.pieces;
             chained += run.chainedPieces;
             contactChanged += run.contactChanged.size();
@@ -3482,9 +3551,13 @@ class YsmCollisionPointProbeTest {
             }
             if (run.worstBefore > worstGapBefore) {
                 worstGapBefore = run.worstBefore;
-                worstGapModel = stem + "/" + run.worstBeforePiece;
+                worstBeforeModel = stem + "/" + run.worstBeforePiece;
             }
-            worstGapAfter = Math.max(worstGapAfter, run.worstAfter);
+            independentSamples += run.independentSamples;
+            if (run.worstAfter > worstGapAfter) {
+                worstGapAfter = run.worstAfter;
+                worstAfterModel = stem + "/" + run.worstAfterPiece;
+            }
             if (!run.contactChanged.isEmpty() || !run.newlySkipped.isEmpty()
                     || !run.noLongerSkipped.isEmpty() || !run.swingChanged.isEmpty()) {
                 if (changedModels.size() < 80) {
@@ -3504,12 +3577,14 @@ class YsmCollisionPointProbeTest {
                 .append(newlySkipped).append(" | ").append(noLongerSkipped).append(" | ")
                 .append(swingChanged).append(" | ").append(fmt(worstUntouched)).append(" |\n\n")
                 .append("Corpus: ").append(files.size()).append(" packages, ").append(parsed)
-                .append(" parsed and assembled, ").append(failed).append(" unusable. Worst ")
-                .append("tested-vs-drawn gap ").append(fmt(worstGapBefore)).append(" -> ")
-                .append(fmt(worstGapAfter)).append(" blocks (`").append(worstGapModel)
-                .append("`). Largest drawn move of a piece neither arm touched: ")
-                .append(fmt(worstUntouched)).append(" blocks (`").append(worstUntouchedModel)
-                .append("`).\n\n");
+                .append(" binary models parsed and assembled, ").append(legacy)
+                .append(" legacy containers covered separately. Independent piece-frames: ")
+                .append(independentSamples).append(". Max query-to-draw distance without response: ")
+                .append(worstGapBefore).append(" blocks (").append(worstBeforeModel)
+                .append("). With response: ").append(worstGapAfter).append(" blocks (").append(worstAfterModel)
+                .append("). Largest move outside the contact graph: ").append(worstUntouched)
+                .append(" blocks").append(worstUntouchedModel == null ? "" : " (" + worstUntouchedModel + ")")
+                .append(".\n\n");
         if (!changedModels.isEmpty()) {
             report.append("### Models where the arms disagree\n\n")
                     .append("| model | pieces | chained | contact changed | newly skipped | no longer ")
@@ -3524,6 +3599,9 @@ class YsmCollisionPointProbeTest {
         Files.writeString(REPORT, report.toString(), StandardCharsets.UTF_8);
         System.out.println(report);
 
+        assertEquals(files.size(), parsed + legacy);
+        assertTrue(independentSamples > 0, "no independent controls in the entire corpus");
+        assertTrue(contactChanged > 0, "real colliders never moved any piece");
         assertTrue(parsed > 500, "the corpus sweep must parse the repository, parsed=" + parsed);
         assertTrue(pieces > 1000, "the sweep must assemble pieces, pieces=" + pieces);
     }

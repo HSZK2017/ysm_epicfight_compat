@@ -1,6 +1,5 @@
 package com.ysmef.compat.model.library;
 
-import com.google.gson.GsonBuilder;
 import com.google.gson.JsonArray;
 import com.google.gson.JsonObject;
 import com.ysmef.compat.model.GeneratedPack;
@@ -12,7 +11,6 @@ import org.joml.Matrix4f;
 import org.joml.Vector3f;
 
 import java.io.IOException;
-import java.nio.charset.StandardCharsets;
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.HashMap;
@@ -142,7 +140,9 @@ public class EFMeshJsonWriter {
 
         root.add("vertices", vertices);
 
-        GeneratedPack.writeFileAtomic(outFile, new GsonBuilder().create().toJson(root).getBytes(StandardCharsets.UTF_8));
+        // Stream the tree into the file: the conversion peak is the highest allocation site in the
+        // mod, and the String + byte[] form of this JSON is two whole-output copies of it.
+        GeneratedPack.writeJsonAtomic(outFile, root);
         return quadCount[0];
     }
 
@@ -260,7 +260,7 @@ public class EFMeshJsonWriter {
             root.add("camera", camera);
         }
 
-        GeneratedPack.writeFileAtomic(runtimeFile, new GsonBuilder().create().toJson(root).getBytes(StandardCharsets.UTF_8));
+        GeneratedPack.writeJsonAtomic(runtimeFile, root);
     }
 
     /**

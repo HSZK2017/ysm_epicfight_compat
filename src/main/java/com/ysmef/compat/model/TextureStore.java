@@ -2,6 +2,8 @@ package com.ysmef.compat.model;
 
 import com.mojang.blaze3d.platform.NativeImage;
 import com.ysmef.compat.YSMEpicFightCompat;
+import com.ysmef.compat.config.YSMCompatConfig;
+import com.ysmef.compat.util.ByteBudget;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.renderer.texture.DynamicTexture;
 import net.minecraft.resources.ResourceLocation;
@@ -14,7 +16,6 @@ import java.nio.file.Paths;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
-import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
@@ -44,22 +45,27 @@ public final class TextureStore {
 
     private static final String MESH_NAMESPACE = YSMEpicFightCompat.MODID;
 
-    /** textureRL string -> original encoded texture bytes (registered into the texture manager on demand). */
-    private static final Map<String, byte[]> TEXTURE_DATA = new ConcurrentHashMap<>();
+    /** textureRL -> original encoded texture bytes (registered into the texture manager on demand). */
+    private static final Map<ResourceLocation, byte[]> TEXTURE_DATA = new ConcurrentHashMap<>();
 
-    /** textureRL string -> [width, height, format] (format: -1=raw RGBA, 2=PNG, 3=JPEG, 4=WEBP, 5=AVIF). */
-    private static final Map<String, int[]> TEXTURE_INFO = new ConcurrentHashMap<>();
+    /** textureRL -> [width, height, format] (format: -1=raw RGBA, 2=PNG, 3=JPEG, 4=WEBP, 5=AVIF). */
+    private static final Map<ResourceLocation, int[]> TEXTURE_INFO = new ConcurrentHashMap<>();
 
     /**
-     * modelId + '#' + textureName -> textureRL. Kept as a lock-guarded
-     * LinkedHashMap: findTexture's fallback returns the model's first texture
-     * and relies on insertion order. Every access must hold the map's monitor -
-     * the render thread reads while worker threads register new models.
+     * modelId -> (textureName -> textureRL). The second-level LinkedHashMap keeps
+     * registration order, which findTexture's fallback ("the model's first
+     * texture") relies on.
+     *
+     * <p>F10: ResourceLocation keys and this per-model index remove the per-frame
+     * {@code modelId + "#" + textureName} concatenation and the whole-table
+     * {@code startsWith} scan that a texture-name miss used to trigger. Every
+     * access holds this map's monitor - the render thread reads while worker
+     * threads register new models.
      */
-    private static final Map<String, ResourceLocation> TEXTURE_LOCATIONS = new LinkedHashMap<>();
+    private static final Map<String, LinkedHashMap<String, ResourceLocation>> TEXTURE_LOCATIONS = new LinkedHashMap<>();
 
-    /** textureRL string -> true once registered in the texture manager. */
-    private static final Map<String, Boolean> UPLOADED_TEXTURES = new ConcurrentHashMap<>();
+    /** textureRL -> the token successfully registered in the texture manager. */
+    private static final Map<ResourceLocation, Long> UPLOADED_TEXTURES = new ConcurrentHashMap<>();
 
     /**
      * ModernYSM-style texture pipeline (see UploadManager): image decoding runs
@@ -67,29 +73,44 @@ public final class TextureStore {
      * thread with a small per-frame time budget, so large textures no longer
      * hitch the first draw. Texture releases are delayed a few ticks so a
      * texture still referenced by the current frame is never dropped mid-frame.
+     *
+     * <p>F10: every texture-keyed table below uses the ResourceLocation itself -
+     * cheap equals/hashCode, no allocation - instead of the {@code toString()}
+     * keys the render thread used to build per draw. The values encode texture
+     * identity/state; none of them is derived from the string form.
      */
     /** A new token is assigned whenever a texture's bytes are replaced. */
     private static final AtomicLong NEXT_TEXTURE_TOKEN = new AtomicLong();
-    private static final Map<String, Long> TEXTURE_TOKENS = new ConcurrentHashMap<>();
-    private static final Map<String, Long> PENDING_TEXTURE_DECODES = new ConcurrentHashMap<>();
+    private static final Map<ResourceLocation, Long> TEXTURE_TOKENS = new ConcurrentHashMap<>();
+    private static final Map<ResourceLocation, Long> PENDING_TEXTURE_DECODES = new ConcurrentHashMap<>();
     private static final java.util.Queue<TextureUploadTask> COMPLETED_UPLOADS = new java.util.concurrent.ConcurrentLinkedQueue<>();
-    private static final Map<String, Integer> PENDING_RELEASES = new ConcurrentHashMap<>();
+    private static final Map<ResourceLocation, Integer> PENDING_RELEASES = new ConcurrentHashMap<>();
     private static final int RELEASE_DELAY_TICKS = 5;
     private static final long TEXTURE_UPLOAD_BUDGET_NANOS = 10_000_000L;
 
-    /** textureRL string -> true when the texture has translucent pixels (alpha < 253). */
-    private static final Map<String, Boolean> TEXTURE_TRANSLUCENT = new ConcurrentHashMap<>();
+    /** textureRL -> true when the texture has translucent pixels (alpha < 253). */
+    private static final Map<ResourceLocation, Boolean> TEXTURE_TRANSLUCENT = new ConcurrentHashMap<>();
+
+    private static final ByteBudget DECODED_BYTES = new ByteBudget();
+    private static final Map<ResourceLocation, Long> FAILED_TEXTURES = new ConcurrentHashMap<>();
+    private record TextureCost(long token, long bytes) {}
+    private static final Map<ResourceLocation, TextureCost> DECODED_COSTS = new ConcurrentHashMap<>();
 
     private record TextureUploadTask(ResourceLocation location, NativeImage image,
-                                     boolean translucent, long token) {}
+                                     boolean translucent, long token, ByteBudget.Lease lease) {
+        void close() {
+            try { image.close(); } finally { lease.close(); }
+        }
+    }
 
     /** Background decode pool (image decoding is pure CPU work). */
-    private static final ExecutorService DECODE_POOL = Executors.newFixedThreadPool(
-            Math.max(2, Math.min(4, Runtime.getRuntime().availableProcessors())), runnable -> {
+    private static final ExecutorService DECODE_POOL = new java.util.concurrent.ThreadPoolExecutor(
+            2, 4, 30L, java.util.concurrent.TimeUnit.SECONDS,
+            new java.util.concurrent.ArrayBlockingQueue<>(32), runnable -> {
                 Thread thread = new Thread(runnable, "ysm-ef-texture");
                 thread.setDaemon(true);
                 return thread;
-            });
+            }, new java.util.concurrent.ThreadPoolExecutor.AbortPolicy());
 
     private TextureStore() {}
 
@@ -110,7 +131,17 @@ public final class TextureStore {
      * the caller falls back to Epic Fight's render path in the meantime.
      */
     public static boolean isTextureUploaded(ResourceLocation rl) {
-        return rl != null && UPLOADED_TEXTURES.containsKey(rl.toString());
+        Long uploaded = rl == null ? null : UPLOADED_TEXTURES.get(rl);
+        return uploaded != null && uploaded.equals(TEXTURE_TOKENS.get(rl));
+    }
+
+    private static final ResourceLocation WAITING_TEXTURE = ResourceLocation.withDefaultNamespace("missingno");
+
+    /** Do not let EF's texture fallback synchronously decode a pending or rejected generated image. */
+    public static ResourceLocation drawableTexture(ResourceLocation location) {
+        if (location != null && (TEXTURE_DATA.containsKey(location) || PENDING_RELEASES.containsKey(location))
+                && !isTextureUploaded(location)) return WAITING_TEXTURE;
+        return location;
     }
 
     /**
@@ -122,24 +153,32 @@ public final class TextureStore {
         if (rl == null) {
             return false;
         }
-        return Boolean.TRUE.equals(TEXTURE_TRANSLUCENT.get(rl.toString()));
+        return Boolean.TRUE.equals(TEXTURE_TRANSLUCENT.get(rl));
     }
 
     /**
      * Resolve the texture resource location for the given model + texture name.
      * Falls back to the model's first texture when the name is unknown.
+     *
+     * <p>F10: uses the per-model index, so a miss costs one hash lookup plus the
+     * fallback instead of a full-table {@code startsWith} scan and a repeated
+     * {@code modelId + "#"} concatenation.
      */
     public static ResourceLocation findTexture(String modelId, String textureName) {
         synchronized (TEXTURE_LOCATIONS) {
-            ResourceLocation rl = TEXTURE_LOCATIONS.get(modelId + "#" + textureName);
-            if (rl == null) {
-                for (Map.Entry<String, ResourceLocation> entry : TEXTURE_LOCATIONS.entrySet()) {
-                    if (entry.getKey().startsWith(modelId + "#")) {
-                        return entry.getValue();
-                    }
-                }
+            LinkedHashMap<String, ResourceLocation> textures = TEXTURE_LOCATIONS.get(modelId);
+            if (textures == null) {
+                return null;
             }
-            return rl;
+            // A null texture name is looked up like any other key (LinkedHashMap
+            // supports null): the old table used the literal string "null" for it.
+            ResourceLocation rl = textures.get(textureName);
+            if (rl != null) {
+                return rl;
+            }
+            // First registered texture of this model (LinkedHashMap insertion
+            // order) - the same value the old prefix scan returned.
+            return textures.isEmpty() ? null : textures.values().iterator().next();
         }
     }
 
@@ -159,30 +198,40 @@ public final class TextureStore {
     public static ResourceLocation registerTextureBytes(String relativePath, byte[] data) {
         ResourceLocation rl = ResourceLocation.fromNamespaceAndPath(MESH_NAMESPACE,
                 "textures/" + relativePath + ".png");
-        registerBytes(rl.toString(), data);
+        registerBytes(rl, data);
         return rl;
     }
 
-    private static void registerBytes(String key, byte[] data) {
-        TEXTURE_DATA.put(key, data);
-        TEXTURE_TOKENS.put(key, NEXT_TEXTURE_TOKEN.incrementAndGet());
-        PENDING_TEXTURE_DECODES.remove(key);
-        UPLOADED_TEXTURES.remove(key);
+    private static void registerBytes(ResourceLocation rl, byte[] data) {
+        TEXTURE_DATA.put(rl, data);
+        TEXTURE_TOKENS.put(rl, NEXT_TEXTURE_TOKEN.incrementAndGet());
+        PENDING_TEXTURE_DECODES.remove(rl);
+        UPLOADED_TEXTURES.remove(rl);
+        DECODED_COSTS.remove(rl);
+        FAILED_TEXTURES.remove(rl);
+        closeStaleUploads(rl);
     }
 
-    private static boolean isCurrentTexture(String key, long token) {
-        return Long.valueOf(token).equals(TEXTURE_TOKENS.get(key));
+    private static boolean isCurrentTexture(ResourceLocation rl, long token) {
+        return Long.valueOf(token).equals(TEXTURE_TOKENS.get(rl));
     }
 
     /** Register one converted model's texture entry (locations/data/info tables). */
     public static void registerTexture(String modelId, String textureName, ResourceLocation location,
                                        byte[] data, int[] info) {
         synchronized (TEXTURE_LOCATIONS) {
-            TEXTURE_LOCATIONS.put(modelId + "#" + textureName, location);
+            LinkedHashMap<String, ResourceLocation> textures = TEXTURE_LOCATIONS.get(modelId);
+            if (textures == null) {
+                textures = new LinkedHashMap<>();
+                TEXTURE_LOCATIONS.put(modelId, textures);
+            }
+            textures.put(textureName, location);
         }
-        registerBytes(location.toString(), data);
+        registerBytes(location, data);
         if (info != null) {
-            TEXTURE_INFO.put(location.toString(), info);
+            TEXTURE_INFO.put(location, info.clone());
+        } else {
+            TEXTURE_INFO.remove(location);
         }
     }
 
@@ -194,58 +243,105 @@ public final class TextureStore {
      * @return the released resource locations (for logging)
      */
     public static List<ResourceLocation> releaseTexturesOfModel(String modelId) {
-        List<ResourceLocation> toRelease = new java.util.ArrayList<>();
+        LinkedHashMap<String, ResourceLocation> textures;
         synchronized (TEXTURE_LOCATIONS) {
-            java.util.Iterator<Map.Entry<String, ResourceLocation>> it = TEXTURE_LOCATIONS.entrySet().iterator();
-            while (it.hasNext()) {
-                Map.Entry<String, ResourceLocation> entry = it.next();
-                if (entry.getKey().startsWith(modelId + "#")) {
-                    toRelease.add(entry.getValue());
-                    it.remove();
-                }
-            }
+            textures = TEXTURE_LOCATIONS.remove(modelId);
         }
+        if (textures == null) {
+            return java.util.Collections.emptyList();
+        }
+        // Snapshot the values before touching the other tables; insertion order
+        // matches the old global-map iteration order for this model.
+        List<ResourceLocation> toRelease = new java.util.ArrayList<>(textures.values());
         for (ResourceLocation rl : toRelease) {
-            String key = rl.toString();
-            TEXTURE_DATA.remove(key);
-            TEXTURE_TOKENS.remove(key);
-            PENDING_TEXTURE_DECODES.remove(key);
-            TEXTURE_INFO.remove(key);
-            UPLOADED_TEXTURES.remove(key);
-            TEXTURE_TRANSLUCENT.remove(key);
+            TEXTURE_DATA.remove(rl);
+            DECODED_COSTS.remove(rl);
+            FAILED_TEXTURES.remove(rl);
+            TEXTURE_TOKENS.remove(rl);
+            PENDING_TEXTURE_DECODES.remove(rl);
+            TEXTURE_INFO.remove(rl);
+            UPLOADED_TEXTURES.remove(rl);
+            TEXTURE_TRANSLUCENT.remove(rl);
             // delayed release: the texture may still be referenced by the current
             // frame's draws; release it a few ticks later (see processPendingTextureReleases)
-            PENDING_RELEASES.put(key, RELEASE_DELAY_TICKS);
+            PENDING_RELEASES.put(rl, RELEASE_DELAY_TICKS);
+            closeStaleUploads(rl);
         }
         return toRelease;
     }
 
-    /** Replace every texture registration with a full snapshot (generateAll). */
+    /**
+     * Import a complete texture registration snapshot (tool/test entrypoint).
+     *
+     * <p>The {@code locations} keys keep the legacy {@code modelId + "#" +
+     * textureName} form for importing existing snapshots; they are parsed once into the per-model
+     * index. The {@code data}/{@code info} keys are the texture resource
+     * locations in string form and are converted to ResourceLocation keys - the
+     * one place a parse is acceptable, because this runs once per bulk import, never per frame. Callers must not put '#' in a model id.
+     */
     public static void replaceAll(Map<String, ResourceLocation> locations,
                                   Map<String, byte[]> data, Map<String, int[]> info) {
+        Map<String, LinkedHashMap<String, ResourceLocation>> rebuilt = new LinkedHashMap<>();
+        for (Map.Entry<String, ResourceLocation> entry : locations.entrySet()) {
+            String key = entry.getKey();
+            if (key == null) {
+                continue;
+            }
+            int separator = key.indexOf('#');
+            if (separator < 0) {
+                continue;
+            }
+            String modelId = key.substring(0, separator);
+            String textureName = key.substring(separator + 1);
+            LinkedHashMap<String, ResourceLocation> textures = rebuilt.get(modelId);
+            if (textures == null) {
+                textures = new LinkedHashMap<>();
+                rebuilt.put(modelId, textures);
+            }
+            textures.put(textureName, entry.getValue());
+        }
         synchronized (TEXTURE_LOCATIONS) {
             TEXTURE_LOCATIONS.clear();
-            TEXTURE_LOCATIONS.putAll(locations);
+            TEXTURE_LOCATIONS.putAll(rebuilt);
         }
         TEXTURE_DATA.clear();
-        TEXTURE_DATA.putAll(data);
+        DECODED_COSTS.clear();
+        FAILED_TEXTURES.clear();
         TEXTURE_TOKENS.clear();
         PENDING_TEXTURE_DECODES.clear();
         closeQueuedUploads();
-        for (String key : data.keySet()) {
-            TEXTURE_TOKENS.put(key, NEXT_TEXTURE_TOKEN.incrementAndGet());
+        for (Map.Entry<String, byte[]> entry : data.entrySet()) {
+            // tryParse, not parse: a malformed key would make this one-time
+            // full-library replacement throw. Keys are built from
+            // ResourceLocation#toString in the conversion pipeline, so the null
+            // branch is defensive only (the old String-keyed map simply never
+            // matched such a key at lookup time, which skipping reproduces).
+            ResourceLocation rl = ResourceLocation.tryParse(entry.getKey());
+            if (rl == null) {
+                continue;
+            }
+            TEXTURE_DATA.put(rl, entry.getValue());
+            TEXTURE_TOKENS.put(rl, NEXT_TEXTURE_TOKEN.incrementAndGet());
         }
         TEXTURE_INFO.clear();
-        TEXTURE_INFO.putAll(info);
+        for (Map.Entry<String, int[]> entry : info.entrySet()) {
+            ResourceLocation rl = ResourceLocation.tryParse(entry.getKey());
+            if (rl != null) {
+                TEXTURE_INFO.put(rl, entry.getValue());
+            }
+        }
         UPLOADED_TEXTURES.clear();
+        TEXTURE_TRANSLUCENT.clear();
     }
 
     /** Drop every texture registration and pending release (resource reload). */
     public static void invalidateAll() {
-        java.util.Set<String> textureKeys = new java.util.HashSet<>(UPLOADED_TEXTURES.keySet());
+        java.util.Set<ResourceLocation> textureKeys = new java.util.HashSet<>(UPLOADED_TEXTURES.keySet());
         textureKeys.addAll(PENDING_RELEASES.keySet());
         TEXTURE_TOKENS.clear();
         TEXTURE_DATA.clear();
+        DECODED_COSTS.clear();
+        FAILED_TEXTURES.clear();
         TEXTURE_INFO.clear();
         synchronized (TEXTURE_LOCATIONS) {
             TEXTURE_LOCATIONS.clear();
@@ -255,11 +351,11 @@ public final class TextureStore {
         PENDING_TEXTURE_DECODES.clear();
         closeQueuedUploads();
         PENDING_RELEASES.clear();
-        for (String key : textureKeys) {
+        for (ResourceLocation textureKey : textureKeys) {
             try {
-                Minecraft.getInstance().getTextureManager().release(ResourceLocation.parse(key));
+                Minecraft.getInstance().getTextureManager().release(textureKey);
             } catch (Throwable t) {
-                YSMEpicFightCompat.LOGGER.warn("YSM-EF Compat: failed to release texture {} on reload", key, t);
+                YSMEpicFightCompat.LOGGER.warn("YSM-EF Compat: failed to release texture {} on reload", textureKey, t);
             }
         }
     }
@@ -268,50 +364,10 @@ public final class TextureStore {
         TextureUploadTask task;
         while ((task = COMPLETED_UPLOADS.poll()) != null) {
             try {
-                task.image().close();
+                task.close();
             } catch (Throwable t) {
                 YSMEpicFightCompat.LOGGER.warn("YSM-EF Compat: failed to close decoded texture {}", task.location(), t);
             }
-        }
-    }
-
-    /**
-     * Delete generated-pack and texture-cache files not referenced by the keep
-     * set (relative "textures/&lt;...&gt;.png" paths; generateAll cleanup).
-     */
-    public static void deleteStaleTextureFiles(Set<String> keepTexturePaths) {
-        deleteStaleTextureFiles(keepTexturePaths, PACK_ROOT, TEXTURE_CACHE_DIR);
-    }
-
-    /** {@link #deleteStaleTextureFiles(Set)} against explicit roots (the cache tests use temporary ones). */
-    public static void deleteStaleTextureFiles(Set<String> keepTexturePaths, Path packRoot, Path textureCacheDir) {
-        Path packTextures = packRoot.resolve("assets").resolve(MESH_NAMESPACE).resolve("textures");
-        try (var stream = Files.walk(packTextures)) {
-            stream.filter(Files::isRegularFile)
-                    .filter(path -> path.getFileName().toString().endsWith(".png"))
-                    .filter(path -> !keepTexturePaths.contains(
-                            "textures/" + packTextures.relativize(path).toString().replace('\\', '/')))
-                    .forEach(path -> {
-                        try {
-                            Files.deleteIfExists(path);
-                        } catch (IOException ignored) {
-                        }
-                    });
-        } catch (IOException ignored) {
-        }
-        Path cacheRoot = textureCacheDir.resolve(MESH_NAMESPACE);
-        try (var stream = Files.walk(textureCacheDir)) {
-            stream.filter(Files::isRegularFile).forEach(path -> {
-                boolean keep = path.startsWith(cacheRoot)
-                        && keepTexturePaths.contains(cacheRoot.relativize(path).toString().replace('\\', '/'));
-                if (!keep) {
-                    try {
-                        Files.deleteIfExists(path);
-                    } catch (IOException ignored) {
-                    }
-                }
-            });
-        } catch (IOException ignored) {
         }
     }
 
@@ -327,94 +383,150 @@ public final class TextureStore {
      * render as missing for a frame or two, like ModernYSM's async uploads).
      */
     public static void ensureTextureUploaded(ResourceLocation rl) {
-        if (rl == null || UPLOADED_TEXTURES.containsKey(rl.toString())) {
+        if (rl == null || isTextureUploaded(rl)) {
             return;
         }
-        String key = rl.toString();
-        byte[] data = TEXTURE_DATA.get(key);
+        byte[] data = TEXTURE_DATA.get(rl);
         if (data == null) {
             return;
         }
-        Long token = TEXTURE_TOKENS.get(key);
-        if (token == null || TEXTURE_DATA.get(key) != data
-                || PENDING_TEXTURE_DECODES.putIfAbsent(key, token) != null) {
+        Long token = TEXTURE_TOKENS.get(rl);
+        if (token == null || token.equals(FAILED_TEXTURES.get(rl)) || TEXTURE_DATA.get(rl) != data
+                || PENDING_TEXTURE_DECODES.putIfAbsent(rl, token) != null) {
             return;
         }
         // a re-upload cancels any delayed release of the same resource location
-        PENDING_RELEASES.remove(key);
-        DECODE_POOL.submit(() -> {
-            NativeImage image = null;
-            try {
-                image = TextureDecoder.decodeTexture(rl, data, TEXTURE_INFO.get(key));
-                if (image == null) {
-                    if (isCurrentTexture(key, token)) {
-                        UPLOADED_TEXTURES.put(key, Boolean.TRUE);
-                    }
-                } else {
-                    // The translucency scan runs here (decode worker thread), not
-                    // on the render thread: the per-frame upload drain has a small
-                    // time budget and must not spend it scanning millions of pixels.
-                    boolean translucent = TextureDecoder.hasTranslucentPixels(image);
-                    if (isCurrentTexture(key, token)) {
-                        COMPLETED_UPLOADS.add(new TextureUploadTask(rl, image, translucent, token));
-                        image = null; // the upload queue now owns it
-                        Minecraft.getInstance().execute(TextureStore::processPendingTextureUploads);
-                    }
-                }
-            } catch (Throwable t) {
-                YSMEpicFightCompat.LOGGER.warn("YSM-EF Compat: failed to decode texture {}", rl, t);
-                if (isCurrentTexture(key, token)) {
-                    UPLOADED_TEXTURES.put(key, Boolean.TRUE);
-                }
-            } finally {
-                if (image != null) {
-                    image.close();
-                }
-                PENDING_TEXTURE_DECODES.remove(key, token);
+        PENDING_RELEASES.remove(rl);
+        try {
+            // Queued work owns identity only; eviction must not leave old encoded arrays pinned in closures.
+            DECODE_POOL.execute(() -> decodeForUpload(rl, token));
+        } catch (java.util.concurrent.RejectedExecutionException full) {
+            PENDING_TEXTURE_DECODES.remove(rl, token); // next visible draw may retry
+        }
+    }
+
+    private static void decodeForUpload(ResourceLocation rl, long token) {
+        NativeImage image = null;
+        ByteBudget.Lease lease = null;
+        boolean queued = false;
+        try {
+            if (!isCurrentTexture(rl, token)) return;
+            byte[] data = TEXTURE_DATA.get(rl);
+            int[] info = TEXTURE_INFO.get(rl);
+            if (data == null || !isCurrentTexture(rl, token)) return;
+            long rgbaBytes = TextureDimensions.decodedBytes(data, info);
+            long limit = pipelineLimitBytes();
+            // ImageStream also retains a BufferedImage and an ARGB conversion array during decode.
+            long cost = Math.addExact(data.length, Math.multiplyExact(rgbaBytes,
+                    isRiffWebp(data) || isFtypAvif(data) ? 3L : 1L));
+            if (cost > limit) throw new IOException("Texture exceeds the decoded-image budget: " + cost + " bytes");
+            lease = DECODED_BYTES.tryReserve(cost, limit, 128);
+            if (lease == null || !isCurrentTexture(rl, token)) return;
+            image = TextureDecoder.decodeTexture(rl, data, info);
+            if (image == null) {
+                markDecodeFailed(rl, token);
+                return;
             }
-        });
+            long actual = TextureDimensions.rgbaBytes(image.getWidth(), image.getHeight());
+            if (actual > rgbaBytes) throw new IOException("Decoded texture exceeds its declared dimensions");
+            if (!isCurrentTexture(rl, token)) return;
+            boolean translucent = TextureDecoder.hasTranslucentPixels(image);
+            if (isCurrentTexture(rl, token)) {
+                TextureUploadTask task = new TextureUploadTask(rl, image, translucent, token, lease);
+                TextureCost memory = new TextureCost(token, actual);
+                DECODED_COSTS.put(rl, memory);
+                COMPLETED_UPLOADS.add(task);
+                queued = true;
+                image = null;
+                lease = null; // the queued task now owns both
+                if (!isCurrentTexture(rl, token)) {
+                    DECODED_COSTS.remove(rl, memory);
+                    if (COMPLETED_UPLOADS.remove(task)) task.close();
+                }
+            }
+        } catch (Exception | LinkageError e) {
+            YSMEpicFightCompat.LOGGER.warn("YSM-EF Compat: failed to decode texture {}", rl, e);
+            markDecodeFailed(rl, token);
+        } finally {
+            try { if (image != null) image.close(); }
+            finally { if (lease != null) lease.close(); }
+            if (!queued) PENDING_TEXTURE_DECODES.remove(rl, token);
+        }
+    }
+
+    private static void markDecodeFailed(ResourceLocation location, long token) {
+        if (!isCurrentTexture(location, token)) return;
+        FAILED_TEXTURES.put(location, token);
+        if (!isCurrentTexture(location, token)) FAILED_TEXTURES.remove(location, token);
+    }
+
+    private static long pipelineLimitBytes() {
+        try { return YSMCompatConfig.TEXTURE_PIPELINE_MIB.get() * 1024L * 1024L; }
+        catch (IllegalStateException notLoaded) { return 256L * 1024 * 1024; }
+    }
+
+    private static void closeStaleUploads(ResourceLocation location) {
+        for (TextureUploadTask task : COMPLETED_UPLOADS) {
+            if (task.location().equals(location) && !isCurrentTexture(location, task.token())
+                    && COMPLETED_UPLOADS.remove(task)) task.close();
+        }
+    }
+
+    /** Encoded bytes plus decoded/GL storage estimates; no decoding, I/O or GL queries. */
+    public static long estimatedModelBytes(String modelId) {
+        long bytes = 0;
+        synchronized (TEXTURE_LOCATIONS) {
+            Map<String, ResourceLocation> textures = TEXTURE_LOCATIONS.get(modelId);
+            if (textures == null) return 0;
+            for (ResourceLocation location : textures.values()) {
+                byte[] encoded = TEXTURE_DATA.get(location);
+                bytes += encoded == null ? 0 : encoded.length;
+                TextureCost decoded = DECODED_COSTS.get(location);
+                if (decoded != null && isCurrentTexture(location, decoded.token())) bytes += decoded.bytes();
+            }
+        }
+        return bytes;
     }
 
     /**
      * Drain the completed texture uploads on the render thread with a small
      * per-frame time budget (ModernYSM UploadManager UPLOAD_TIME_LIMIT_MS).
-     * The DynamicTexture takes ownership of the decoded image.
+     * Called only at render-tick START. The DynamicTexture takes ownership of
+     * the decoded image; leftovers wait for the next render tick.
      */
     public static void processPendingTextureUploads() {
-        long deadline = System.nanoTime() + TEXTURE_UPLOAD_BUDGET_NANOS;
-        while (true) {
-            TextureUploadTask task = COMPLETED_UPLOADS.poll();
-            if (task == null) {
+        FrameTaskDrain.drain(COMPLETED_UPLOADS, TextureStore::uploadTexture,
+                System::nanoTime, TEXTURE_UPLOAD_BUDGET_NANOS);
+    }
+
+    private static void uploadTexture(TextureUploadTask task) {
+        try {
+            ResourceLocation location = task.location();
+            if (!isCurrentTexture(location, task.token())) {
+                task.image().close();
                 return;
             }
-            String key = task.location().toString();
-            if (!isCurrentTexture(key, task.token())) {
-                task.image().close();
-                continue;
-            }
-            PENDING_RELEASES.remove(key);
+            PENDING_RELEASES.remove(location);
             DynamicTexture texture;
             try {
                 texture = new DynamicTexture(task.image());
             } catch (Throwable t) {
                 task.image().close();
-                YSMEpicFightCompat.LOGGER.warn("YSM-EF Compat: failed to create texture {}", task.location(), t);
-                continue;
-            }
-            try {
-                Minecraft.getInstance().getTextureManager().register(task.location(), texture);
-            } catch (Throwable t) {
-                texture.close();
-                YSMEpicFightCompat.LOGGER.warn("YSM-EF Compat: failed to upload texture {}", task.location(), t);
-                continue;
-            }
-            TEXTURE_TRANSLUCENT.put(key, task.translucent());
-            UPLOADED_TEXTURES.put(key, Boolean.TRUE);
-            if (System.nanoTime() > deadline) {
-                // leftover tasks stay queued: re-post the drain for the next frame
-                Minecraft.getInstance().execute(TextureStore::processPendingTextureUploads);
+                YSMEpicFightCompat.LOGGER.warn("YSM-EF Compat: failed to create texture {}", location, t);
                 return;
             }
+            try {
+                Minecraft.getInstance().getTextureManager().register(location, texture);
+            } catch (Throwable t) {
+                texture.close();
+                YSMEpicFightCompat.LOGGER.warn("YSM-EF Compat: failed to upload texture {}", location, t);
+                return;
+            }
+            TEXTURE_TRANSLUCENT.put(location, task.translucent());
+            UPLOADED_TEXTURES.put(location, task.token());
+        } finally {
+            task.lease().close();
+            PENDING_TEXTURE_DECODES.remove(task.location(), task.token());
         }
     }
 
@@ -427,13 +539,14 @@ public final class TextureStore {
         if (PENDING_RELEASES.isEmpty()) {
             return;
         }
-        for (java.util.Iterator<Map.Entry<String, Integer>> it = PENDING_RELEASES.entrySet().iterator(); it.hasNext(); ) {
-            Map.Entry<String, Integer> entry = it.next();
+        for (java.util.Iterator<Map.Entry<ResourceLocation, Integer>> it = PENDING_RELEASES.entrySet().iterator();
+             it.hasNext(); ) {
+            Map.Entry<ResourceLocation, Integer> entry = it.next();
             int left = entry.getValue() - 1;
             if (left <= 0) {
                 it.remove();
                 try {
-                    Minecraft.getInstance().getTextureManager().release(ResourceLocation.parse(entry.getKey()));
+                    Minecraft.getInstance().getTextureManager().release(entry.getKey());
                 } catch (Throwable ignored) {
                 }
             } else {
@@ -459,6 +572,7 @@ public final class TextureStore {
     /** Ensure the pack/cache skeleton exists (pack.mcmeta + cache dir). */
     public static void preparePackFolder() {
         try {
+            Files.createDirectories(PACK_ROOT);
             Files.createDirectories(TEXTURE_CACHE_DIR);
             if (!Files.exists(PACK_META)) {
                 Files.writeString(PACK_META, """
@@ -488,20 +602,6 @@ public final class TextureStore {
         return guardedResolve(cacheRoot, cacheRoot.resolve(rl.getNamespace()).resolve(rl.getPath()));
     }
 
-    private static void writeTextureCache(ResourceLocation rl, byte[] data) {
-        try {
-            Path cacheFile = textureCachePath(rl);
-            if (cacheFile == null) {
-                YSMEpicFightCompat.LOGGER.warn(
-                        "YSM-EF Compat: refused to write texture cache outside the cache root for {}", rl);
-                return;
-            }
-            GeneratedPack.writeFileAtomic(cacheFile, data);
-        } catch (IOException e) {
-            YSMEpicFightCompat.LOGGER.warn("YSM-EF Compat: failed to cache texture bytes for {}", rl);
-        }
-    }
-
     /**
      * Write the texture into the generated resource pack folder
      * (assets/&lt;ns&gt;/&lt;path&gt;), so the texture resolves through the
@@ -515,48 +615,45 @@ public final class TextureStore {
      * bytes); WebP/AVIF payloads are decoded through YSM's ImageStream and
      * re-encoded to PNG; legacy raw-RGBA payloads are re-encoded to PNG.
      */
-    public static void writePackTexture(ResourceLocation rl, byte[] data, int[] info, boolean forceRewrite) {
+    public static void stagePackTexture(GeneratedPack.StagedFiles staged, ResourceLocation rl,
+                                        byte[] data, int[] info, boolean forceRewrite) throws IOException {
+        Path file = guardedResolve(PACK_ROOT, PACK_ROOT.resolve("assets").resolve(rl.getNamespace()).resolve(rl.getPath()));
+        if (file == null) {
+            throw new IOException("Pack texture path escapes the pack root: " + rl);
+        }
+        if (!forceRewrite && Files.isRegularFile(file) && Files.size(file) > 0) {
+            return;
+        }
+        boolean png = data.length >= 4 && (data[0] & 0xFF) == 0x89 && data[1] == 0x50
+                && data[2] == 0x4E && data[3] == 0x47;
+        boolean jpeg = data.length >= 2 && (data[0] & 0xFF) == 0xFF && (data[1] & 0xFF) == 0xD8;
+        if (png || jpeg) {
+            Files.write(staged.stage(file), data);
+            return;
+        }
+        NativeImage decoded;
         try {
-            Path file = PACK_ROOT.resolve("assets").resolve(rl.getNamespace()).resolve(rl.getPath());
-            Path guarded = guardedResolve(PACK_ROOT, file);
-            if (guarded == null) {
-                YSMEpicFightCompat.LOGGER.warn(
-                        "YSM-EF Compat: refused to write pack texture outside the pack root for {}", rl);
-                return;
-            }
-            file = guarded;
-            if (Files.isRegularFile(file) && Files.size(file) > 0 && !forceRewrite) {
-                return;
-            }
-            Files.createDirectories(file.getParent());
-            boolean png = data.length >= 4 && (data[0] & 0xFF) == 0x89 && data[1] == 0x50
-                    && data[2] == 0x4E && data[3] == 0x47;
-            boolean jpeg = data.length >= 2 && (data[0] & 0xFF) == 0xFF && (data[1] & 0xFF) == 0xD8;
-            if (png || jpeg) {
-                Files.write(file, data);
-                return;
-            }
-            // WebP/AVIF must be decoded before they are written into the pack:
-            // the previous code treated those bytes as raw RGBA and wrote a
-            // valid but fully transparent PNG (mesh visible, texture missing).
-            NativeImage image = TextureDecoder.decodePackTexture(data, info);
+            decoded = TextureDecoder.decodePackTexture(data, info);
+        } catch (IOException | RuntimeException e) {
+            YSMEpicFightCompat.LOGGER.warn("YSM-EF Compat: failed to decode pack texture {}", rl, e);
+            return;
+        }
+        try (NativeImage image = decoded) {
             if (image != null) {
-                try {
-                    image.writeToFile(file);
-                } finally {
-                    image.close();
-                }
+                image.writeToFile(staged.stage(file));
             }
-        } catch (Exception e) {
-            YSMEpicFightCompat.LOGGER.warn("YSM-EF Compat: failed to write pack texture {}", rl);
         }
     }
 
-    /** Cache + pack a converted model's texture files (conversion path). */
-    public static void persistTexture(String modelId, String textureName, byte[] data, int[] info) {
-        ResourceLocation rl = textureLocation(modelId, textureName);
-        writeTextureCache(rl, data);
-        writePackTexture(rl, data, info, false);
+    /** Prepare both the encoded cache and the resource-pack copy of a converted texture. */
+    public static void stageTexture(GeneratedPack.StagedFiles staged, ResourceLocation rl,
+                                    byte[] data, int[] info) throws IOException {
+        Path cacheFile = textureCachePath(rl);
+        if (cacheFile == null) {
+            throw new IOException("Texture cache path escapes the cache root: " + rl);
+        }
+        Files.write(staged.stage(cacheFile), data);
+        stagePackTexture(staged, rl, data, info, true);
     }
 
     /** The resource location of a model's texture (conversion path). */

@@ -15,7 +15,6 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.List;
 import java.util.Set;
-import java.util.concurrent.atomic.AtomicReference;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
@@ -76,8 +75,7 @@ class GeneratedModelCacheTest {
                         GeneratedModelCache.sha256Hex(texture), texture.length)));
         JsonObject entry = YsmModelManifestEntry.from(result);
         GeneratedModelCache cache = new GeneratedModelCache(meshDir, runtimeDir,
-                (rl, size, hash) -> TextureStore.verifyTextureCache(textureCacheDir, rl, size, hash),
-                ignored -> {});
+                (rl, size, hash) -> TextureStore.verifyTextureCache(textureCacheDir, rl, size, hash));
 
         assertTrue(cache.verifyModelOutputs(entry));
         Files.writeString(textureFile, "damaged texture", StandardCharsets.UTF_8);
@@ -114,9 +112,10 @@ class GeneratedModelCacheTest {
 
     @Test
     void staleCleanupKeepsOnlyReferencedOutputsAndTexturePaths() throws Exception {
-        Path meshDir = Files.createDirectory(tempDir.resolve("meshes"));
-        Path runtimeDir = Files.createDirectory(tempDir.resolve("runtime"));
-        Path packRoot = Files.createDirectory(tempDir.resolve("pack"));
+        Path packRoot = Files.createDirectories(tempDir.resolve("resourcepack"));
+        Path assets = packRoot.resolve("assets/ysm_epicfight_compat");
+        Path meshDir = Files.createDirectories(assets.resolve("animmodels/entity"));
+        Path runtimeDir = Files.createDirectories(assets.resolve("ysm_runtime/entity"));
         Path textureCacheDir = Files.createDirectory(tempDir.resolve("texturecache"));
         Files.createDirectories(meshDir.resolve("group"));
         Files.createDirectories(runtimeDir.resolve("group"));
@@ -143,14 +142,15 @@ class GeneratedModelCacheTest {
         entry.add("textures", textures);
         JsonObject models = new JsonObject();
         models.add("group/kept", entry);
-        AtomicReference<Set<String>> keptTextures = new AtomicReference<>();
-        GeneratedModelCache cache = new GeneratedModelCache(meshDir, runtimeDir,
-                (rl, size, hash) -> true, paths -> {
-                    keptTextures.set(paths);
-                    TextureStore.deleteStaleTextureFiles(paths, packRoot, textureCacheDir);
-                });
-
-        cache.cleanupStaleFiles(models);
+        long now = System.currentTimeMillis();
+        for (Path file : List.of(keptMesh, staleMesh, keptRuntime, staleRuntime, keptPackTexture,
+                stalePackTexture, keptCacheTexture, staleCacheTexture)) {
+            Files.setLastModifiedTime(file, java.nio.file.attribute.FileTime.fromMillis(
+                    now - java.util.concurrent.TimeUnit.DAYS.toMillis(10)));
+        }
+        try (var maintenance = new GeneratedCacheMaintenance(tempDir, () -> models, Set::of, Set::of, ignored -> true)) {
+            maintenance.runPass(now, 100);
+        }
 
         assertTrue(Files.exists(keptMesh));
         assertTrue(Files.exists(keptRuntime));
@@ -161,6 +161,5 @@ class GeneratedModelCacheTest {
         assertTrue(Files.exists(keptCacheTexture));
         assertFalse(Files.exists(stalePackTexture));
         assertFalse(Files.exists(staleCacheTexture));
-        assertEquals(Set.of("textures/group/kept/skin.png"), keptTextures.get());
     }
 }

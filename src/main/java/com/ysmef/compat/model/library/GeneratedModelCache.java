@@ -12,17 +12,13 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
-import java.util.HashSet;
 import java.util.Map;
-import java.util.Set;
-import java.util.function.Consumer;
 
-/** Disk cache integrity, source fingerprints and generated-file cleanup. */
+/** Disk cache integrity and source fingerprints; collection belongs to GeneratedCacheMaintenance. */
 final class GeneratedModelCache {
     private final Path meshDir;
     private final Path runtimeDir;
     private final TextureVerifier textureVerifier;
-    private final Consumer<Set<String>> textureCleaner;
 
     @FunctionalInterface
     interface TextureVerifier {
@@ -30,22 +26,20 @@ final class GeneratedModelCache {
     }
 
     GeneratedModelCache(Path meshDir, Path runtimeDir) {
-        this(meshDir, runtimeDir, TextureStore::verifyTextureCache, TextureStore::deleteStaleTextureFiles);
+        this(meshDir, runtimeDir, TextureStore::verifyTextureCache);
     }
 
-    GeneratedModelCache(Path meshDir, Path runtimeDir, TextureVerifier textureVerifier,
-                        Consumer<Set<String>> textureCleaner) {
+    GeneratedModelCache(Path meshDir, Path runtimeDir, TextureVerifier textureVerifier) {
         this.meshDir = meshDir;
         this.runtimeDir = runtimeDir;
         this.textureVerifier = textureVerifier;
-        this.textureCleaner = textureCleaner;
     }
 
     /**
      * Cheap metadata fingerprint check for one model; a mismatch falls back to
      * the content fingerprint (mirrors the old whole-set gate). A sig-only
-     * refresh (YSM re-writes model files without content changes) updates the
-     * manifest in place so no re-conversion happens.
+     * refresh updates the caller's private entry. The caller persists it after
+     * output verification and the load-generation check.
      */
     boolean fingerprintMatches(String modelId, JsonObject modelEntry) {
         try {
@@ -57,7 +51,6 @@ final class GeneratedModelCache {
                 long refreshed = YsmModelPackage.fingerprint(modelId);
                 if (refreshed != -1L) {
                     modelEntry.addProperty("sig", refreshed);
-                    ManifestStore.update(modelId, modelEntry);
                 }
                 return true;
             }
@@ -136,40 +129,4 @@ final class GeneratedModelCache {
         }
     }
 
-    /**
-     * Remove outputs of models that no longer exist locally so stale meshes,
-     * runtime scripts and cached textures are never picked up again.
-     */
-    void cleanupStaleFiles(JsonObject manifestModels) {
-        Set<String> keepMeshIds = new HashSet<>();
-        Set<String> keepTexturePaths = new HashSet<>();
-        for (Map.Entry<String, JsonElement> entry : manifestModels.entrySet()) {
-            JsonObject modelEntry = entry.getValue().getAsJsonObject();
-            keepMeshIds.add(modelEntry.get("mesh").getAsString() + ".json");
-            if (modelEntry.has("textures") && modelEntry.get("textures").isJsonObject()) {
-                for (Map.Entry<String, JsonElement> texEntry : modelEntry.getAsJsonObject("textures").entrySet()) {
-                    String rl = texEntry.getValue().getAsJsonObject().get("rl").getAsString();
-                    keepTexturePaths.add(rl.substring(rl.indexOf(':') + 1));
-                }
-            }
-        }
-        deleteStaleJsons(meshDir, keepMeshIds);
-        deleteStaleJsons(runtimeDir, keepMeshIds);
-        textureCleaner.accept(keepTexturePaths);
-    }
-
-    private static void deleteStaleJsons(Path dir, Set<String> keepNames) {
-        try (var stream = Files.walk(dir)) {
-            stream.filter(Files::isRegularFile)
-                    .filter(path -> path.getFileName().toString().endsWith(".json"))
-                    .filter(path -> !keepNames.contains(dir.relativize(path).toString().replace('\\', '/')))
-                    .forEach(path -> {
-                        try {
-                            Files.deleteIfExists(path);
-                        } catch (IOException ignored) {
-                        }
-                    });
-        } catch (IOException ignored) {
-        }
-    }
 }

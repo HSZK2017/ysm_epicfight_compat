@@ -80,7 +80,7 @@ class YsmLegacyContainerCorpusSweepTest {
                     binaryBytes += payload.length;
                     binaryDecrypted++;
                 }
-            } catch (Throwable t) {
+            } catch (Exception t) {
                 failures.add(file + ": " + t);
             }
         }

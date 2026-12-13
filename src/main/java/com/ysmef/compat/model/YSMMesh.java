@@ -52,6 +52,10 @@ public class YSMMesh extends HumanoidMesh {
 
     private ResourceLocation textureOverride;
     private String runtimeModelId;
+    private DrawPass currentDrawPass;
+
+    /** Valid only inside this mesh's render-thread draw, restored after nested draws. */
+    public DrawPass currentDrawPass() { return currentDrawPass; }
     /** Per-part runtime transforms, indexed by part ordinal (see rebindPartTransforms). */
     private OpenMatrix4f[] transformByPart;
     /** partName -> ordinal into transformByPart, built once at rebind time. */
@@ -91,6 +95,17 @@ public class YSMMesh extends HumanoidMesh {
             part.initVBO(old.getPartVBO());
             entry.setValue(part);
         }
+    }
+
+    private SnapshotVisibility snapshots;
+
+    public void captureSnapshotVisibility(OpenMatrix4f[] poses, Set<String> hiddenBones) {
+        if (snapshots == null) snapshots = new SnapshotVisibility();
+        snapshots.capture(poses, hiddenBones);
+    }
+
+    public boolean restoreSnapshotVisibility(OpenMatrix4f[] poses) {
+        return snapshots != null && snapshots.restore(poses, getPartEntrySetSafe());
     }
 
     public void setRuntimeModelId(String modelId) {
@@ -152,10 +167,10 @@ public class YSMMesh extends HumanoidMesh {
 
     private ResourceLocation resolveTexture() {
         if (this.textureOverride != null) {
-            return this.textureOverride;
+            return TextureStore.drawableTexture(this.textureOverride);
         }
         if (this.getRenderProperties() != null && this.getRenderProperties().customTexturePath() != null) {
-            return this.getRenderProperties().customTexturePath();
+            return TextureStore.drawableTexture(this.getRenderProperties().customTexturePath());
         }
         return null;
     }
@@ -175,6 +190,10 @@ public class YSMMesh extends HumanoidMesh {
                       int overlay, @Nullable Armature armature, OpenMatrix4f[] poses) {
         boolean posePushed = false;
         RenderBridgeRegistry.MeshRuntime runtime = RenderBridgeRegistry.meshRuntime();
+        DrawPass previousPass = currentDrawPass;
+        currentDrawPass = DrawPass.of(renderType, drawingFunction,
+                RenderBridgeRegistry.isCameraCapture(bufferSources),
+                bufferSources instanceof net.minecraft.client.renderer.OutlineBufferSource || renderType.isOutline());
         try {
             // 体型适配：Epic Fight 的战斗动画围绕绑定姿势（Steve 体型）的关节旋转，
             // 而转换后的 YSM 网格按自身关节轴心刚性蒙皮，挥砍时四肢会绕 Steve 的
@@ -183,6 +202,9 @@ public class YSMMesh extends HumanoidMesh {
             // 旋转轴心落在模型的真实关节上；绑定姿势不变式（pose x toOrigin = I）
             // 保证静止形态不受影响。仅当 poses 是当前 armature 的实时姿势矩阵时
             // 才生效（EntitySnapshot 等快照路径传独立数组，保持原样）。
+            // Identify snapshots before defensive truncation creates a different array.
+            boolean snapshotPose = armature != null && poses != null && poses != armature.getPoseMatrices();
+            OpenMatrix4f[] originalPoses = poses;
             boolean rebindApplied = false;
             if (this.runtimeModelId != null && armature != null && poses != null
                     && poses == armature.getPoseMatrices()) {
@@ -206,15 +228,8 @@ public class YSMMesh extends HumanoidMesh {
                 poses = java.util.Arrays.copyOf(poses, armature.getJointNumber());
             }
             boolean maidEntity = isMaidEntity(runtime.currentEntity());
-            // Epic Fight's live renderer passes armature.getPoseMatrices(), while
-            // EntitySnapshot and other afterimages keep their own pose array. A
-            // snapshot is rendered later without a reliable entity evaluation
-            // scope, and this mesh instance is shared with the live player. Give
-            // the captured pose the model's neutral visibility every pass instead
-            // of inheriting whichever variant the shared mesh last displayed.
-            boolean snapshotPose = armature != null && poses != null
-                    && poses != armature.getPoseMatrices();
-            runtime.apply(this, armature, poses, snapshotPose);
+            // The original array identifies the capture. Only the trimmed array goes to skinning.
+            runtime.apply(this, armature, snapshotPose ? originalPoses : poses, snapshotPose);
             ResourceLocation texture = resolveTexture();
             // EpicFight_TouhouLittleMaid renders maids through its MaidPatch with a
             // built-in 0.8 model-matrix scale (MaidPatch#getModelMatrix), tuned for
@@ -236,28 +251,15 @@ public class YSMMesh extends HumanoidMesh {
             // Draw those passes through Epic Fight's CPU-skinned drawPosed,
             // which emits into the catcher. Over-capacity meshes (drawPosed
             // would overflow Epic Fight's static pose array) skip the draw.
-            // The capture flag keeps SkinnedMeshCpuRenderMixin's CPU-skinning
-            // hijack (which renders direct-GL, bypassing the catcher) from
-            // intercepting this drawPosed when no shader pack is active.
-            if (RenderBridgeRegistry.isCameraCapture(bufferSources)) {
+            // The scoped DrawPass makes direct CPU/GPU backends decline this pass,
+            // so vertices reach the catcher's actual buffer.
+            if (currentDrawPass.kind() == RenderPathPolicy.Pass.CAPTURE) {
                 if (poses != null && poses.length <= yesman.epicfight.main.EpicFightSharedConstants.MAX_JOINTS) {
                     RenderType captureRenderType = texture != null
                             ? EpicFightRenderTypes.replaceTexture(texture, renderType)
                             : renderType;
-                    com.ysmef.compat.model.RenderBridgeRegistry.CpuSkinRender cpu =
-                            com.ysmef.compat.model.RenderBridgeRegistry.cpu();
-                    if (cpu != null) {
-                        cpu.pushCapturePass();
-                        try {
-                            this.drawPosed(poseStack, bufferSources.getBuffer(EpicFightRenderTypes.makeTriangulated(captureRenderType)),
-                                    drawingFunction, packedLight, r, g, b, a, overlay, armature, poses);
-                        } finally {
-                            cpu.popCapturePass();
-                        }
-                    } else {
-                        this.drawPosed(poseStack, bufferSources.getBuffer(EpicFightRenderTypes.makeTriangulated(captureRenderType)),
-                                drawingFunction, packedLight, r, g, b, a, overlay, armature, poses);
-                    }
+                    this.drawPosed(poseStack, bufferSources.getBuffer(EpicFightRenderTypes.makeTriangulated(captureRenderType)),
+                            drawingFunction, packedLight, r, g, b, a, overlay, armature, poses);
                 }
                 logDrawDiagOnce(runtimeModelId, armature, poses, rebindApplied, maidEntity, "realcamera", poseStack,
                         runtime.currentEntity());
@@ -268,8 +270,8 @@ public class YSMMesh extends HumanoidMesh {
             // to Epic Fight's compute-shader path automatically when unavailable.
             com.ysmef.compat.model.RenderBridgeRegistry.GpuSkinRender gpu =
                     com.ysmef.compat.model.RenderBridgeRegistry.gpu();
-            if (texture != null && gpu != null && gpu.tryRender(this, poseStack, bufferSources, texture,
-                    packedLight, r, g, b, a, overlay, armature, poses)) {
+            if (texture != null && gpu != null && currentDrawPass.allowsDirectMaterial() && gpu.tryRender(this, poseStack, bufferSources, texture,
+                    packedLight, r, g, b, a, overlay, armature, poses, currentDrawPass)) {
                 logDrawDiagOnce(runtimeModelId, armature, poses, rebindApplied, maidEntity, "gpu", poseStack,
                         runtime.currentEntity());
                 return;
@@ -287,7 +289,7 @@ public class YSMMesh extends HumanoidMesh {
                     poseStack.popPose();
                 }
             } finally {
-                runtime.endDraw();
+                currentDrawPass = previousPass;
                 com.ysmef.compat.YsmDiag.onMeshDrawEnd();
             }
         }
@@ -454,10 +456,11 @@ public class YSMMesh extends HumanoidMesh {
             if (!guiEntityPreview && positionCount > CPU_PATH_MAX_VERTICES) {
                 logComputePreferredOnce(positionCount);
             }
-            if (cpu != null && (guiEntityPreview || positionCount <= CPU_PATH_MAX_VERTICES)
+            if (cpu != null && currentDrawPass.allowsDirectMaterial()
+                    && RenderPathPolicy.preferCpu(guiEntityPreview, positionCount, CPU_PATH_MAX_VERTICES)
                     && !(bufferSources instanceof net.minecraft.client.renderer.OutlineBufferSource)
                     && cpu.tryRender(this, poseStack, drawingFunction,
-                            packedLight, r, g, b, a, overlay, armature, poses)) {
+                            packedLight, r, g, b, a, overlay, armature, poses, currentDrawPass)) {
                 return;
             }
             // Optimized Iris compute path: identical visual output to Epic Fight's
@@ -473,7 +476,7 @@ public class YSMMesh extends HumanoidMesh {
             com.ysmef.compat.model.RenderBridgeRegistry.IrisSkinRender iris =
                     com.ysmef.compat.model.RenderBridgeRegistry.iris();
             if (iris != null && iris.tryRender(this, setup, poseStack, bufferSources,
-                    renderType, packedLight, r, g, b, a, overlay, armature, poses)) {
+                    renderType, packedLight, r, g, b, a, overlay, armature, poses, currentDrawPass)) {
                 com.ysmef.compat.YsmDiag.addNanos(com.ysmef.compat.YsmDiag.SLOT_COMPUTE_PATH, System.nanoTime() - tIris);
                 return;
             }
@@ -546,7 +549,7 @@ public class YSMMesh extends HumanoidMesh {
                 com.ysmef.compat.model.RenderBridgeRegistry.cpu();
         if (cpu != null) {
             cpu.tryRenderLastResort(this, poseStack, drawingFunction,
-                    packedLight, r, g, b, a, overlay, armature, poses);
+                    packedLight, r, g, b, a, overlay, armature, poses, currentDrawPass);
         }
     }
 

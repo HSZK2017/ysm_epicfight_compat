@@ -136,7 +136,8 @@ public class YSMPlayerRenderer extends PHumanoidRenderer<AbstractClientPlayer, A
 
     /** Whether the periodic slot check has already given up. */
     private static boolean slotCheckGaveUp = false;
-    private static int lastSlotCheckTick = Integer.MIN_VALUE;
+    private static int lastSlotCheckTick;
+    private static boolean slotCheckStarted;
 
     public static void rememberContext(EntityRendererProvider.Context rendererContext) {
         context = rendererContext;
@@ -195,9 +196,10 @@ public class YSMPlayerRenderer extends PHumanoidRenderer<AbstractClientPlayer, A
      * settles the slot once.
      */
     public static void ensureInFront(int tick) {
-        if (slotCheckGaveUp || context == null || tick - lastSlotCheckTick < 100) {
+        if (slotCheckGaveUp || context == null || (slotCheckStarted && tick - lastSlotCheckTick < 100)) {
             return;
         }
+        slotCheckStarted = true;
         lastSlotCheckTick = tick;
         try {
             Object engine = yesman.epicfight.client.ClientEngine.getInstance().renderEngine;
@@ -275,31 +277,33 @@ public class YSMPlayerRenderer extends PHumanoidRenderer<AbstractClientPlayer, A
     public void render(AbstractClientPlayer entity, AbstractClientPlayerPatch<AbstractClientPlayer> entitypatch,
                        LivingEntityRenderer<AbstractClientPlayer, PlayerModel<AbstractClientPlayer>> renderer,
                        MultiBufferSource buffer, PoseStack poseStack, int packedLight, float partialTicks) {
-        YsmWeaponPoseBridge.begin(entity, entitypatch);
-        try {
-            if (this.displaced != null && !handles(entity)) {
-                try {
-                    // The displaced renderer's own type arguments are whatever it
-                    // declared (Epic Fight's base declares four, and another addon's
-                    // mesh and armature types are not knowable here), so this one call
-                    // is made through the raw type rather than inventing type arguments
-                    // that would be wrong for every renderer but one.
-                    ((PatchedEntityRenderer) this.displaced).render(
-                            entity, entitypatch, renderer, buffer, poseStack, packedLight, partialTicks);
-                    return;
-                } catch (Throwable t) {
-                    if (DISPLACED_FAILED.add(this.displaced.getClass().getName())) {
-                        com.ysmef.compat.YSMEpicFightCompat.LOGGER.warn(
-                                "YSM-EF Compat: the player renderer this mod displaced ({}) threw; this mod's own path is used for the rest of the session",
-                                this.displaced.getClass().getName(), t);
+        com.ysmef.compat.model.runtime.YSMRuntimeBridge.withEntity(entity, () -> {
+            YsmWeaponPoseBridge.begin(entity, entitypatch);
+            try {
+                if (this.displaced != null && !DISPLACED_FAILED.contains(this.displaced.getClass().getName()) && !handles(entity)) {
+                    try {
+                        // The displaced renderer's own type arguments are whatever it
+                        // declared (Epic Fight's base declares four, and another addon's
+                        // mesh and armature types are not knowable here), so this one call
+                        // is made through the raw type rather than inventing type arguments
+                        // that would be wrong for every renderer but one.
+                        ((PatchedEntityRenderer) this.displaced).render(
+                                entity, entitypatch, renderer, buffer, poseStack, packedLight, partialTicks);
+                        return;
+                    } catch (Throwable t) {
+                        if (DISPLACED_FAILED.add(this.displaced.getClass().getName())) {
+                            com.ysmef.compat.YSMEpicFightCompat.LOGGER.warn(
+                                    "YSM-EF Compat: the player renderer this mod displaced ({}) threw; this mod's own path is used for the rest of the session",
+                                    this.displaced.getClass().getName(), t);
+                        }
+                        // Fall through to this renderer's own path.
                     }
-                    // Fall through to this renderer's own path.
                 }
+                super.render(entity, entitypatch, renderer, buffer, poseStack, packedLight, partialTicks);
+            } finally {
+                YsmWeaponPoseBridge.end();
             }
-            super.render(entity, entitypatch, renderer, buffer, poseStack, packedLight, partialTicks);
-        } finally {
-            YsmWeaponPoseBridge.end();
-        }
+        });
     }
 
     @Override

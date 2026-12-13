@@ -10,6 +10,8 @@ import org.joml.Matrix4f;
 import org.joml.Vector3f;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.AfterEach;
 import yesman.epicfight.api.utils.math.OpenMatrix4f;
 
 import java.io.IOException;
@@ -104,6 +106,12 @@ class LongHairContactProbeTest {
             {8, -0.05F, 0.95F, 0.0F, 0.11F},
             {9, 0.01F, 1.19F, -0.08F, 0.10F}};
 
+    @BeforeEach
+    void recordActualQueries() { YsmDynamicBoneSolver.enableProbeForTests(); }
+
+    @AfterEach
+    void releaseQueryRecords() { YsmDynamicBoneSolver.resetProbe(); }
+
     @Test
     void aRealHairChainUnderRealContact() throws Exception {
         String configured = configuredConfigRoot();
@@ -140,19 +148,21 @@ class LongHairContactProbeTest {
                 for (float speed : new float[]{0.0F, 4.0F}) {
                     Stimulus candidate = new Stimulus(speed, (float) Math.toRadians(degrees) * leanSign);
                     Run candidateRun = new Run(chain, candidate, true);
+                    Run freeRun = new Run(chain, candidate, false);
                     float solverDepth = 0.0F;
                     float drawnDepth = 0.0F;
                     for (int frame = 0; frame < CONTACT_FRAMES; frame++) {
                         candidateRun.step();
+                        freeRun.step();
                         solverDepth = Math.max(solverDepth, candidateRun.deepestSolverPenetration());
-                        drawnDepth = Math.max(drawnDepth, candidateRun.deepestPenetration());
+                        drawnDepth = Math.max(drawnDepth, freeRun.deepestPenetration());
                     }
                     sweep.add(String.format(Locale.ROOT,
                             "head lean %+.0f deg, velocity z=%+.1f blocks/s: penetration %.4f blocks"
                                     + " (solver's own test) / %.4f (drawn), correction applied %.4f",
                             Math.toDegrees(candidate.lean), candidate.forwardSpeed, solverDepth,
                             drawnDepth, candidateRun.correction()));
-                    if (best == null || solverDepth > bestDepth) {
+                    if (drawnDepth > 0.01F && (best == null || solverDepth > bestDepth)) {
                         bestDepth = solverDepth;
                         bestDrawn = drawnDepth;
                         best = candidate;
@@ -191,11 +201,13 @@ class LongHairContactProbeTest {
         float deepestSolver = 0.0F;
         float worstPhantom = 0.0F;
         float correctionTotal = 0.0F;
+        float controlTranslate = 0.0F;
         int worstFrame = -1;
         int worstSegment = -1;
         for (int frame = 0; frame < CONTACT_FRAMES + RECOVERY_FRAMES; frame++) {
             run.step();
             shadow.step();
+            controlTranslate = Math.max(controlTranslate, run.rootPivotControl());
             boolean contact = run.correction() > 1.0E-4F;
             if (contact) {
                 contactFrames++;
@@ -237,11 +249,10 @@ class LongHairContactProbeTest {
             }
         }
 
-        // The falsification control: the last frame's own rotations, each applied about the chain
+        // The falsification control: the episode's own rotations, each applied about the chain
         // root's pivot instead of the segment's own - the "correct the tip about the chain root"
         // response the report would need. Its residual is what the numbers above have to be read
         // against.
-        float controlTranslate = run.rootPivotControl();
 
         StringBuilder report = new StringBuilder();
         report.append("# long hair under contact: ").append(MODEL).append(' ').append(CHAIN)
@@ -632,6 +643,8 @@ class LongHairContactProbeTest {
         private final Vector3f[] origins;
         private final Vector3f[] parentOrigins;
         private final Vector3f[] pivots;
+        private final Vector3f[] queried;
+        private final boolean[] queriedThisFrame;
         private int frame;
 
         Run(Chain chain, Stimulus stimulus, boolean collide) {
@@ -653,10 +666,13 @@ class LongHairContactProbeTest {
             this.origins = new Vector3f[parts.length];
             this.parentOrigins = new Vector3f[parts.length];
             this.pivots = new Vector3f[parts.length];
+            this.queried = new Vector3f[parts.length];
+            this.queriedThisFrame = new boolean[parts.length];
             for (int i = 0; i < parts.length; i++) {
                 origins[i] = new Vector3f();
                 parentOrigins[i] = new Vector3f();
                 pivots[i] = new Vector3f();
+                queried[i] = new Vector3f();
             }
         }
 
@@ -676,6 +692,10 @@ class LongHairContactProbeTest {
             YsmMeshSecondaryMotion.simulate(state, pose, FRAME, velocity, NO_TURN,
                     colliding ? body : YsmDynamicBoneSolver.NO_COLLIDERS);
             for (int i = 0; i < parts.length; i++) {
+                var question = YsmDynamicBoneSolver.probeQuestionFor(i);
+                queriedThisFrame[i] = question != null && question.frame == YsmDynamicBoneSolver.probeFrame()
+                        && question.consulted > 0;
+                if (queriedThisFrame[i]) queried[i].set(question.askedPoint);
                 origins[i].set(transform(state.deltas[i], parts[i].bindPivot()));
                 pivots[i].set(pose.deform(parts[i].bindPivot()));
                 int parent = parts[i].parent();
@@ -755,11 +775,13 @@ class LongHairContactProbeTest {
 
         /** The centre of mass exactly as the solver computes it, for a cross-check. */
         Vector3f solverCom(int index) {
-            return new Vector3f(state.states[index].direction).mul(parts[index].lever())
-                    .add(pivots[index]);
+            // Snapshot the actual question before another Run advances the global probe pass.
+            // The old reconstruction omitted ancestors and could report phantom penetration.
+            return queriedThisFrame[index] ? new Vector3f(queried[index]) : modelCom(index);
         }
 
         float solverPenetration(int index) {
+            if (!queriedThisFrame[index]) return 0.0F;
             float worst = 0.0F;
             for (int v = 0; v < body.count(); v++) {
                 float gap = body.radius(v) + parts[index].radius();
@@ -816,8 +838,8 @@ class LongHairContactProbeTest {
             Matrix4f[] composed = new Matrix4f[parts.length];
             for (int i = 0; i < parts.length; i++) {
                 Matrix4f own = i == 0 ? new Matrix4f(state.jomlDeltas[i])
-                        : new Matrix4f(state.jomlDeltas[i]).mul(
-                                new Matrix4f(state.jomlDeltas[parts[i].parent()]).invert());
+                        : new Matrix4f(state.jomlDeltas[parts[i].parent()]).invert()
+                                .mul(state.jomlDeltas[i]);
                 // The pure rotation of this segment's own delta, re-centred on the chain root.
                 Matrix4f rotation = new Matrix4f(own).setTranslation(0.0F, 0.0F, 0.0F);
                 Matrix4f aboutRoot = new Matrix4f().translation(root.x, root.y, root.z)

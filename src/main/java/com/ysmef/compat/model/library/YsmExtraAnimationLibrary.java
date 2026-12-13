@@ -66,7 +66,6 @@ public final class YsmExtraAnimationLibrary {
      * aggregate for every converted model was O(N^2) disk I/O across a session.
      */
     private static final Path MAPPING_DIR = CONFIG_ROOT.resolve("extra_animation_mappings");
-    private static final Object MAPPING_WRITE_LOCK = new Object();
     private static final Path DESCRIPTOR_FILE = CONFIG_ROOT.resolve("extra_animation_templates.json");
     private static final String CONSTRUCTOR_PLACEHOLDER = "ysm_epicfight_compat:public/PLACEHOLDER";
 
@@ -79,7 +78,9 @@ public final class YsmExtraAnimationLibrary {
         return thread;
     });
 
-    private static final Set<String> PENDING_MODELS = ConcurrentHashMap.newKeySet();
+    /** Mutations share the class lock with the final writes of each wheel job. */
+    private static final Map<String, Object> PENDING_MODELS = new ConcurrentHashMap<>();
+    private static final Set<String> REBUILD_MODELS = ConcurrentHashMap.newKeySet();
     private static final Map<String, ModelMapping> MAPPING_CACHE = new ConcurrentHashMap<>();
     /** Models whose mapping was looked up and found nowhere: skip repeated render-tick disk reads. */
     private static final Set<String> MAPPING_MISS = ConcurrentHashMap.newKeySet();
@@ -94,6 +95,15 @@ public final class YsmExtraAnimationLibrary {
     private static volatile boolean REFLECTION_FAILED_LOGGED;
 
     private YsmExtraAnimationLibrary() {}
+
+    /** Null protects all public clips while a job has not published its mapping yet. */
+    static Set<String> liveTemplateIds() {
+        if (!PENDING_MODELS.isEmpty()) return null;
+        Set<String> ids = new java.util.HashSet<>(REGISTERED);
+        ids.addAll(REGISTERING);
+        MAPPING_CACHE.values().forEach(mapping -> mapping.entries().forEach(entry -> ids.add(entry.templateId())));
+        return ids;
+    }
 
     // ------------------------------------------------------------------
     // Data model
@@ -112,16 +122,20 @@ public final class YsmExtraAnimationLibrary {
 
     /**
      * Convert all wheel animations of an already loaded package and persist the
-     * model mapping. Called on a background worker by the base-mesh conversion
-     * path; safe to call directly because it never touches GL or registries.
+     * model mapping. Sampling stays outside the publication lock. Each write
+     * checks the ticket so a reload or source replacement revokes old work.
      */
-    public static void convertModel(YsmModelPackage pkg) {
+    private static void convertModel(YsmModelPackage pkg, Object ticket) {
         if (pkg == null || pkg.geometry == null) {
             return;
         }
-        ensureTemplatesLoaded();
         List<WheelEntry> entries = new ArrayList<>();
         for (Map.Entry<String, String> extra : pkg.extraAnimations.entrySet()) {
+            synchronized (YsmExtraAnimationLibrary.class) {
+                if (PENDING_MODELS.get(pkg.modelId) != ticket) {
+                    return;
+                }
+            }
             String wheelAnimation = extra.getKey();
             if (wheelAnimation.isEmpty() || wheelAnimation.startsWith("#")) {
                 continue;
@@ -141,15 +155,27 @@ public final class YsmExtraAnimationLibrary {
                         wheelAnimation, pkg.modelId);
                 continue;
             }
-            TemplateDescriptor descriptor = findOrCreateTemplate(clip);
+            TemplateDescriptor descriptor;
+            synchronized (YsmExtraAnimationLibrary.class) {
+                if (PENDING_MODELS.get(pkg.modelId) != ticket) {
+                    return;
+                }
+                ensureTemplatesLoaded();
+                descriptor = findOrCreateTemplate(clip);
+            }
             if (descriptor != null) {
                 entries.add(new WheelEntry(wheelAnimation, descriptor.id(), clip.loop, clip.length));
             }
         }
         // Flush the descriptor file once for the whole batch (serializing every
         // template's frame data per template was the model-switch freeze).
-        flushDescriptors();
-        updateMapping(pkg.modelId, entries);
+        synchronized (YsmExtraAnimationLibrary.class) {
+            if (PENDING_MODELS.get(pkg.modelId) != ticket) {
+                return;
+            }
+            flushDescriptors();
+            updateMapping(pkg.modelId, entries);
+        }
         if (!entries.isEmpty()) {
             YSMEpicFightCompat.LOGGER.info(
                     "YSM-EF Compat: converted {} wheel animations for model '{}' ({} public templates)",
@@ -160,7 +186,7 @@ public final class YsmExtraAnimationLibrary {
     private static synchronized TemplateDescriptor findOrCreateTemplate(YsmExtraFrameWriter.Clip clip) {
         String hash = YsmWheelFrameHash.of(clip);
         for (TemplateDescriptor descriptor : TEMPLATES.values()) {
-            if (descriptor.hash().equals(hash)) {
+            if (descriptor.hash().equals(hash) && GeneratedPack.isPublishedFile(PUBLIC_DIR.resolve(descriptor.id() + ".json"))) {
                 return descriptor;
             }
         }
@@ -357,8 +383,6 @@ public final class YsmExtraAnimationLibrary {
 
     private static void updateMapping(String modelId, List<WheelEntry> entries) {
         ModelMapping mapping = new ModelMapping(modelId, entries);
-        MAPPING_CACHE.put(modelId, mapping);
-        MAPPING_MISS.remove(modelId);
 
         // Per-model sidecar: one small atomic write instead of parsing and
         // rewriting the whole session aggregate for every converted model.
@@ -368,13 +392,14 @@ public final class YsmExtraAnimationLibrary {
         models.add(modelId, GSON.toJsonTree(mapping));
         root.add("models", models);
         Path sidecar = mappingSidecar(modelId);
-        synchronized (MAPPING_WRITE_LOCK) {
-            try {
-                GeneratedPack.writeFileAtomic(sidecar, GSON.toJson(root).getBytes(StandardCharsets.UTF_8));
-            } catch (Exception e) {
-                YSMEpicFightCompat.LOGGER.warn("YSM-EF Compat: failed to write extra animation mapping for '{}'", modelId, e);
-            }
+        try {
+            GeneratedPack.writeFileAtomic(sidecar, GSON.toJson(root).getBytes(StandardCharsets.UTF_8));
+            REBUILD_MODELS.remove(modelId);
+        } catch (Exception e) {
+            YSMEpicFightCompat.LOGGER.warn("YSM-EF Compat: failed to write extra animation mapping for '{}'", modelId, e);
         }
+        MAPPING_CACHE.put(modelId, mapping);
+        MAPPING_MISS.remove(modelId);
     }
 
     private static Path mappingSidecar(String modelId) {
@@ -389,21 +414,29 @@ public final class YsmExtraAnimationLibrary {
         // Negative cache: findEntry() retries every tick while a wheel animation
         // waits for conversion; without this each tick re-read the mapping files
         // from disk on the render thread.
-        if (MAPPING_MISS.contains(modelId)) {
+        if (REBUILD_MODELS.contains(modelId) || MAPPING_MISS.contains(modelId) || PENDING_MODELS.containsKey(modelId)) {
             return null;
         }
-        ModelMapping mapping = readMappingFile(mappingSidecar(modelId), modelId);
-        if (mapping == null) {
-            // Backward compatibility with caches written by older builds.
-            mapping = readMappingFile(MAPPING_FILE, modelId);
-        }
-        if (mapping != null) {
-            MAPPING_CACHE.put(modelId, mapping);
-            MAPPING_MISS.remove(modelId);
+        synchronized (YsmExtraAnimationLibrary.class) {
+            cached = MAPPING_CACHE.get(modelId);
+            if (cached != null) {
+                return cached;
+            }
+            if (REBUILD_MODELS.contains(modelId) || MAPPING_MISS.contains(modelId) || PENDING_MODELS.containsKey(modelId)) {
+                return null;
+            }
+            ModelMapping mapping = readMappingFile(mappingSidecar(modelId), modelId);
+            if (mapping == null) {
+                // Backward compatibility with caches written by older builds.
+                mapping = readMappingFile(MAPPING_FILE, modelId);
+            }
+            if (mapping != null) {
+                MAPPING_CACHE.put(modelId, mapping);
+            } else {
+                MAPPING_MISS.add(modelId);
+            }
             return mapping;
         }
-        MAPPING_MISS.add(modelId);
-        return null;
     }
 
     private static ModelMapping readMappingFile(Path file, String modelId) {
@@ -636,27 +669,16 @@ public final class YsmExtraAnimationLibrary {
         if (modelId == null || modelId.isEmpty()) {
             return;
         }
-        if (loadMapping(modelId) != null) {
+        if (PENDING_MODELS.containsKey(modelId) || loadMapping(modelId) != null) {
             return;
         }
-        if (!PENDING_MODELS.add(modelId)) {
-            return;
-        }
-        CONVERT_POOL.submit(() -> {
-            try {
-                YsmModelPackage pkg = YsmModelPackage.load(modelId);
-                if (pkg != null) {
-                    convertModel(pkg);
-                }
-            } catch (Throwable t) {
-                YSMEpicFightCompat.LOGGER.warn("YSM-EF Compat: wheel animation conversion failed for '{}'", modelId, t);
-            } finally {
-                PENDING_MODELS.remove(modelId);
+        synchronized (YsmExtraAnimationLibrary.class) {
+            if (!PENDING_MODELS.containsKey(modelId) && loadMapping(modelId) == null) {
+                submitConversion(modelId);
             }
-        });
+        }
     }
 
-    private static final Set<String> REMAP_PENDING_MODELS = ConcurrentHashMap.newKeySet();
     private static final Set<String> REMAP_CHECKED_MODELS = ConcurrentHashMap.newKeySet();
 
     /**
@@ -664,29 +686,78 @@ public final class YsmExtraAnimationLibrary {
      * contain the requested animation (legacy mapping missing classified
      * submenu entries). Runs at most once per model per session.
      */
-    private static void remapConvertedAsync(String modelId) {
-        if (modelId == null || modelId.isEmpty() || !REMAP_CHECKED_MODELS.add(modelId)) {
+    private static synchronized void remapConvertedAsync(String modelId) {
+        if (modelId == null || modelId.isEmpty() || PENDING_MODELS.containsKey(modelId)
+                || !REMAP_CHECKED_MODELS.add(modelId)) {
             return;
         }
-        if (!REMAP_PENDING_MODELS.add(modelId)) {
-            return;
-        }
+        submitConversion(modelId);
+    }
+
+    /** A new base conversion owns the mapping, even if a legacy sidecar exists. */
+    static synchronized void reconvertAsync(String modelId) {
+        enqueueConversion(modelId, beginReconversion(modelId));
+    }
+
+    static synchronized Object beginReconversion(String modelId) {
+        invalidateModel(modelId);
+        return newTicket(modelId);
+    }
+
+    static synchronized void invalidateModel(String modelId) {
+        PENDING_MODELS.remove(modelId);
+        MAPPING_CACHE.remove(modelId);
+        MAPPING_MISS.remove(modelId);
+        REMAP_CHECKED_MODELS.remove(modelId);
+        REBUILD_MODELS.add(modelId);
+    }
+
+    private static void submitConversion(String modelId) {
+        enqueueConversion(modelId, newTicket(modelId));
+    }
+
+    private static Object newTicket(String modelId) {
+        Object ticket = new Object();
+        PENDING_MODELS.put(modelId, ticket);
+        return ticket;
+    }
+
+    private static void enqueueConversion(String modelId, Object ticket) {
         CONVERT_POOL.submit(() -> {
             try {
+                synchronized (YsmExtraAnimationLibrary.class) {
+                    if (PENDING_MODELS.get(modelId) != ticket) {
+                        return;
+                    }
+                }
                 YsmModelPackage pkg = YsmModelPackage.load(modelId);
                 if (pkg != null) {
-                    convertModel(pkg);
+                    convertModel(pkg, ticket);
                 }
             } catch (Throwable t) {
-                YSMEpicFightCompat.LOGGER.warn("YSM-EF Compat: wheel animation remap failed for '{}'", modelId, t);
+                YSMEpicFightCompat.LOGGER.warn("YSM-EF Compat: wheel animation conversion failed for '{}'", modelId, t);
             } finally {
-                REMAP_PENDING_MODELS.remove(modelId);
+                synchronized (YsmExtraAnimationLibrary.class) {
+                    PENDING_MODELS.remove(modelId, ticket);
+                }
             }
         });
     }
 
+    static void convertPublishedModel(YsmModelPackage pkg, Object ticket) {
+        try {
+            convertModel(pkg, ticket);
+        } catch (Throwable t) {
+            YSMEpicFightCompat.LOGGER.warn("YSM-EF Compat: wheel animation conversion failed for '{}'", pkg.modelId, t);
+        } finally {
+            synchronized (YsmExtraAnimationLibrary.class) {
+                PENDING_MODELS.remove(pkg.modelId, ticket);
+            }
+        }
+    }
+
     /** Forget cached mappings/descriptors after model reloads. */
-    public static void invalidateAll() {
+    public static synchronized void invalidateAll() {
         MAPPING_CACHE.clear();
         MAPPING_MISS.clear();
         TEMPLATES.clear();
@@ -695,7 +766,7 @@ public final class YsmExtraAnimationLibrary {
         REGISTERED.clear();
         REGISTER_QUEUE.clear();
         REMAP_CHECKED_MODELS.clear();
-        REMAP_PENDING_MODELS.clear();
+        PENDING_MODELS.clear();
         descriptorFileDirty = false;
         // On a full resource reload Epic Fight drops resourcepack-animation
         // registrations itself; templates will be re-registered on next lookup.

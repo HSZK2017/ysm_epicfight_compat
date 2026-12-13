@@ -6,6 +6,8 @@ import com.google.gson.JsonElement;
 import com.google.gson.JsonObject;
 import com.google.gson.JsonParser;
 import org.junit.jupiter.api.Assumptions;
+import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 
@@ -13,28 +15,18 @@ import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.Paths;
+import java.lang.reflect.Field;
+import java.util.Map;
 
 import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
  * The manifest must not lose the entries a session never looked at.
  *
- * <p>The defect this pins is silent and cumulative. The mirror behind {@link ManifestStore} holds
- * only the models <i>this session</i> read or converted ({@link ManifestStore#entry} loads one at a
- * time), and the render thread only asks for the models it draws - so a session that converted a
- * single new model wrote a manifest containing that one model, and every other converted model's
- * entry was gone. The install's own manifest is the evidence: a library of converted models reduced
- * to the two entries a test session had touched. The next session then has no verified entry for the
- * others, so it re-converts all of them - decrypt, re-write a multi-megabyte mesh JSON and runtime
- * JSON, re-cache the textures - for a whole library because one model was added.
- *
  * <p>The test drives the real store against the real path it uses (relative to the JVM's working
- * directory, which for the Gradle test task is the project) and cleans up after itself: it plants a
- * manifest with three entries, reads one, converts a fourth, waits for the background writer, and
- * requires all four to be present. Before the fix the write carried only what the mirror held, and
- * the three planted entries were dropped. The assertion depends only on the file's contents, so it
- * does not care what else in the suite has touched the in-memory mirror.
+ * directory), simulating a fresh in-memory snapshot for each file fixture.
  */
 class ManifestStoreMergeTest {
 
@@ -42,6 +34,32 @@ class ManifestStoreMergeTest {
     private static final Path MANIFEST = Paths.get("config", "ysm_epicfight_compat", "manifest.json");
 
     private static final String NEW_MODEL = "manifest-merge-new.ysm";
+
+    private Field snapshotField;
+    private Object previousSnapshot;
+    private Map<String, JsonObject> updates;
+    private Map<String, JsonObject> previousUpdates;
+
+    @BeforeEach
+    @SuppressWarnings("unchecked")
+    void isolateSnapshot() throws Exception {
+        snapshotField = ManifestStore.class.getDeclaredField("diskSnapshot");
+        snapshotField.setAccessible(true);
+        Field updatesField = ManifestStore.class.getDeclaredField("MANIFEST_MODELS");
+        updatesField.setAccessible(true);
+        previousSnapshot = snapshotField.get(null);
+        updates = (Map<String, JsonObject>) updatesField.get(null);
+        previousUpdates = Map.copyOf(updates);
+        updates.clear();
+        snapshotField.set(null, null);
+    }
+
+    @AfterEach
+    void restoreSnapshot() throws Exception {
+        updates.clear();
+        updates.putAll(previousUpdates);
+        snapshotField.set(null, previousSnapshot);
+    }
 
     @Test
     @DisplayName("an update during the writer's final handoff is persisted")
@@ -121,8 +139,15 @@ class ManifestStoreMergeTest {
             Files.createDirectories(MANIFEST.getParent());
             Files.writeString(MANIFEST, seeded.toString(), StandardCharsets.UTF_8);
 
-            // One model read (as the render thread reads the models it draws), one converted.
-            ManifestStore.entry("manifest-merge-b.ysm");
+            assertNotNull(ManifestStore.entry("manifest-merge-b.ysm"));
+            // The disk snapshot is loaded in one pass. After the initial lookup,
+            // a different ID and a miss must still be served from the snapshot.
+            JsonObject changed = new JsonObject();
+            changed.add("manifest-merge-absent.ysm", entryOf("manifest-merge-absent.ysm"));
+            seeded.add("models", changed);
+            Files.writeString(MANIFEST, seeded.toString(), StandardCharsets.UTF_8);
+            assertNotNull(ManifestStore.entry("manifest-merge-a.ysm"));
+            assertNull(ManifestStore.entry("manifest-merge-absent.ysm"));
             ManifestStore.update(NEW_MODEL, entryOf(NEW_MODEL));
 
             JsonObject onDisk = awaitManifest(NEW_MODEL);

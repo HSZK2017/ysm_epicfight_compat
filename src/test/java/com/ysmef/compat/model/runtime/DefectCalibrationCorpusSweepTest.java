@@ -211,7 +211,7 @@ class DefectCalibrationCorpusSweepTest {
                 model = YSMGeoModel.fromBinary(binary);
                 scaleW = binary.widthScale;
                 scaleH = binary.heightScale;
-            } catch (Throwable t) {
+            } catch (Exception t) {
                 skipped++;
                 continue;
             }
@@ -707,7 +707,7 @@ class DefectCalibrationCorpusSweepTest {
                 model = YSMGeoModel.fromBinary(binary);
                 scaleW = binary.widthScale;
                 scaleH = binary.heightScale;
-            } catch (Throwable t) {
+            } catch (Exception t) {
                 skipped++;
                 continue;
             }
@@ -1054,7 +1054,7 @@ class DefectCalibrationCorpusSweepTest {
                 model = YSMGeoModel.fromBinary(binary);
                 scaleW = binary.widthScale;
                 scaleH = binary.heightScale;
-            } catch (Throwable t) {
+            } catch (Exception t) {
                 skipped++;
                 continue;
             }
@@ -1322,7 +1322,7 @@ class DefectCalibrationCorpusSweepTest {
                 model = YSMGeoModel.fromBinary(binary);
                 scaleW = binary.widthScale;
                 scaleH = binary.heightScale;
-            } catch (Throwable t) {
+            } catch (Exception t) {
                 skipped++;
                 continue;
             }
@@ -2080,7 +2080,7 @@ class DefectCalibrationCorpusSweepTest {
                 model = YSMGeoModel.fromBinary(binary);
                 scaleW = binary.widthScale;
                 scaleH = binary.heightScale;
-            } catch (Throwable t) {
+            } catch (Exception t) {
                 skipped++;
                 continue;
             }
@@ -2356,7 +2356,7 @@ class DefectCalibrationCorpusSweepTest {
                 model = YSMGeoModel.fromBinary(binary);
                 scaleW = binary.widthScale;
                 scaleH = binary.heightScale;
-            } catch (Throwable t) {
+            } catch (Exception t) {
                 skipped++;
                 continue;
             }

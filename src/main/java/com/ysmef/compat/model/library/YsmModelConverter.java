@@ -1,9 +1,8 @@
 package com.ysmef.compat.model.library;
 
 import com.ysmef.compat.YSMEpicFightCompat;
+import com.ysmef.compat.model.GeneratedPack;
 import com.ysmef.compat.model.TextureStore;
-import com.ysmef.compat.model.library.EFMeshJsonWriter;
-import com.ysmef.compat.model.library.YsmExtraAnimationLibrary;
 import com.ysmef.compat.ysm.YsmModelPackage;
 import net.minecraft.resources.ResourceLocation;
 
@@ -37,10 +36,17 @@ final class YsmModelConverter {
      * cache texture bytes). Pure CPU/disk work on model-local data; shared
      * registries are only touched by the caller thread when merging results.
      */
-    ModelResult convertModel(String modelId) {
+    ModelResult convertModel(String modelId, GeneratedPack.StagedFiles staged) {
+        return convertModel(YsmModelPackage.load(modelId), staged);
+    }
+
+    ModelResult convertModel(YsmModelPackage pkg, GeneratedPack.StagedFiles staged) {
+        if (pkg == null) {
+            return null;
+        }
+        String modelId = pkg.modelId;
         try {
-            YsmModelPackage pkg = YsmModelPackage.load(modelId);
-            if (pkg == null || pkg.geometry == null) {
+            if (pkg.geometry == null) {
                 YSMEpicFightCompat.LOGGER.warn("YSM-EF Compat: skipping model '{}' (failed to load geometry)", modelId);
                 return null;
             }
@@ -50,23 +56,19 @@ final class YsmModelConverter {
                 ResourceLocation rl = TextureStore.locationOf(modelId, entry.getKey());
                 int[] info = pkg.textureInfo.get(entry.getKey());
                 byte[] data = entry.getValue();
-                TextureStore.persistTexture(modelId, entry.getKey(), data, info);
+                TextureStore.stageTexture(staged, rl, data, info);
                 textures.add(new TextureEntry(entry.getKey(), rl, data, info, GeneratedModelCache.sha256Hex(data), data.length));
             }
             String defaultTextureRL = TextureStore.defaultTextureOf(modelId, pkg);
 
             String meshId = TextureStore.sanitize(modelId);
-            Path outFile = meshDir.resolve(meshId + ".json");
-            Path runtimeFile = runtimeDir.resolve(meshId + ".json");
+            Path outFile = staged.stage(meshDir.resolve(meshId + ".json"));
+            Path runtimeFile = staged.stage(runtimeDir.resolve(meshId + ".json"));
             int quads = EFMeshJsonWriter.write(pkg, outFile, runtimeFile, defaultTextureRL);
             if (quads < 0) {
                 YSMEpicFightCompat.LOGGER.warn("YSM-EF Compat: skipping model '{}' (no geometry after conversion)", modelId);
                 return null;
             }
-            // Convert the model's wheel-selectable GEO animations into sampled
-            // Avalon-style frame animation templates (deduplicated in public/).
-            YsmExtraAnimationLibrary.convertModel(pkg);
-
             String meshHash = GeneratedModelCache.sha256Hex(outFile);
             long meshSize = Files.size(outFile);
             String runtimeHash = GeneratedModelCache.sha256Hex(runtimeFile);

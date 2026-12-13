@@ -241,8 +241,10 @@ public final class ManifestStore {
     private static final Path MANIFEST =
             Paths.get("config", "ysm_epicfight_compat").resolve("manifest.json");
 
-    /** modelId -> manifest entry (written by workers, read by the render thread). */
+    /** Entries updated since the initial disk snapshot. Values are owned by this store. */
     private static final Map<String, JsonObject> MANIFEST_MODELS = new ConcurrentHashMap<>();
+    /** Read-only after publication. An empty object also records a completed load. */
+    private static volatile JsonObject diskSnapshot;
 
     /** Incremented on every entry change; the background writer re-runs while the version moved. */
     private static final java.util.concurrent.atomic.AtomicInteger MANIFEST_VERSION =
@@ -264,47 +266,53 @@ public final class ManifestStore {
     /**
      * The manifest entry of one model, or null when the manifest is missing,
      * predates the current generator version, or has no entry for the model.
-     * Served from the in-memory mirror (single disk read + parse on first
-     * access); callers get a copy, so a worker's sig-refresh mutation of its
-     * own entry can never race a render-thread read.
+     * Called by a model worker: the first access reads the whole manifest once.
+     * Callers get a copy so fingerprint refreshes cannot mutate the snapshot.
      */
     public static JsonObject entry(String modelId) {
-        JsonObject cached = MANIFEST_MODELS.get(modelId);
-        if (cached != null) {
-            return cached.deepCopy();
+        JsonObject snapshot = loadedSnapshot();
+        JsonElement entry = MANIFEST_MODELS.get(modelId);
+        if (entry == null) {
+            entry = snapshot.get(modelId);
         }
-        try {
-            if (!Files.isRegularFile(MANIFEST)) {
-                return null;
-            }
-            JsonObject manifest = JsonParser.parseString(Files.readString(MANIFEST, StandardCharsets.UTF_8)).getAsJsonObject();
-            if (!manifest.has("generator") || !isCurrentGenerator(manifest.get("generator"), CACHE_KEY)
-                    || !manifest.has("models") || !manifest.get("models").isJsonObject()) {
-                return null;
-            }
-            JsonObject modelEntry = manifest.getAsJsonObject("models").getAsJsonObject(modelId);
-            if (modelEntry == null
-                    || !modelEntry.has("sig") || !modelEntry.has("csig")
-                    || !modelEntry.has("mesh") || !modelEntry.has("mhash") || !modelEntry.has("msize")
-                    || !modelEntry.has("rhash") || !modelEntry.has("rsize")) {
-                return null;
-            }
-            MANIFEST_MODELS.put(modelId, modelEntry);
-            return modelEntry.deepCopy();
-        } catch (Exception e) {
-            // A corrupt manifest and a missing one both mean "no verified entry", so the answer stays
-            // null - but they are not the same event, and folding them together made a persistently
-            // unreadable manifest indistinguishable from a plain cache miss: every model re-converted,
-            // for the rest of the session, with nothing in the log to say why.
-            com.ysmef.compat.YSMEpicFightCompat.LOGGER.debug(
-                    "YSM-EF Compat: conversion manifest unreadable, treating it as empty: {}", e.toString());
+        if (entry == null || !entry.isJsonObject()) {
             return null;
+        }
+        JsonObject modelEntry = entry.getAsJsonObject();
+        if (!modelEntry.has("sig") || !modelEntry.has("csig")
+                || !modelEntry.has("mesh") || !modelEntry.has("mhash") || !modelEntry.has("msize")
+                || !modelEntry.has("rhash") || !modelEntry.has("rsize")) {
+            return null;
+        }
+        return modelEntry.deepCopy();
+    }
+
+    private static JsonObject loadedSnapshot() {
+        JsonObject snapshot = diskSnapshot;
+        if (snapshot != null) {
+            return snapshot;
+        }
+        synchronized (MANIFEST_SNAPSHOT_LOCK) {
+            if (diskSnapshot == null) {
+                diskSnapshot = onDiskEntries();
+            }
+            return diskSnapshot;
+        }
+    }
+
+    /** Worker-only metadata snapshot, including models not used in this session. */
+    static JsonObject snapshot() {
+        synchronized (MANIFEST_SNAPSHOT_LOCK) {
+            JsonObject result = loadedSnapshot().deepCopy();
+            MANIFEST_MODELS.forEach((id, entry) -> result.add(id, entry.deepCopy()));
+            return result;
         }
     }
 
     /** Whether the mirror currently holds an entry for the model (no disk access). */
     public static boolean contains(String modelId) {
-        return MANIFEST_MODELS.containsKey(modelId);
+        JsonObject snapshot = diskSnapshot;
+        return MANIFEST_MODELS.containsKey(modelId) || (snapshot != null && snapshot.has(modelId));
     }
 
     /**
@@ -314,29 +322,26 @@ public final class ManifestStore {
      * conversion (O(N^2) I/O that blocked the render thread's ensureModel).
      */
     public static void update(String modelId, JsonObject modelEntry) {
-        MANIFEST_MODELS.put(modelId, modelEntry);
+        MANIFEST_MODELS.put(modelId, modelEntry.deepCopy());
         MANIFEST_VERSION.incrementAndGet();
         scheduleWrite();
     }
 
     /**
-     * Replace the whole manifest (full generation run) and persist it
-     * synchronously: generateAll is a rare, explicit command, so the write is
-     * immediate instead of coalesced.
+     * Explicit bulk import for maintenance tools: persist synchronously rather than coalescing.
+     * Production lazy loading uses update(), which preserves untouched entries.
      *
      * <p>This one write is a <b>full rewrite</b> - the caller has just produced one entry per model it
      * converted - so it does not carry the file's other entries forward. See
      * {@link #scheduleWrite} for the lazy path, which must.
      */
     public static void replaceAll(JsonObject models) {
-        MANIFEST_MODELS.clear();
-        for (Map.Entry<String, JsonElement> entry : models.entrySet()) {
-            if (entry.getValue().isJsonObject()) {
-                MANIFEST_MODELS.put(entry.getKey(), entry.getValue().getAsJsonObject());
-            }
+        synchronized (MANIFEST_SNAPSHOT_LOCK) {
+            MANIFEST_MODELS.clear();
+            diskSnapshot = models.deepCopy();
+            MANIFEST_VERSION.incrementAndGet();
+            writeSnapshot();
         }
-        MANIFEST_VERSION.incrementAndGet();
-        writeSnapshot(false);
     }
 
     /**
@@ -355,7 +360,7 @@ public final class ManifestStore {
                 try {
                     while (true) {
                         int version = MANIFEST_VERSION.get();
-                        writeSnapshot(true);
+                        writeSnapshot();
                         // The last version check and the handoff to a future
                         // writer must be atomic with scheduleWrite(). Otherwise
                         // an update between the check and clearing the flag is
@@ -379,39 +384,19 @@ public final class ManifestStore {
     }
 
     /**
-     * Serializes the two writers (the coalescing background thread and {@link #replaceAll}'s
-     * synchronous one) against each other. The merge below is a read-modify-write of the manifest
-     * file, so two of them interleaving would lose one side's entries.
+     * Serializes initial loading and disk writes, including a full replacement.
      */
     private static final Object MANIFEST_SNAPSHOT_LOCK = new Object();
 
-    /**
-     * Write the mirror out as the manifest.
-     *
-     * <p><b>{@code carryUntouchedEntries} is the fix for a silent cache loss</b>, and it is on every
-     * lazy write. The mirror holds only the models <i>this session</i> has read or converted:
-     * {@link #entry} loads one entry at a time, and the render thread only ever asks for the models
-     * it is drawing - so a session that converts a single new model wrote a manifest containing that
-     * one model and nothing else, and every other model's cache entry was gone. The next session then
-     * re-verified nothing and re-converted all of them: decrypt, re-write the mesh JSON and the
-     * runtime JSON, re-cache the textures, for a whole library, because one model was added. The
-     * installed manifest's own history shows it - a library of converted models reduced to the two
-     * entries a test session had touched.
-     *
-     * <p>So a lazy write merges the entries already on disk (when the file was written by this same
-     * generator - a stale file's entries are not resurrected) under the mirror, which wins on any key
-     * it holds. The full generation run does not merge: it has just produced every entry it wants.
-     */
-    private static void writeSnapshot(boolean carryUntouchedEntries) {
+    /** Persist current updates over the complete baseline, retaining untouched models. */
+    private static void writeSnapshot() {
         synchronized (MANIFEST_SNAPSHOT_LOCK) {
             JsonObject models = new JsonObject();
-            if (carryUntouchedEntries) {
-                for (Map.Entry<String, JsonElement> entry : onDiskEntries().entrySet()) {
-                    models.add(entry.getKey(), entry.getValue());
-                }
+            for (Map.Entry<String, JsonElement> entry : loadedSnapshot().entrySet()) {
+                models.add(entry.getKey(), entry.getValue());
             }
             for (Map.Entry<String, JsonObject> entry : MANIFEST_MODELS.entrySet()) {
-                models.add(entry.getKey(), entry.getValue().deepCopy());
+                models.add(entry.getKey(), entry.getValue());
             }
             JsonObject manifest = new JsonObject();
             manifest.addProperty("generator", CACHE_KEY);
@@ -430,8 +415,7 @@ public final class ManifestStore {
      * The model entries of the manifest already on disk, or an empty object when there is none or it
      * was written by a different generator (in which case its entries are not this build's to keep).
      *
-     * <p>Read inside the snapshot lock, by the writer thread or by {@code generateAll}: one extra
-     * read of a small JSON file per coalesced write, which is what the cached entries are worth.
+     * <p>Read once inside the snapshot lock, by the first model worker or writer.
      */
     private static JsonObject onDiskEntries() {
         try {
@@ -446,8 +430,8 @@ public final class ManifestStore {
             JsonElement models = manifest.get("models");
             return models != null && models.isJsonObject() ? models.getAsJsonObject() : new JsonObject();
         } catch (Exception e) {
-            // An unreadable file is treated as empty, exactly as entry() treats it: the write must
-            // still happen, and the entries it cannot read are the ones it cannot keep.
+            YSMEpicFightCompat.LOGGER.debug(
+                    "YSM-EF Compat: conversion manifest unreadable, treating it as empty: {}", e.toString());
             return new JsonObject();
         }
     }

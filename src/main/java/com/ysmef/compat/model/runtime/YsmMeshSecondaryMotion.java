@@ -7,6 +7,7 @@ import com.ysmef.compat.model.YSMMesh;
 import net.minecraft.client.Minecraft;
 import net.minecraft.util.Mth;
 import net.minecraft.world.entity.LivingEntity;
+import net.minecraft.world.entity.player.Player;
 import net.minecraft.world.phys.Vec3;
 import org.joml.Matrix4f;
 import org.joml.Quaternionf;
@@ -52,9 +53,9 @@ import java.util.Map;
  *
  * <h2>What feeds the dynamics</h2>
  *
- * <p>A segment's pivot is its bone's bind pivot carried through the joint transform of the
- * pose about to be drawn, and its rest direction is the bind direction carried through the
- * same transform - so the swing is measured against the animation without the swing. The
+ * <p>A segment swings about its contact anchor carried through the joint transform of the
+ * pose about to be drawn. Its rest vector runs from that anchor to the bind centre of mass,
+ * transformed by the same pose, including scale. The
  * body's own velocity enters as airflow in the model's frame, which is what makes a skirt
  * flare and hair stream while running.
  *
@@ -81,6 +82,9 @@ public final class YsmMeshSecondaryMotion {
     /** Mutable simulation state for one entity and one model. */
     static final class State {
         final YsmPhysicsParts.Model parts;
+        /** Reused within one resolved segment, after its parent has finished. */
+        final Matrix4f deformationScratch = new Matrix4f();
+        final Matrix4f inverseDeformationScratch = new Matrix4f();
         final YsmDynamicBoneSolver.SegmentState[] states;
         final YsmBodyColliders colliders;
         /**
@@ -222,6 +226,7 @@ public final class YsmMeshSecondaryMotion {
         /** How far each segment's centre of mass was pushed by a collision, blocks. */
         final float[] lastContact;
         double lastStepSeconds = -1.0;
+        final PhysicsFrameGate frameGate = new PhysicsFrameGate();
         long frames;
         int detailLogged;
         State(YsmPhysicsParts.Model parts, YsmBodyColliders colliders, float maxAnglePerJoint) {
@@ -288,6 +293,8 @@ public final class YsmMeshSecondaryMotion {
         private final YsmEntityMotionStates<State> entities = new YsmEntityMotionStates<>();
         boolean logged;
         boolean colliderLogged;
+        /** Whether the one-line distance-LOD notice has been printed for this model. */
+        boolean lodLogged;
 
         PreparedModel(YsmPhysicsParts.Model parts, YsmBodyColliders colliders, float maxAnglePerJoint) {
             this.parts = parts;
@@ -317,8 +324,25 @@ public final class YsmMeshSecondaryMotion {
         }
     }
 
-    private static final Map<YSMMesh, PreparedModel> STATES =
+    private static final Map<YSMMesh, Preparation> STATES =
             java.util.Collections.synchronizedMap(new java.util.WeakHashMap<>());
+    private static final java.util.concurrent.Semaphore PREPARATION_SLOTS = new java.util.concurrent.Semaphore(2);
+    private static final java.util.concurrent.ExecutorService PREPARATION_WORKER =
+            java.util.concurrent.Executors.newSingleThreadExecutor(task -> {
+                Thread worker = new Thread(task, "ysm-ef-physics-prepare");
+                worker.setDaemon(true);
+                return worker;
+            });
+    private static volatile int preparationGeneration;
+
+    private static final class Preparation {
+        final java.lang.ref.WeakReference<YSMRuntimeModel> model;
+        volatile PreparedModel result;
+
+        Preparation(YSMRuntimeModel model) {
+            this.model = new java.lang.ref.WeakReference<>(model);
+        }
+    }
 
     /** Models already reported as drawn on a foreign armature, so the warning is not a flood. */
     private static final java.util.Set<String> MISMATCH_LOGGED =
@@ -328,7 +352,10 @@ public final class YsmMeshSecondaryMotion {
 
     /** Forget every model's state (world leave, resource reload). */
     public static void clear() {
-        STATES.clear();
+        synchronized (STATES) {
+            preparationGeneration++;
+            STATES.clear();
+        }
         YsmPhysicsParts.clear();
         clearProbePoints();
         MISMATCH_LOGGED.clear();
@@ -343,6 +370,11 @@ public final class YsmMeshSecondaryMotion {
      * <p>Called after {@code YSMRuntimeBridge.apply} has cleared the mesh's runtime
      * transforms, because those transforms are what this writes: an earlier caller's output
      * must not be composed with this one's.
+     *
+     * <p>Work is distance-limited (see {@link AnimatorLod#physicsCadence}): from 40 blocks the
+     * solver steps every second frame, and beyond 64 it is not stepped at all and the last
+     * computed swing is redrawn. The mesh write always runs, so the visible effect of the LOD
+     * is "the swing stops updating far away", never "the pieces jump back to their bind pose".
      *
      * @param mesh     the converted mesh being drawn
      * @param model    the model behind it
@@ -382,16 +414,17 @@ public final class YsmMeshSecondaryMotion {
             return;
         }
 
-        PreparedModel prepared;
+        Preparation preparation;
         synchronized (STATES) {
-            prepared = STATES.get(mesh);
-            if (prepared == null) {
-                prepared = create(mesh, model);
-                if (prepared == null) {
-                    return;
-                }
-                STATES.put(mesh, prepared);
+            preparation = STATES.get(mesh);
+            if (preparation == null || preparation.model.get() != model) {
+                schedulePreparation(mesh, model);
+                return;
             }
+        }
+        PreparedModel prepared = preparation.result;
+        if (prepared == null || prepared.parts.isEmpty()) {
+            return;
         }
         State state = prepared.stateFor(entity, entity.level());
 
@@ -431,53 +464,78 @@ public final class YsmMeshSecondaryMotion {
             return;
         }
 
-        double now = System.nanoTime() / 1.0E9D;
-        float dt = state.lastStepSeconds < 0.0 ? 0.0F : (float) (now - state.lastStepSeconds);
-        state.lastStepSeconds = now;
-
-        // Collision volumes: placed by the same transform the skinning uses, so a volume
-        // follows exactly what is drawn. A failure leaves the previous placement and is
-        // reported, rather than being silently simulated as "no collisions".
+        // F6: distance LOD for the solver. This is the most expensive per-model per-frame work
+        // in battle mode - every segment integrated, every collision volume tested - and it
+        // used to run at full rate for every drawn model regardless of where it was. The bands
+        // are the animator's (AnimatorLod): full rate within 40 blocks, every second frame up
+        // to 64, and beyond that the solver is not stepped at all. Frozen frames still write
+        // the last computed deltas below, so the model keeps the pose it had instead of
+        // snapping back to the bind pose; when the solver resumes, dt measures the gap and is
+        // clamped inside YsmDynamicBoneSolver (MAX_DT), which is what keeps a frozen-then-near
+        // model from being flung by the missed interval.
+        AnimatorLod.PhysicsCadence cadence = AnimatorLod.physicsCadence(distanceSquaredToViewer(entity));
+        if (!prepared.lodLogged && cadence != AnimatorLod.PhysicsCadence.EVERY_FRAME) {
+            // Once per model, on the first frame the LOD actually withholds work: a model that
+            // never leaves the near band should not announce a throttle it never uses.
+            prepared.lodLogged = true;
+            YSMEpicFightCompat.LOGGER.info(
+                    "YSM-EF Compat: [physics] distance LOD of '{}': every frame within {} blocks, every second frame within {}, last computed pose held beyond that",
+                    model.modelId, Math.round(AnimatorLod.NEAR_DISTANCE), Math.round(AnimatorLod.FAR_DISTANCE));
+        }
+        boolean simulating = state.frameGate.advance(YSMRuntimeBridge.frameId(), cadence);
+        state.frames = state.frameGate.frames();
         boolean colliding = false;
-        boolean collisionWanted = state.colliders != null && YsmPhysicsTuning.collisionEnabled();
-        if (collisionWanted) {
-            colliding = state.colliders.update(armature, poses);
-            if (!prepared.colliderLogged) {
-                prepared.colliderLogged = true;
-                if (colliding) {
-                    YSMEpicFightCompat.LOGGER.info(
-                            "YSM-EF Compat: [physics] collision volumes of '{}': {}",
-                            model.modelId, state.colliders.describe());
-                } else {
-                    YSMEpicFightCompat.LOGGER.warn(
-                            "YSM-EF Compat: [physics] collision volumes of '{}' could not be placed; the pieces swing without them",
-                            model.modelId);
+        float dt = 0.0F;
+        YsmPhysicsParts.Segment[] segments = state.parts.segments();
+        if (simulating) {
+            double now = YSMRuntimeBridge.frameSeconds();
+            dt = state.lastStepSeconds < 0.0 ? 0.0F : (float) (now - state.lastStepSeconds);
+            // Deliberately not advanced on a skipped frame: the gap is real elapsed time, and
+            // the solver clamps it (MAX_DT) on resume. Recording the skipped frame's clock
+            // would silently drop that time from the integration instead.
+            state.lastStepSeconds = now;
+
+            // Collision volumes: placed by the same transform the skinning uses, so a volume
+            // follows exactly what is drawn. A failure leaves the previous placement and is
+            // reported, rather than being silently simulated as "no collisions".
+            boolean collisionWanted = state.colliders != null && YsmPhysicsTuning.collisionEnabled();
+            if (collisionWanted) {
+                colliding = state.colliders.update(armature, poses);
+                if (!prepared.colliderLogged) {
+                    prepared.colliderLogged = true;
+                    if (colliding) {
+                        YSMEpicFightCompat.LOGGER.info(
+                                "YSM-EF Compat: [physics] collision volumes of '{}': {}",
+                                model.modelId, state.colliders.describe());
+                    } else {
+                        YSMEpicFightCompat.LOGGER.warn(
+                                "YSM-EF Compat: [physics] collision volumes of '{}' could not be placed; the pieces swing without them",
+                                model.modelId);
+                    }
                 }
             }
-        }
 
-        Vector3f bodyVelocity = bodyVelocity(entity);
-        float[] turn = bodyTurn(state, entity, dt);
+            Vector3f bodyVelocity = bodyVelocity(entity);
+            float[] turn = bodyTurn(state, entity, dt);
 
-        // The author's physics animation decides **which** bones move and **how they are tuned**:
-        // that is where the declared part list and each bone's spring frequency and damping come
-        // from (see YsmPhysicsParts, and the [physics] line create() logs about the author's rig).
-        // It does not decide where the pieces are drawn, and there is deliberately no branch here
-        // that would let it. An expression's output is a keyframe, and a keyframe whose input is the
-        // body's own motion reads on screen exactly as the report described: a piece flung out and
-        // snapped home, with no lever, no mass and nothing to collide with. Every segment of every
-        // model is therefore integrated by the pendulum solver against the pose about to be drawn,
-        // with the author's parameters.
-        state.frames++;
-        YsmPhysicsParts.Segment[] segments = state.parts.segments();
-        YsmDynamicBoneSolver.Colliders colliders =
-                colliding ? state.colliders : YsmDynamicBoneSolver.NO_COLLIDERS;
-        if (state.live == null) {
-            state.live = new ArmaturePose();
+            // The author's physics animation decides **which** bones move and **how they are tuned**:
+            // that is where the declared part list and each bone's spring frequency and damping come
+            // from (see YsmPhysicsParts, and the [physics] line create() logs about the author's rig).
+            // It does not decide where the pieces are drawn, and there is deliberately no branch here
+            // that would let it. An expression's output is a keyframe, and a keyframe whose input is the
+            // body's own motion reads on screen exactly as the report described: a piece flung out and
+            // snapped home, with no lever, no mass and nothing to collide with. Every segment of every
+            // model is therefore integrated by the pendulum solver against the pose about to be drawn,
+            // with the author's parameters.
+            YsmDynamicBoneSolver.Colliders colliders =
+                    colliding ? state.colliders : YsmDynamicBoneSolver.NO_COLLIDERS;
+            if (state.live == null) {
+                state.live = new ArmaturePose();
+            }
+            state.live.armature = armature;
+            state.live.poses = poses;
+            simulate(state, state.live, dt, bodyVelocity, turn, colliders);
         }
-        state.live.armature = armature;
-        state.live.poses = poses;
-        simulate(state, state.live, dt, bodyVelocity, turn, colliders);
 
         float maxDegrees = 0.0F;
         float maxDisplacement = 0.0F;
@@ -515,12 +573,21 @@ public final class YsmMeshSecondaryMotion {
             logHeadRegion(model, mesh, state, armature, poses);
         }
         if (state.frames % 240 == 0) {
-            YSMEpicFightCompat.LOGGER.info(
-                    "YSM-EF Compat: [physics] frame {}: dt={}ms, max swing={}deg, max displacement={} blocks, {} of {} bone(s) moving, collision {}",
-                    state.frames, Math.round(dt * 1000.0F),
-                    Math.round(maxDegrees * 10.0F) / 10.0F,
-                    Math.round(maxDisplacement * 1000.0F) / 1000.0F, moving, segments.length,
-                    colliding ? "active" : "inactive");
+            // F11: this used to be an unconditional INFO line per model every four seconds -
+            // several lines a second in a battle with a handful of players, and it is purely
+            // diagnostic. Gated like the other [diag] output; the first three per-segment
+            // detail dumps below stay unconditional because they are bounded (three per model)
+            // and are what tells "nothing classified" from "computed but not drawn" on a
+            // normal player's log.
+            if (YsmDiag.isEnabled()) {
+                YSMEpicFightCompat.LOGGER.info(
+                        "YSM-EF Compat: [physics] frame {}: dt={}ms, max swing={}deg, max displacement={} blocks, {} of {} bone(s) moving, collision {}",
+                        state.frames, Math.round(dt * 1000.0F),
+                        Math.round(maxDegrees * 10.0F) / 10.0F,
+                        Math.round(maxDisplacement * 1000.0F) / 1000.0F, moving, segments.length,
+                        cadence == AnimatorLod.PhysicsCadence.FROZEN ? "frozen by distance LOD"
+                                : colliding ? "active" : "inactive");
+            }
             if (state.detailLogged < 3) {
                 state.detailLogged++;
                 StringBuilder detail = new StringBuilder();
@@ -586,10 +653,35 @@ public final class YsmMeshSecondaryMotion {
         }
     }
 
-    private static PreparedModel create(YSMMesh mesh, YSMRuntimeModel model) {
+    /** Render thread with STATES held. Reserve memory capacity before copying geometry. */
+    private static void schedulePreparation(YSMMesh mesh, YSMRuntimeModel model) {
+        if (!PREPARATION_SLOTS.tryAcquire()) {
+            return;
+        }
+        Preparation preparation = new Preparation(model);
+        STATES.put(mesh, preparation);
+        int generation = preparationGeneration;
+        try {
+            YsmPhysicsGeometry geometry = YsmPhysicsGeometry.capture(mesh);
+            PREPARATION_WORKER.execute(() -> {
+                try {
+                    if (generation == preparationGeneration) {
+                        preparation.result = create(geometry, model);
+                    }
+                } finally {
+                    PREPARATION_SLOTS.release();
+                }
+            });
+        } catch (RuntimeException e) {
+            PREPARATION_SLOTS.release();
+            YSMEpicFightCompat.LOGGER.warn("YSM-EF Compat: could not prepare physics for '{}'", model.modelId, e);
+        }
+    }
+
+    private static PreparedModel create(YsmPhysicsGeometry mesh, YSMRuntimeModel model) {
         try {
             YsmPhysicsTuning tuning = YsmPhysicsTuning.current();
-            YsmPhysicsParts.Model parts = YsmPhysicsParts.build(model, mesh,
+            YsmPhysicsParts.Model parts = YsmPhysicsParts.buildFromGeometry(model, mesh,
                     (float) tuning.frequency(), (float) tuning.dampingRatio(),
                     (float) tuning.maxAngle, (float) tuning.maxAngleRoot);
             if (parts.isEmpty()) {
@@ -599,7 +691,7 @@ public final class YsmMeshSecondaryMotion {
             } else {
                 reportDeclaredRig(model, parts);
             }
-            YsmBodyColliders colliders = parts.isEmpty() ? null : YsmBodyColliders.build(mesh, model);
+            YsmBodyColliders colliders = parts.isEmpty() ? null : YsmBodyColliders.buildFromGeometry(mesh, model);
             // The per-joint limit is what one joint may swing; the piece's own total is scaled from
             // it by how many joints the piece has, so a long chain is not shared into stillness.
             PreparedModel prepared = new PreparedModel(parts, colliders, (float) tuning.maxAngle);
@@ -1335,13 +1427,25 @@ public final class YsmMeshSecondaryMotion {
         // M = pose x toOrigin, the deformation Epic Fight applies to this joint's geometry;
         // it maps the mesh's bind space to the posed model space.
         OpenMatrix4f deformation = OpenMatrix4f.mul(jointPose, toOrigin, state.deformations[index]);
-        Vector3f pivot = transformPoint(deformation, segment.bindPivot(), state.pivots[index]);
-        Vector3f restDir = transformDirection(deformation, segment.bindRest(), state.restDirections[index]);
+        // Drawing rotates about the contact hinge, so the solver's pendulum must run from
+        // that same hinge to the actual centre of mass. Pose scale also changes its length.
+        Vector3f pivot = transformPoint(deformation, segment.bindAnchor(), state.pivots[index]);
+        Vector3f restDir = state.restDirections[index].set(segment.bindPivot())
+                .add(segment.bindRest()).sub(segment.bindAnchor());
+        transformDirection(deformation, restDir, restDir);
         if (restDir.lengthSquared() < 1.0E-8F) {
             state.jomlDeltas[index].identity();
             return;
         }
-        restDir.normalize();
+        float posedLever = restDir.length();
+        restDir.div(posedLever);
+        Matrix4f frame = copyDeformation(deformation, state.deformationScratch);
+        float determinant = frame.determinant();
+        if (!Float.isFinite(determinant) || Math.abs(determinant) < 1.0E-12F) {
+            state.jomlDeltas[index].identity();
+            return;
+        }
+        Matrix4f inverseFrame = frame.invert(state.inverseDeformationScratch);
 
         // The collision solver must see the same remaining chain allowance as the final mesh
         // transform. Otherwise it can push a panel clear of a leg using an angle that the
@@ -1376,13 +1480,9 @@ public final class YsmMeshSecondaryMotion {
         // ------------------------------------------------------------------
         // What this piece's ANCESTORS move it by, as the rigid motion they are.
         //
-        // The solver answers "which way does this piece swing about its own bind pivot", and the mesh
-        // does not draw it there: `buildSegmentDelta` builds this piece's own swing about its contact
-        // anchor, and the composition at the end of this method then folds that under every ancestor's
-        // delta in turn. So the point the piece is DRAWN at is the point the solver holds, carried by
-        // the ancestors - and until this line existed, the collision test was asked about the point
-        // before that carry, a piece that is not on screen. Measured on the reported model, that was
-        // 0.489 blocks of error on `LM`, with the collision test firing 9.8 million times a run.
+        // The solver works about the posed contact anchor. The mesh also composes every ancestor's
+        // bind-space delta, so collision queries need that carry in posed space. Passing the bind
+        // matrix directly would use the wrong origin and orientation after the joint has moved.
         //
         // Taken from the parent's composed delta, which `resolveSegment` has already built by the time
         // this line runs (the parent is resolved first, a few lines above), so this costs one matrix
@@ -1392,7 +1492,10 @@ public final class YsmMeshSecondaryMotion {
         // ------------------------------------------------------------------
         Matrix4f ancestorFrame = null;
         if (hasParent) {
-            ancestorFrame = state.ancestorFrames[index].set(state.jomlDeltas[parent]);
+            // Parent deltas act in bind space, while collision queries are in posed space.
+            // D * parentDelta * inverse(D) is the carry the rendered child actually receives.
+            ancestorFrame = state.ancestorFrames[index].set(frame)
+                    .mul(state.jomlDeltas[parent]).mul(inverseFrame);
         }
         YsmDynamicBoneSolver.INSTANCE.setProbeSegment(index);
         YsmDynamicBoneSolver.INSTANCE.update(state.states[index],
@@ -1400,9 +1503,9 @@ public final class YsmMeshSecondaryMotion {
                 YsmPhysicsMotionLimits.airDrag(segment, (float) YsmPhysicsTuning.airDrag()),
                 segment.verticalFollow(), DOWN_IN_MODEL_SPACE,
                 pivot, restDir,
-                segment.lever(), segment.frequency(), segment.coefficient(), segment.mass(),
+                posedLever, segment.frequency(), segment.coefficient(), segment.mass(),
                 allowed, bodyVelocity, colliders, segment.radius(), null,
-                turn[0], turn[1], dt, scratch, state.pivotRotations[index], ancestorFrame);
+                turn[0], turn[1], dt, scratch, state.pivotRotations[index], ancestorFrame, allowed);
         // Recorded here, at the one place a segment is handed to the solver, so "this piece was
         // integrated" is a fact about what ran rather than about what the code looks like.
         state.integrated[index] = true;
@@ -1413,9 +1516,9 @@ public final class YsmMeshSecondaryMotion {
         // would flatten the skirt's authored spread into parallel strips.
         boolean coupled = relaxTowardsNeighbours(state, index, dt);
 
-        if (coupled && segment.category() == YsmPhysicsParts.Category.CLOTH) {
-            YsmDynamicBoneSolver.INSTANCE.projectCoupledCloth(state.states[index], pivot, restDir,
-                    segment.lever(), allowed, colliders, segment.radius(), scratch, ancestorFrame);
+        if (coupled) {
+            YsmDynamicBoneSolver.INSTANCE.projectCoupledSegment(state.states[index], pivot, restDir,
+                    posedLever, allowed, colliders, segment.radius(), scratch, ancestorFrame);
         }
 
         float ownAngle = state.states[index].lastAngle;
@@ -1455,7 +1558,7 @@ public final class YsmMeshSecondaryMotion {
         // travels. Angles lie about how far a piece actually moved - forty degrees of a
         // two-centimetre strand is a millimetre, forty degrees of a forearm-long panel is most
         // of a block - so this is the number that says which kind of report you are looking at.
-        state.lastDisplacement[index] = 2.0F * segment.lever() * (float) Math.sin(ownAngle * 0.5F);
+        state.lastDisplacement[index] = 2.0F * posedLever * (float) Math.sin(ownAngle * 0.5F);
 
         // The swing is a model-space rotation; the part transform acts in bind space, so it is
         // conjugated out of the joint's deformation and applied about the point the piece is HELD by -
@@ -1464,11 +1567,14 @@ public final class YsmMeshSecondaryMotion {
         // (the reported top-of-head cap, pivot 0.107 blocks from its nearest vertex) rotating about the
         // pivot sweeps the end the piece is attached by, and that sweep is the whole-piece slide the
         // user reports as the hair lifting off the skull and sinking into it. The anchor is measured
-        // once per model in YsmPhysicsParts#contactAnchor; nothing about the solved angle changes, since
-        // the solver never sees it. Without a pivot the piece swings about the model origin.
-        bindSwingOf(deformation, scratch, bindRotation);
+        // once per model in YsmPhysicsParts#contactAnchor and is also the solver's pivot, so the
+        // collision lever and the drawn centre of mass describe the same pendulum.
         Matrix4f delta = state.jomlDeltas[index];
-        buildSegmentDelta(segment.bindAnchor(), bindRotation, delta);
+        // Full affine conjugation also preserves the identity under non-uniform scale.
+        // A quaternion-only change of basis loses that scale and moves the visible centre
+        // away from the point the collider queried.
+        delta.set(inverseFrame).translate(pivot).rotate(scratch)
+                .translate(-pivot.x, -pivot.y, -pivot.z).mul(frame);
         if (hasParent) {
             // Composed under the parent so a nested piece keeps its shape: the parent's swing
             // carries the child, and the child's own swing is measured from there.
@@ -1549,7 +1655,6 @@ public final class YsmMeshSecondaryMotion {
 
     // Scratch, so a per-frame update allocates nothing.
     private static final Quaternionf scratch = new Quaternionf();
-    private static final Quaternionf bindRotation = new Quaternionf();
     private static final Quaternionf deformationRotation = new Quaternionf();
     private static final Matrix4f jomlScratch = new Matrix4f();
     /**
@@ -1563,6 +1668,14 @@ public final class YsmMeshSecondaryMotion {
      * fails when a call order changes, and this value is read across two statements.
      */
     private static final Matrix4f composeScratch = new Matrix4f();
+
+    private static Matrix4f copyDeformation(OpenMatrix4f m, Matrix4f out) {
+        // The skinning position reader uses xyz with input w=1 and discards output w.
+        // Some EF pose/toOrigin products carry a noncanonical fourth row; treating it
+        // as projective here would disagree with that actual vertex-position contract.
+        return out.set(m.m00, m.m01, m.m02, 0.0F, m.m10, m.m11, m.m12, 0.0F,
+                m.m20, m.m21, m.m22, 0.0F, m.m30, m.m31, m.m32, 1.0F);
+    }
     private static final Vector3f bodyScratch = new Vector3f();
     /** The identity, for scaling a swing down toward no rotation at all. */
     private static final Quaternionf IDENTITY = new Quaternionf();
@@ -1619,6 +1732,24 @@ public final class YsmMeshSecondaryMotion {
     private static OpenMatrix4f toOriginOf(Armature armature, int joint) {
         Joint skeletonJoint = armature.searchJointById(joint);
         return skeletonJoint == null ? null : skeletonJoint.getToOrigin();
+    }
+
+    /**
+     * Squared distance from the entity to the viewer, for the distance LOD.
+     *
+     * <p>The reference is the local player rather than the camera: it is what the animator's
+     * distance bands already use (AnimatorLod), so both cadences change at the same moment,
+     * and it needs no camera setup - a GUI/preview draw without a local player gets distance 0,
+     * i.e. full rate, which is the safe direction (simulating is the pre-LOD behaviour).
+     */
+    private static double distanceSquaredToViewer(LivingEntity entity) {
+        try {
+            Player local = Minecraft.getInstance().player;
+            return local == null || local == entity ? 0.0D : entity.distanceToSqr(local);
+        } catch (Throwable t) {
+            // A render call in an unusual state must not disable a model's physics.
+            return 0.0D;
+        }
     }
 
     /**

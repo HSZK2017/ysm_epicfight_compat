@@ -5,7 +5,6 @@ import com.ysmef.compat.access.YSMBattleMode;
 import com.ysmef.compat.access.YSMModelAccess;
 import com.ysmef.compat.model.YSMMesh;
 import com.ysmef.compat.model.library.YSMMeshLibrary;
-import com.ysmef.compat.model.runtime.YSMRuntimeBridge;
 import net.minecraft.client.player.AbstractClientPlayer;
 import net.minecraft.resources.ResourceLocation;
 import net.minecraft.world.entity.LivingEntity;
@@ -168,7 +167,7 @@ public final class YSMMeshSelector {
     }
 
     /**
-     * Shared core: apply the runtime model id, current entity and texture
+     * Shared core: apply the runtime model id and texture
      * override to a resolved mesh accessor and return it for the Epic Fight
      * render pipeline.
      */
@@ -188,7 +187,6 @@ public final class YSMMeshSelector {
             }
             mesh.setTextureOverride(texture);
             logMeshUsedOnce(entity, modelId, textureName, texture, displayName);
-            YSMRuntimeBridge.setCurrentEntity(entity);
         } catch (Throwable t) {
             YSMEpicFightCompat.LOGGER.warn(
                     "YSM-EF Compat: failed to load generated mesh for '{}', falling back to Epic Fight default mesh",

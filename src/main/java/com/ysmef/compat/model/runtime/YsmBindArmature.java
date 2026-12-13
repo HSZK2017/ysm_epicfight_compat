@@ -233,16 +233,17 @@ public final class YsmBindArmature {
       }
    }
 
-   public static HumanoidArmature getArmature(String modelId, YSMMesh mesh) {
+   public static synchronized HumanoidArmature getArmature(String modelId, YSMMesh mesh) {
       if (modelId == null) {
          return null;
       } else {
-         com.ysmef.compat.model.runtime.YSMRuntimeModel runtime = com.ysmef.compat.model.runtime.YSMRuntimeModel.get(modelId);
+         com.ysmef.compat.model.runtime.YSMRuntimeModel runtime = com.ysmef.compat.model.runtime.YSMRuntimeModel.getIfReady(modelId);
          if (runtime != null && runtime.bones.length != 0) {
             com.ysmef.compat.model.runtime.YsmBindArmature.Entry entry = BY_MODEL.get(modelId);
             if (entry != null && entry.runtime == runtime) {
                return entry.armature;
             } else {
+               invalidate(modelId);
                HumanoidArmature built = build(modelId, runtime, mesh);
                if (built == null) {
                   return null;
@@ -262,7 +263,18 @@ public final class YsmBindArmature {
       return entry == null ? null : entry.armature;
    }
 
-   public static void invalidateAll() {
+   /** Release every bind cache owned by a model, including its saved pose. */
+   public static synchronized void invalidate(String modelId) {
+      Entry removed = BY_MODEL.remove(modelId);
+      FIST_BY_MODEL.remove(modelId);
+      if (removed != null) {
+         synchronized (POSES) {
+            POSES.remove(removed.armature);
+         }
+      }
+   }
+
+   public static synchronized void invalidateAll() {
       BY_MODEL.clear();
       FIST_BY_MODEL.clear();
       synchronized (POSES) {

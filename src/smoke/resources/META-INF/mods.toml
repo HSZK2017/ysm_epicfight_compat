@@ -1,0 +1,13 @@
+modLoader="javafml"
+loaderVersion="[47,)"
+license="MIT"
+[[mods]]
+modId="ysmef_architecture_smoke"
+version="1.0.0"
+displayName="YSM-EF architecture smoke harness"
+[[dependencies.ysmef_architecture_smoke]]
+modId="ysm_epicfight_compat"
+mandatory=true
+versionRange="[1.10.3,)"
+ordering="AFTER"
+side="CLIENT"

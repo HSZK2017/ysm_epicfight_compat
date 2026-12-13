@@ -2,6 +2,7 @@ package com.ysmef.compat.gpu;
 
 import com.ysmef.compat.YSMEpicFightCompat;
 import com.ysmef.compat.model.YSMMesh;
+import com.ysmef.compat.model.DrawPass;
 import com.ysmef.compat.model.library.YSMMeshLibrary;
 import com.ysmef.compat.mixin.accessor.RenderSystemAccessorMixin;
 import com.mojang.blaze3d.platform.GlStateManager;
@@ -79,9 +80,9 @@ public final class YsmGpuRenderPath {
             public boolean tryRender(YSMMesh mesh, PoseStack poseStack, MultiBufferSource bufferSources,
                                      ResourceLocation texture, int packedLight,
                                      float r, float g, float b, float a, int overlay,
-                                     Armature armature, OpenMatrix4f[] poses) {
+                                     Armature armature, OpenMatrix4f[] poses, DrawPass pass) {
                 return YsmGpuRenderPath.tryRender(mesh, poseStack, bufferSources, texture,
-                        packedLight, r, g, b, a, overlay, armature, poses);
+                        packedLight, r, g, b, a, overlay, armature, poses, pass);
             }
 
             @Override
@@ -121,14 +122,20 @@ public final class YsmGpuRenderPath {
     private static final Vector3f[] currentLights = new Vector3f[2];
     private static final OpenMatrix4f jointScratch = new OpenMatrix4f();
 
+    // The three caches below are render-thread only and deliberately
+    // unsynchronized (F11): tryRender runs during entity rendering, and every
+    // mutator (disposeMesh/disposeAll) is reached through the MeshReleaser
+    // contract, which YSMMeshLibrary invokes from the client tick / reload
+    // listener - i.e. the same render thread. Mesh keys are strong identities;
+    // armature keys are weak identities so eviction can release their skeletons.
     /** GPU resources per mesh instance (one YSMMesh instance per model, shared by all players). */
     private static final Map<YSMMesh, YsmGpuMesh> GPU_MESHES = new IdentityHashMap<>();
     /** Meshes whose upload failed; never retried until the mesh is rebuilt. */
     private static final Set<YSMMesh> UNSUPPORTED = ConcurrentHashMap.newKeySet();
     /** Per-armature to-origin matrices (joint space -> model space), keyed by armature identity. */
-    private static final Map<Armature, OpenMatrix4f[]> TO_ORIGIN_CACHE = new IdentityHashMap<>();
+    private static final Map<Armature, OpenMatrix4f[]> TO_ORIGIN_CACHE = new com.google.common.collect.MapMaker().weakKeys().makeMap();
     /** Per-armature pose length, keyed by armature identity. */
-    private static final Map<Armature, Integer> POSE_LENGTH_CACHE = new IdentityHashMap<>();
+    private static final Map<Armature, Integer> POSE_LENGTH_CACHE = new com.google.common.collect.MapMaker().weakKeys().makeMap();
 
     private static boolean failureLogged = false;
 
@@ -507,7 +514,8 @@ public final class YsmGpuRenderPath {
      */
     public static boolean tryRender(YSMMesh mesh, PoseStack poseStack, MultiBufferSource bufferSources,
                                     ResourceLocation texture, int packedLight, float r, float g, float b, float a,
-                                    int overlay, @Nullable Armature armature, @Nullable OpenMatrix4f[] poses) {
+                                    int overlay, @Nullable Armature armature, @Nullable OpenMatrix4f[] poses, DrawPass pass) {
+        if (pass == null || !pass.allowsDirectMaterial()) return false;
         long t0 = com.ysmef.compat.YsmDiag.isEnabled() ? System.nanoTime() : 0L;
         // Linked to the loaded YSM fork's own GPU toggle: ModernYSM's UseGpuRenderer
         // (kept in sync), or this mod's enableGpuRender config for OpenYSM/LegacyYSM.
@@ -897,29 +905,28 @@ public final class YsmGpuRenderPath {
     }
 
     private static OpenMatrix4f[] toOriginOf(Armature armature, int jointCount) {
-        synchronized (TO_ORIGIN_CACHE) {
-            OpenMatrix4f[] cached = TO_ORIGIN_CACHE.get(armature);
-            Integer cachedLen = POSE_LENGTH_CACHE.get(armature);
-            if (cached != null && cachedLen != null && cachedLen == jointCount) {
-                return cached;
-            }
-            OpenMatrix4f[] toOrigin = new OpenMatrix4f[jointCount];
-            for (int j = 0; j < jointCount; j++) {
-                Joint joint = armature.searchJointById(j);
-                toOrigin[j] = joint != null ? joint.getToOrigin() : OpenMatrix4f.IDENTITY;
-            }
-            TO_ORIGIN_CACHE.put(armature, toOrigin);
-            POSE_LENGTH_CACHE.put(armature, jointCount);
-            return toOrigin;
+        // Render-thread only, no lock: see the field comment on TO_ORIGIN_CACHE.
+        OpenMatrix4f[] cached = TO_ORIGIN_CACHE.get(armature);
+        Integer cachedLen = POSE_LENGTH_CACHE.get(armature);
+        if (cached != null && cachedLen != null && cachedLen == jointCount) {
+            return cached;
         }
+        OpenMatrix4f[] toOrigin = new OpenMatrix4f[jointCount];
+        for (int j = 0; j < jointCount; j++) {
+            Joint joint = armature.searchJointById(j);
+            toOrigin[j] = joint != null ? joint.getToOrigin() : OpenMatrix4f.IDENTITY;
+        }
+        TO_ORIGIN_CACHE.put(armature, toOrigin);
+        POSE_LENGTH_CACHE.put(armature, jointCount);
+        return toOrigin;
     }
 
     private static YsmGpuMesh getOrBuild(YSMMesh mesh, int jointCount) {
-        synchronized (GPU_MESHES) {
-            YsmGpuMesh gpu = GPU_MESHES.get(mesh);
-            if (gpu != null) {
-                return gpu;
-            }
+        // Render-thread only, no lock: build and dispose both run on the render
+        // thread, so the single-threaded check-build-store below cannot race.
+        YsmGpuMesh existing = GPU_MESHES.get(mesh);
+        if (existing != null) {
+            return existing;
         }
         YsmGpuMesh built;
         try {
@@ -928,19 +935,9 @@ public final class YsmGpuRenderPath {
             YSMEpicFightCompat.LOGGER.warn("YSM-EF Compat: GPU mesh upload failed for '{}', using Epic Fight compute path", mesh.getRuntimeModelId(), t);
             built = null;
         }
-        synchronized (GPU_MESHES) {
-            YsmGpuMesh gpu = GPU_MESHES.get(mesh);
-            if (gpu != null) {
-                if (built != null) {
-                    built.dispose();
-                }
-                return gpu;
-            }
-            if (built != null) {
-                GPU_MESHES.put(mesh, built);
-            }
-        }
-        if (built == null) {
+        if (built != null) {
+            GPU_MESHES.put(mesh, built);
+        } else {
             UNSUPPORTED.add(mesh);
         }
         return built;
@@ -948,10 +945,7 @@ public final class YsmGpuRenderPath {
 
     /** Free the GPU resources of one mesh (eviction / reload). Must run on the render thread. */
     public static void disposeMesh(YSMMesh mesh) {
-        YsmGpuMesh gpu;
-        synchronized (GPU_MESHES) {
-            gpu = GPU_MESHES.remove(mesh);
-        }
+        YsmGpuMesh gpu = GPU_MESHES.remove(mesh);
         if (gpu != null) {
             gpu.dispose();
         }
@@ -963,23 +957,19 @@ public final class YsmGpuRenderPath {
 
     /** Free every GPU mesh and per-armature cache (resource reload). Must run on the render thread. */
     public static void disposeAll() {
-        synchronized (GPU_MESHES) {
-            for (YsmGpuMesh gpu : GPU_MESHES.values()) {
-                try {
-                    gpu.dispose();
-                } catch (Throwable ignored) {
-                }
+        for (YsmGpuMesh gpu : GPU_MESHES.values()) {
+            try {
+                gpu.dispose();
+            } catch (Throwable ignored) {
             }
-            GPU_MESHES.clear();
         }
+        GPU_MESHES.clear();
         UNSUPPORTED.clear();
         GPU_SKIP_DIAG.clear();
         GPU_INPUT_DIAG.clear();
         GPU_ACTIVE_LOGGED.clear();
-        synchronized (TO_ORIGIN_CACHE) {
-            TO_ORIGIN_CACHE.clear();
-            POSE_LENGTH_CACHE.clear();
-        }
+        TO_ORIGIN_CACHE.clear();
+        POSE_LENGTH_CACHE.clear();
     }
 
     private static void refreshLights() {

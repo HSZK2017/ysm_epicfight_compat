@@ -149,8 +149,9 @@ public final class YsmWheelPlayback {
         // Mirror YSM's persistent roaming toggles (accessory switches) even
         // though YSM's own script evaluator is idle in battle mode.
         if (modelRef != null) {
+            com.ysmef.compat.model.library.YSMMeshLibrary.ensureModel(modelRef.modelId());
             com.ysmef.compat.model.runtime.YSMRuntimeModel runtime =
-                    com.ysmef.compat.model.runtime.YSMRuntimeModel.get(modelRef.modelId());
+                    com.ysmef.compat.model.runtime.YSMRuntimeModel.getIfReady(modelRef.modelId());
             YsmModelVariableState.onWheelAnimationStarted(player, modelRef.modelId(), wheelAnimation,
                     runtime == null ? java.util.Set.of() : runtime.modelVariableNames());
         }

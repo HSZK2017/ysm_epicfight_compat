@@ -5,6 +5,7 @@ import java.io.DataOutputStream;
 import java.io.IOException;
 import java.io.InputStream;
 import java.io.OutputStream;
+import java.io.UTFDataFormatException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -72,12 +73,36 @@ public final class ModelBlob {
         return hash;
     }
 
-    /** The serialized package; throws when the file content exceeds {@code maxBytes}. */
+    /**
+     * The serialized package; throws when the file content exceeds {@code maxBytes}.
+     *
+     * <p>Sized exactly up front (magic + header + per-entry {@code writeUTF} length + entry metadata +
+     * file bytes; see {@link #serializedSize}) and written straight into that array. The previous
+     * {@code ByteArrayOutputStream} version could not know the UTF prefix and file sizes in advance, so
+     * it grew its buffer and then copied it out: for a 64 MiB package that meant a transient 128 MiB.
+     * The output bytes are unchanged: {@code writeSerialized} is literally the body the streamed form
+     * uses, and a test pins {@code pack} against both that form and the documented byte layout.
+     *
+     * <p>{@link #entries} runs once here (the old version walked the package twice: once to pre-size the
+     * stream, once to write it), so packing also costs one directory stat per entry instead of two.
+     */
     public static byte[] pack(YsmModelPackage.Located located, long maxBytes) throws IOException {
-        java.io.ByteArrayOutputStream out = new java.io.ByteArrayOutputStream(
-                (int) Math.min(Math.max(contentSize(located), 0L) + 1024L, Integer.MAX_VALUE - 8L));
-        write(located, maxBytes, out);
-        return out.toByteArray();
+        List<Entry> entries = entries(located);
+        requireWithinLimit(totalSize(entries), maxBytes);
+        long size = serializedSize(entries);
+        if (size > Integer.MAX_VALUE - 8L) {
+            throw new IOException("model package serializes to " + size + " bytes, too large for one array");
+        }
+        byte[] blob = new byte[(int) size];
+        ExactArraySink sink = new ExactArraySink(blob);
+        writeSerialized(located.binary(), entries, sink);
+        if (sink.position() != blob.length) {
+            // A short array would silently change the hash / cache key every receiver checks against,
+            // which is worse than a failed transfer; make a size-computation bug loud instead.
+            throw new IOException("model package serialization size mismatch: wrote " + sink.position()
+                    + " bytes, expected " + blob.length);
+        }
+        return blob;
     }
 
     /** SHA-256 (lowercase hex) of the serialization, computed while streaming - nothing is buffered. */
@@ -132,16 +157,18 @@ public final class ModelBlob {
     /** Serialize the package into {@code sink}. */
     public static void write(YsmModelPackage.Located located, long maxBytes, OutputStream sink) throws IOException {
         List<Entry> entries = entries(located);
-        long total = 0L;
-        for (Entry entry : entries) {
-            total += entry.length();
-        }
-        if (total > maxBytes) {
-            throw new IOException("model package is " + total + " bytes, over the " + maxBytes + " byte limit");
-        }
+        requireWithinLimit(totalSize(entries), maxBytes);
+        writeSerialized(located.binary(), entries, sink);
+    }
+
+    /**
+     * The serialization body, shared by the streamed form ({@link #write}, also used for hashing) and
+     * the exact-array form ({@link #pack}), so both cannot drift apart on the wire format.
+     */
+    private static void writeSerialized(boolean binary, List<Entry> entries, OutputStream sink) throws IOException {
         DataOutputStream out = new DataOutputStream(sink);
         out.write(MAGIC);
-        out.writeByte(located.binary() ? 1 : 0);
+        out.writeByte(binary ? 1 : 0);
         out.writeInt(entries.size());
         byte[] buffer = new byte[65536];
         for (Entry entry : entries) {
@@ -163,6 +190,91 @@ public final class ModelBlob {
             }
         }
         out.flush();
+    }
+
+    /**
+     * Serialized length in bytes: magic + binary flag + entry count, then for every entry the two-byte
+     * {@code writeUTF} length prefix plus its modified-UTF-8 payload, the eight-byte file length and the
+     * file's bytes. Metadata only - this stats the files, it does not read the package.
+     */
+    private static long serializedSize(List<Entry> entries) throws IOException {
+        long size = MAGIC.length + 1L + 4L;
+        for (Entry entry : entries) {
+            long nameBytes = modifiedUtf8Length(entry.path());
+            if (nameBytes > 65535L) {
+                // Same failure DataOutputStream.writeUTF produces for a name past its format limit.
+                throw new UTFDataFormatException("encoded string too long: " + nameBytes + " bytes");
+            }
+            size += 2L + nameBytes + 8L + entry.length();
+        }
+        return size;
+    }
+
+    /**
+     * Byte count {@link DataOutputStream#writeUTF} uses for {@code value}: one byte for
+     * {@code U+0001..U+007F}, two for {@code U+0000} and {@code U+0080..U+07FF}, three for every other
+     * UTF-16 code unit (a supplementary character therefore costs six, as modified UTF-8 encodes its two
+     * surrogates separately rather than as a four-byte sequence). Package-private so the pack-size test
+     * can compare it against {@code writeUTF} directly.
+     */
+    static long modifiedUtf8Length(String value) {
+        long length = 0L;
+        for (int i = 0; i < value.length(); i++) {
+            char c = value.charAt(i);
+            if (c >= 0x0001 && c <= 0x007F) {
+                length += 1L;
+            } else if (c <= 0x07FF) {
+                length += 2L;
+            } else {
+                length += 3L;
+            }
+        }
+        return length;
+    }
+
+    /** Sum of the entry file lengths. */
+    private static long totalSize(List<Entry> entries) {
+        long total = 0L;
+        for (Entry entry : entries) {
+            total += entry.length();
+        }
+        return total;
+    }
+
+    /** The "package exceeds the transfer limit" refusal, shared so pack and write answer identically. */
+    private static void requireWithinLimit(long total, long maxBytes) throws IOException {
+        if (total > maxBytes) {
+            throw new IOException("model package is " + total + " bytes, over the " + maxBytes + " byte limit");
+        }
+    }
+
+    /**
+     * OutputStream over a preallocated array. An overrun means {@link #serializedSize} is wrong: it fails
+     * with an index-out-of-bounds instead of silently truncating, and {@link #pack} turns a short result
+     * into an IOException.
+     */
+    private static final class ExactArraySink extends OutputStream {
+        private final byte[] target;
+        private int position;
+
+        ExactArraySink(byte[] target) {
+            this.target = target;
+        }
+
+        @Override
+        public void write(int value) {
+            target[position++] = (byte) value;
+        }
+
+        @Override
+        public void write(byte[] source, int offset, int length) {
+            System.arraycopy(source, offset, target, position, length);
+            position += length;
+        }
+
+        int position() {
+            return position;
+        }
     }
 
     private static List<Entry> entries(YsmModelPackage.Located located) throws IOException {

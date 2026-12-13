@@ -108,7 +108,7 @@ class YsmPhysicsPivotFrameCorpusSweepTest {
                 model = YSMGeoModel.fromBinary(binary);
                 widthScale = binary.widthScale;
                 heightScale = binary.heightScale;
-            } catch (Throwable t) {
+            } catch (Exception t) {
                 failed++;
                 continue;
             }

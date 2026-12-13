@@ -1,12 +1,8 @@
 package com.ysmef.compat.access;
 
 import com.ysmef.compat.YSMEpicFightCompat;
-import com.ysmef.compat.ysm.YsmFork;
 import net.minecraft.world.entity.player.Player;
-import net.minecraftforge.common.capabilities.Capability;
-import net.minecraftforge.common.util.LazyOptional;
 
-import java.lang.reflect.Field;
 import java.lang.reflect.Method;
 
 /**
@@ -29,11 +25,9 @@ public final class YsmWheelAnimationState {
         public static final State NONE = new State("", false);
     }
 
-    private static volatile Capability<?> capability;
-    private static volatile boolean capabilityResolved;
-    private static volatile Method getSelectedModelIdMethod;
-    private static volatile Method isModelSwitchingMethod;
-    private static volatile boolean methodLookupDone;
+    private record Methods(Method selected, Method playing) {}
+    private static final java.util.Map<Class<?>, Methods> METHODS = new java.util.concurrent.ConcurrentHashMap<>();
+    private static final java.util.Set<Class<?>> MISSING_LOGGED = java.util.concurrent.ConcurrentHashMap.newKeySet();
 
     private YsmWheelAnimationState() {}
 
@@ -41,133 +35,27 @@ public final class YsmWheelAnimationState {
         if (player == null || player.level() == null) {
             return State.NONE;
         }
-        Object animatable = resolveAnimatable(player);
-        if (animatable == null) {
-            return State.NONE;
-        }
+        return readAnimatable(YsmAnimatableAccess.resolve(player));
+    }
+
+    static State readAnimatable(Object animatable) {
+        if (animatable == null) return State.NONE;
         try {
-            ensureMethods(animatable.getClass());
-            if (getSelectedModelIdMethod == null || isModelSwitchingMethod == null) {
-                if (!missingMethodsLogged) {
-                    missingMethodsLogged = true;
-                    YSMEpicFightCompat.LOGGER.info(
-                            "YSM-EF Compat: [wheel] YSM wheel-state methods not found on {} (selectedModelId={}, modelSwitching={})",
-                            animatable.getClass().getName(), getSelectedModelIdMethod != null, isModelSwitchingMethod != null);
-                }
+            Methods methods = METHODS.computeIfAbsent(animatable.getClass(), type -> new Methods(
+                    findNoArgStringMethod(type, "OOOoOOo0oO00O0OoOO0oO00O", "getSelectedModelId", "getModelId"),
+                    findNoArgBooleanMethod(type, "O0OooOo0oOOoOoOoOooO000o", "isModelSwitching")));
+            if (methods.selected() == null || methods.playing() == null) {
+                if (MISSING_LOGGED.add(animatable.getClass())) YSMEpicFightCompat.LOGGER.info(
+                        "YSM-EF Compat: wheel-state capability unavailable on {}", animatable.getClass().getName());
                 return State.NONE;
             }
-            Object rawName = getSelectedModelIdMethod.invoke(animatable);
-            Object rawPlaying = isModelSwitchingMethod.invoke(animatable);
-            String name = rawName instanceof String s ? s : "";
-            boolean playing = rawPlaying instanceof Boolean b && b;
-            return new State(name, playing);
-        } catch (Throwable t) {
-            logFailureOnce(t);
+            Object rawName = methods.selected().invoke(animatable);
+            Object rawPlaying = methods.playing().invoke(animatable);
+            return new State(rawName instanceof String name ? name : "", rawPlaying instanceof Boolean playing && playing);
+        } catch (Throwable failure) {
+            logFailureOnce(failure);
             return State.NONE;
         }
-    }
-
-    static Object resolveAnimatable(Player player) {
-        Capability<?> cap = resolveCapability();
-        if (cap == null) {
-            return null;
-        }
-        try {
-            LazyOptional<?> lazy = player.getCapability(cap);
-            Object resolved = lazy.resolve();
-            // Forge's LazyOptional#resolve returns an Optional, not the stored
-            // value directly (see the 1.20.1 Forge sources). Unwrap it before
-            // reflecting over the YSM PlayerCapability.
-            if (resolved instanceof java.util.Optional<?> optional) {
-                return optional.orElse(null);
-            }
-            return resolved;
-        } catch (Throwable t) {
-            logFailureOnce(t);
-            return null;
-        }
-    }
-
-    private static Capability<?> resolveCapability() {
-        if (capabilityResolved) {
-            return capability;
-        }
-        capabilityResolved = true;
-        // YsmFork resolves the provider by scanning YSM's own class list for the
-        // class declaring a Capability<PlayerCapability> field, falling back to its
-        // fingerprint table. Either way the exact class and field names come from
-        // there, so this no longer probes layouts blindly - a blind probe chain
-        // that omitted ModernYSM's forge.capability layout is precisely what
-        // silently disabled the wheel bridge on ModernYSM.
-        YsmFork.Info forkInfo = YsmFork.info();
-
-        String providerClass = forkInfo.playerCapabilityProviderClass();
-        if (providerClass == null) {
-            // Obfuscated original: the provider exists but only under an obfuscated
-            // name, which the scan cannot turn into a readable one.
-            providerClass = forkInfo.obfuscatedPlayerCapabilityProviderClass();
-        }
-        if (providerClass != null) {
-            capability = resolveCapabilityFrom(providerClass, forkInfo.playerCapabilityField());
-        }
-        if (capability == null && !forkInfo.obfuscated()) {
-            // Last resort for a build whose provider moved somewhere the scan could
-            // not classify: try the other known readable layouts.
-            for (String candidate : new String[]{
-                    "com.elfmcys.yesstevemodel.forge.capability.PlayerCapabilityProvider",
-                    "com.elfmcys.yesstevemodel.capability.PlayerCapabilityProvider"}) {
-                if (candidate.equals(providerClass)) {
-                    continue;
-                }
-                capability = resolveCapabilityFrom(candidate, YsmFork.PLAYER_CAPABILITY_FIELD);
-                if (capability != null) {
-                    break;
-                }
-            }
-        }
-
-        if (capability == null) {
-            YSMEpicFightCompat.LOGGER.info(
-                    "YSM-EF Compat: [wheel] YSM PlayerCapability not resolvable for fork {} (provider {}), wheel animation bridge disabled",
-                    forkInfo.fork(), providerDescription(forkInfo));
-        } else {
-            YSMEpicFightCompat.LOGGER.info(
-                    "YSM-EF Compat: [wheel] YSM PlayerCapability resolved for fork {} (provider {})",
-                    forkInfo.fork(), providerDescription(forkInfo));
-        }
-        return capability;
-    }
-
-    /** Human-readable description of the provider class + field used for a fork. */
-    private static String providerDescription(YsmFork.Info forkInfo) {
-        String className = forkInfo.playerCapabilityProviderClass();
-        if (className == null) {
-            className = forkInfo.obfuscatedPlayerCapabilityProviderClass();
-        }
-        return className == null ? "not addressable" : className + "#" + forkInfo.playerCapabilityField();
-    }
-
-    private static Capability<?> resolveCapabilityFrom(String className, String fieldName) {
-        try {
-            Class<?> providerClass = Class.forName(className);
-            Field field = providerClass.getDeclaredField(fieldName);
-            field.setAccessible(true);
-            Object value = field.get(null);
-            return value instanceof Capability<?> cap ? cap : null;
-        } catch (Throwable ignored) {
-            return null;
-        }
-    }
-
-    private static void ensureMethods(Class<?> animatableClass) {
-        if (methodLookupDone) {
-            return;
-        }
-        methodLookupDone = true;
-        getSelectedModelIdMethod = findNoArgStringMethod(animatableClass,
-                "OOOoOOo0oO00O0OoOO0oO00O", "getSelectedModelId", "getModelId");
-        isModelSwitchingMethod = findNoArgBooleanMethod(animatableClass,
-                "O0OooOo0oOOoOoOoOooO000o", "isModelSwitching");
     }
 
     private static Method findNoArgStringMethod(Class<?> type, String... names) {
@@ -197,7 +85,6 @@ public final class YsmWheelAnimationState {
     }
 
     private static volatile boolean failureLogged;
-    private static volatile boolean missingMethodsLogged;
 
     private static void logFailureOnce(Throwable t) {
         if (failureLogged) {
@@ -209,12 +96,9 @@ public final class YsmWheelAnimationState {
 
     /** Force re-resolution after a YSM mod replacement / resource reload. */
     public static void invalidate() {
-        capability = null;
-        capabilityResolved = false;
-        getSelectedModelIdMethod = null;
-        isModelSwitchingMethod = null;
-        methodLookupDone = false;
+        YsmAnimatableAccess.invalidate();
+        METHODS.clear();
+        MISSING_LOGGED.clear();
         failureLogged = false;
-        missingMethodsLogged = false;
     }
 }

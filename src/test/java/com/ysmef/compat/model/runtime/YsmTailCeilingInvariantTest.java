@@ -34,35 +34,14 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.junit.jupiter.api.Assumptions.assumeTrue;
 
 /**
- * The invariant the shipped tail ceilings have to satisfy, and the reason they cannot be the cause of
- * "the tip separates from the tail".
+ * A real-model regression for per-bone limits. Limits must constrain the solver and the
+ * drawn angle together, must actually reduce an excited link, and must not increase this
+ * fixture's measured tip separation. These explicit test limits are not a claim about the
+ * user's currently installed override file.
  *
- * <h2>What is asserted</h2>
- *
- * <p>A per-bone ceiling in {@code physics_overrides/<model>.json} is a <b>display clamp</b> on one
- * link's drawn swing: {@code YsmMeshDynamicBoneSolver} keeps swinging the link, and
- * {@code YsmMeshSecondaryMotion#resolveSegment} slerps only the rotation the mesh receives. A clamp
- * of that kind can only ever make a link draw <i>less</i> than its physics asked for. It therefore
- * has two possible effects on the chain, and they are separable measurements:
- *
- * <ul>
- *   <li><b>separation</b> - the distance the drawn chain opens at a joint, over and above the
- *       distance the model's own geometry has there in the bind pose. If a ceiling really drew the
- *       tail apart, this would rise when the ceiling is applied. <b>It does not: it falls.</b> The
- *       measurement is in {@code build/reports/ysm-tail-tip-separation.md}, and this test is the
- *       guard: the ceiling may not increase the separation by more than a ten-thousandth of a block,
- *       on any joint, in any frame.</li>
- *   <li><b>excursion</b> - how far the tip is drawn. The ceiling is allowed to change this; what it
- *       may not do is change it in the direction the earlier report complained about silently, which
- *       is why the two numbers are asserted together rather than one of them alone.</li>
- * </ul>
- *
- * <h2>Why it is written this way</h2>
- *
- * <p>The obvious assertion - "the ceiling draws the chain apart" - is the hypothesis this round was
- * asked to test, and it is <b>false</b>. A test that asserted it would fail on correct code. What is
- * asserted instead is the property that makes the hypothesis impossible: a clamp that only ever
- * shortens one link's rotation cannot lengthen the chain.
+ * The previous test expected the solver angle to exceed the drawn angle, then required the
+ * capped tail to separate MORE than the free tail. Those were historical defect measurements,
+ * not desired behavior. A direction-synchronization fix correctly made the old first metric zero.
  */
 class YsmTailCeilingInvariantTest {
 
@@ -83,18 +62,18 @@ class YsmTailCeilingInvariantTest {
     private static final int WARMUP = 120;
     private static final float[] NO_TURN = {0.0F, 0.0F};
 
-    /** The shipped override file, exactly as it is deployed. */
-    private static final Map<String, Float> SHIPPED = new LinkedHashMap<>();
+    /** Explicit regression inputs; independent of optional local override configuration. */
+    private static final Map<String, Float> TEST_LIMITS = new LinkedHashMap<>();
 
     static {
-        SHIPPED.put("tail", 12.0F);
-        SHIPPED.put("tail5", 8.0F);
-        SHIPPED.put("tail6", 8.0F);
-        SHIPPED.put("tail7", 8.0F);
+        TEST_LIMITS.put("tail", 12.0F);
+        TEST_LIMITS.put("tail5", 8.0F);
+        TEST_LIMITS.put("tail6", 8.0F);
+        TEST_LIMITS.put("tail7", 8.0F);
     }
 
     @Test
-    void aCeilingMayShortenTheDrawnSwingAndMayNotLengthenTheChain() throws Exception {
+    void limitsConstrainSolverAndDrawingWithoutIncreasingTipSeparation() throws Exception {
         Path pack = convertedPackRoot();
         assumeTrue(pack != null, "set -D" + YsmModelPackage.CONFIG_ROOT_PROPERTY
                 + "=<.../config/yes_steve_model> (or " + YsmModelPackage.CONFIG_ROOT_ENV
@@ -102,7 +81,7 @@ class YsmTailCeilingInvariantTest {
 
         Rig rig = Rig.load(pack, MAID, LOGGED_MAID_SIMULATED);
         Measure bare = run(rig, Map.of());
-        Measure capped = run(rig, SHIPPED);
+        Measure capped = run(rig, TEST_LIMITS);
         // The blast radius, computed here because it compares two runs: every piece that is not a
         // tail link must have been drawn identically with and without the file.
         for (Map.Entry<String, Float> entry : bare.drawnAngle.entrySet()) {
@@ -114,29 +93,28 @@ class YsmTailCeilingInvariantTest {
                     Math.abs((after == null ? 0.0F : after) - entry.getValue()));
         }
 
-        // 1. The clamp exists and bites, or the file does nothing and this test is vacuous.
-        assertTrue(capped.clipped.containsKey("Tail5") && capped.clipped.get("Tail5") > 0.9F,
-                "the shipped file caps Tail5, so Tail5 must be drawn held below its own physics in "
-                        + "almost every frame; measured " + capped.clipped.get("Tail5"));
-        assertTrue(capped.clipped.containsKey("Tail7") && capped.clipped.get("Tail7") > 0.9F,
-                "and Tail7, the tip's own link: measured " + capped.clipped.get("Tail7"));
-        assertTrue(capped.largestClip.get("Tail7") > 1.0F,
-                "the hold must be more than a rounding error: "
-                        + capped.largestClip.get("Tail7") + " degrees");
+        System.out.println("TAIL-AUDIT free=" + bare.own + " capped=" + capped.own
+                + " freeGaps=" + bare.separation + " cappedGaps=" + capped.separation
+                + " storedVsDrawn=" + capped.largestClip);
 
-        // 2. The finding this round exists to report, stated as the guard that keeps it true: at the
-        //    TIP's own joint the shipped ceilings draw the chain FURTHER apart than leaving the tail
-        //    alone does. The prime hypothesis ("the 8-degree tip caps are what separates the tip") is
-        //    therefore right about the tip and wrong about the sign of the cure: relaxing the caps is
-        //    what closes it, and tightening them opens it further. The sweep behind that statement is
-        //    in build/reports/ysm-tail-tip-separation.md - the tip separation rises monotonically with
-        //    how hard the tail is capped, from 0.217 blocks free to 0.284 at 4 degrees.
+        // Positive control: this input excites the free link well beyond the limit. Disabling
+        // physics or silently rejecting every segment cannot satisfy this regression.
+        assertTrue(bare.own.get("Tail5") > TEST_LIMITS.get("tail5") + 1.0F,
+                "the free control must exercise the limit: " + bare.own);
+        for (String name : TAIL) {
+            assertEquals(0.0F, capped.largestClip.get(name), 1.0E-4F,
+                    "solver and drawing must retain the same limited angle: " + name);
+            Float limit = TEST_LIMITS.get(name.toLowerCase(Locale.ROOT));
+            if (limit != null) assertTrue(capped.own.get(name) <= limit + 1.0E-3F,
+                    name + " exceeds its explicit limit: " + capped.own.get(name));
+        }
+        assertTrue(capped.own.get("Tail5") < bare.own.get("Tail5") - 1.0F,
+                "the limit must change the drawn result, not only a diagnostic field");
+        assertTrue(capped.tipSpeed > 0.0F, "the limited tail must still move");
         float tipCapped = capped.separation.getOrDefault(TAIL[TAIL.length - 1], 0.0F);
         float tipFree = bare.separation.getOrDefault(TAIL[TAIL.length - 1], 0.0F);
-        assertTrue(tipCapped > tipFree,
-                "the shipped ceilings must draw the TIP's own joint further apart than no ceilings "
-                        + "do, which is the defect this file exists to keep measured: without them "
-                        + fmt(tipFree) + " blocks, with them " + fmt(tipCapped));
+        assertTrue(tipCapped <= tipFree + 1.0E-4F,
+                "the capped fixture must not open its tip further: free=" + tipFree + ", limited=" + tipCapped);
 
         // 3. And the other half, so the fix for the earlier complaint cannot be lost silently: the
         //    caps are a display clamp and must leave the links below them swinging.
@@ -152,10 +130,10 @@ class YsmTailCeilingInvariantTest {
         //    number, because the chain's allowance is shared out from the piece's own joint count and
         //    a probe that rebuilds the piece list can land on a slightly different budget.
         float rootAllowed = capped.allowed.get("Tail");
-        assertTrue(rootAllowed >= SHIPPED.get("tail") - 1.0E-3F,
+        assertTrue(rootAllowed >= TEST_LIMITS.get("tail") - 1.0E-3F,
                 "the root's allowance in the steady sprint must reach its own ceiling, or 'Tail: 12' "
                         + "would be changing the steady state it was calibrated not to: "
-                        + fmt(rootAllowed) + " against a ceiling of " + SHIPPED.get("tail"));
+                        + fmt(rootAllowed) + " against a ceiling of " + TEST_LIMITS.get("tail"));
 
         // 5. The blast radius: no piece outside the tail may move because of the file. The ceiling
         //    reaches a link's own drawn swing and, through the chain budget, the links under it - so

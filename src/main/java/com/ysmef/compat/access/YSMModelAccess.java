@@ -1,14 +1,14 @@
 package com.ysmef.compat.access;
 
 import com.ysmef.compat.network.ModelSyncClient;
+import com.ysmef.compat.network.ModelSyncServer;
 import com.ysmef.compat.network.YsmCapabilityReader;
 import net.minecraft.server.MinecraftServer;
-import net.minecraft.server.level.ServerPlayer;
+import net.minecraft.client.Minecraft;
 import net.minecraft.world.entity.player.Player;
 import net.minecraft.world.level.Level;
 import net.minecraftforge.api.distmarker.Dist;
 import net.minecraftforge.api.distmarker.OnlyIn;
-import net.minecraftforge.server.ServerLifecycleHooks;
 
 import java.util.Map;
 import java.util.UUID;
@@ -30,7 +30,7 @@ import java.util.concurrent.ConcurrentHashMap;
  *    after a version handshake, following the OpenYSM/YSM 2.6.5 protocol - this covers
  *    dedicated servers for both remote players and the local player. It is change-driven
  *    and free to read, so it is preferred over serializing the full player NBT;
- * 2. the integrated server's player entities (which do carry the serializable
+ * 2. the integrated server's published selection snapshots (which do carry the serializable
  *    capability) - covers single-player and self-hosted servers before the
  *    handshake completes;
  * 3. the client capability NBT (normally absent, degrading to Epic Fight's biped mesh).
@@ -163,7 +163,12 @@ public final class YSMModelAccess {
     private static boolean syncChangedSince(UUID uuid, YSMModelRef cached) {
         ModelSyncClient.SyncedModel synced = ModelSyncClient.getSyncedModel(uuid);
         if (synced == null) {
-            return false;
+            MinecraftServer server = Minecraft.getInstance().getSingleplayerServer();
+            YsmCapabilityReader.Selection published = server == null ? null : ModelSyncServer.selectionFor(server, uuid);
+            if (published == null) return false;
+            return published.modelId().isEmpty() ? cached != null : cached == null
+                    || !published.modelId().equals(cached.modelId())
+                    || !published.textureName().equals(cached.textureName());
         }
         if (synced.modelId().isEmpty()) {
             return cached != null;
@@ -189,21 +194,17 @@ public final class YSMModelAccess {
     }
 
     /**
-     * Reads the selection from the integrated server's player entity, whose
-     * ModelInfoCapability is attached and synced with the actual selection.
+     * Reads only the immutable selection published by the server thread.
+     * The client never serializes or traverses a ServerPlayer.
      */
     private static YSMModelRef readFromIntegratedServer(Player player) {
         try {
-            MinecraftServer server = ServerLifecycleHooks.getCurrentServer();
+            MinecraftServer server = Minecraft.getInstance().getSingleplayerServer();
             if (server == null) {
                 return null;
             }
-            ServerPlayer serverPlayer = server.getPlayerList().getPlayer(player.getUUID());
-            if (serverPlayer == null) {
-                return null;
-            }
-            YsmCapabilityReader.Selection selection = YsmCapabilityReader.readFromPlayer(serverPlayer);
-            return selection == null ? null : new YSMModelRef(selection.modelId(), selection.textureName());
+            YsmCapabilityReader.Selection selection = ModelSyncServer.selectionFor(server, player.getUUID());
+            return selection == null || selection.modelId().isEmpty() ? null : new YSMModelRef(selection.modelId(), selection.textureName());
         } catch (Exception e) {
             return null;
         }
@@ -211,7 +212,7 @@ public final class YSMModelAccess {
 
     private static YSMModelRef readFromCapabilityNbt(Player player) {
         YsmCapabilityReader.Selection selection = YsmCapabilityReader.readFromPlayer(player);
-        return selection == null ? null : new YSMModelRef(selection.modelId(), selection.textureName());
+        return selection == null || selection.modelId().isEmpty() ? null : new YSMModelRef(selection.modelId(), selection.textureName());
     }
 
     private static void logCapabilityRead(Player player, YSMModelRef model) {

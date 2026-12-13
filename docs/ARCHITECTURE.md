@@ -2,7 +2,7 @@
 
 [English](ARCHITECTURE.en.md) · 简体中文
 
-> 基线：2026-10-25 的工作区源码（v1.10.3 + 未发布的 `model/library` 拆分与不可信输入加固）。目标环境为 Minecraft 1.20.1、Forge 47、Epic Fight 20.14.17，以及官方 YSM 2.6.5、OpenYSM、ModernYSM。本文描述**当前实现**和**今后改动必须遵守的约束**；标为“待演进”的内容尚未实现。功能和配置说明见 [README](../README.md)。
+> 基线：2026-12-04 的工作区源码（v1.10.3 + 当前工作区的架构修复与输入加固）。目标环境为 Minecraft 1.20.1、Forge 47、Epic Fight 20.14.17，以及官方 YSM 2.6.5、OpenYSM、ModernYSM。本文描述**当前实现**和**今后改动必须遵守的约束**；标为“待演进”的内容尚未实现。功能和配置说明见 [README](../README.md)。
 
 ## 1. 要守住的行为
 
@@ -23,7 +23,8 @@ flowchart LR
     C --> D[生成资源包: mesh JSON + runtime JSON]
     C --> E[TextureStore: 纹理缓存与上传]
     D --> F[YSMMeshLibrary: 调度、注册、LRU]
-    O[GeneratedModelCache: 校验与清理] --> F
+    O[GeneratedModelCache: 输出校验] --> F
+    Q[GeneratedCacheMaintenance: 过期资源维护] --> D
     P[TextureDecoder: 图片解码] --> E
     F --> G[EF MeshAccessor / YSMMesh]
     H[服务端同步或本地 capability] --> I[YSMModelAccess]
@@ -42,7 +43,7 @@ flowchart LR
 | 分支与外部 API | [`YsmFork`](../src/main/java/com/ysmef/compat/ysm/YsmFork.java)、`YsmClasses`、`mixin`、`compat`：识别发行形态并隔离 YSM/EF/其他模组的差异 | 将分支判断散落到几何转换、动画规则和着色器中 |
 | 输入与转换 | `ysm` 解析包及脚本，并拥有几何 [`YSMGeoModel`](../src/main/java/com/ysmef/compat/ysm/YSMGeoModel.java) 与物理声明 [`YsmPhysicsBinding`](../src/main/java/com/ysmef/compat/ysm/YsmPhysicsBinding.java)；[`EFMeshJsonWriter`](../src/main/java/com/ysmef/compat/model/library/EFMeshJsonWriter.java)、`YSMJointMapper` 生成 EF 网格及运行时 JSON | 访问客户端实体、网络连接或创建 GL 对象 |
 | 模型协调 | [`YSMMeshLibrary`](../src/main/java/com/ysmef/compat/model/library/YSMMeshLibrary.java)：按模型调度缓存恢复、注册、预热、LRU 与失效；[`YsmModelConverter`](../src/main/java/com/ysmef/compat/model/library/YsmModelConverter.java) 执行单模型转换并返回结果 | 新增解析格式、脚本语义、纹理解码算法；库仍是集中点，应继续缩小 |
-| 资源所有权 | [`ManifestStore`](../src/main/java/com/ysmef/compat/model/library/ManifestStore.java) 管清单；[`GeneratedModelCache`](../src/main/java/com/ysmef/compat/model/library/GeneratedModelCache.java) 校验和清理生成产物；[`TextureStore`](../src/main/java/com/ysmef/compat/model/TextureStore.java) 管纹理注册、缓存和上传；[`TextureDecoder`](../src/main/java/com/ysmef/compat/model/TextureDecoder.java) 做 CPU 解码；[`MeshReleaseQueue`](../src/main/java/com/ysmef/compat/model/library/MeshReleaseQueue.java) 管淘汰网格的延迟释放 | 在其他类中另建同一资源的“第二份真相” |
+| 资源所有权 | [`ManifestStore`](../src/main/java/com/ysmef/compat/model/library/ManifestStore.java) 管清单；[`GeneratedModelCache`](../src/main/java/com/ysmef/compat/model/library/GeneratedModelCache.java) 校验生成产物，`GeneratedCacheMaintenance` 维护过期文件；[`TextureStore`](../src/main/java/com/ysmef/compat/model/TextureStore.java) 管纹理注册、缓存和上传；[`TextureDecoder`](../src/main/java/com/ysmef/compat/model/TextureDecoder.java) 做 CPU 解码；[`MeshReleaseQueue`](../src/main/java/com/ysmef/compat/model/library/MeshReleaseQueue.java) 管淘汰网格的延迟释放 | 在其他类中另建同一资源的“第二份真相” |
 | 运行时动画 | `model.runtime` 编译脚本、按实体求值、处理骨骼与次级运动；[`AnimatorEvalInputs`](../src/main/java/com/ysmef/compat/model/runtime/AnimatorEvalInputs.java) 捕获求值输入；[`YSMRuntimeBridge`](../src/main/java/com/ysmef/compat/model/runtime/YSMRuntimeBridge.java) 连接绘制上下文 | 解密模型包、修改网络协议、直接拥有纹理管理器 |
 | 绘制 | [`YSMMesh`](../src/main/java/com/ysmef/compat/model/YSMMesh.java) 决定路径；`gpu`、`cpu` 实现资源与绘制；[`RenderBridgeRegistry`](../src/main/java/com/ysmef/compat/model/RenderBridgeRegistry.java) 与 `MeshReleaser` 反转依赖 | 从渲染路径回写模型缓存/清单 |
 | 模型选择与同步 | `network` 处理握手和广播；`access` 包回答按实体的状态查询：[`YSMModelAccess`](../src/main/java/com/ysmef/compat/access/YSMModelAccess.java) 解析玩家选择，`YSMBattleMode` 判断战斗模式，`YsmModelVariableReader` 读取模型变量；`renderer` 决定是否接管并保留前一个 renderer | 从网络处理线程直接读写 GL/EF 渲染注册表 |
@@ -54,7 +55,7 @@ flowchart LR
 | 层 | 包 |
 |---|---|
 | 0 | 根包（入口类的 `LOGGER`/`MODID`、`SystemFlags`、`YsmDiag`） |
-| 1 | `config`、`env`、`input`、`compat`、`mixin.accessor` |
+| 1 | `config`、`env`、`input`、`compat`、`util`、`mixin.accessor` |
 | 2–3 | `ysm.script` → `ysm` |
 | 4 | `network`（数据包与处理器同包） |
 | 5 | `access`（战斗模式、模型选择、模型变量等按实体的状态查询） |
@@ -75,7 +76,7 @@ flowchart LR
 
 ## 3. 模型状态机与缓存契约
 
-下图是现有多个集合和队列的**概念状态**，不是代码中已经存在的枚举。状态的协调者是 `YSMMeshLibrary`。
+下图描述加载流程；`ModelLoadRegistry` 的每模型条目拥有 `LOADING`、`REGISTERING`、`READY`、`FAILED` 阶段，以及来源替换标记、accessor 和待预热标记。`YSMMeshLibrary` 负责跨线程调度和资源发布。
 
 ```mermaid
 stateDiagram-v2
@@ -93,12 +94,12 @@ stateDiagram-v2
     失败 --> 未查询: 资源失效后重试
 ```
 
-- `ensureModel` 只负责查询或提交任务；未就绪时返回 `false`，渲染器使用回退网格。`PENDING_MODELS` 在渲染线程完成 accessor 注册之前保持占用，避免重复提交。
+- `ensureModel` 只负责查询或提交任务；未就绪时返回 `false`，渲染器使用回退网格。`ModelLoadRegistry` 的条目在渲染线程完成 accessor 注册之前保持 pending，避免重复提交。
 - 后台线程可以读取、校验、解密、解析和写入**模型局部输出**。Epic Fight 的 `Meshes.ACCESSORS` 是非线程安全表，`MeshAccessor.create` 必须由渲染线程在 `drainPendingMeshRegistrations` 中执行。
 - 缓存命中需同时满足源模型指纹、生成器键、mesh/runtime JSON 和纹理缓存的校验。`ManifestStore.CACHE_KEY` 由 `MANUAL_VERSION` 与 `model/`、`ysm/` 两棵源码树的内容指纹构成（后者含几何与物理声明，二者决定生成产物）。若改变了这两棵目录**以外**的代码，却改变生成产物的格式或意义，必须调整 `MANUAL_VERSION` 并解释原因。
 - 清单懒更新会合并磁盘上本次会话未访问的条目；`replaceAll` 才是明确的全量重建。不要让每个模型的转换覆盖整个清单。
 - 资源重载通过 `LOAD_GENERATION` 废弃旧转换与注册任务。运行时预加载另有任务票据与代数；纹理解码/上传另有每纹理 token。新增异步阶段必须携带可验证的代数或身份，不能只靠 `Future.cancel()`。
-- `FAILED_MODELS` 是当前失效周期内的失败标记。若添加自动重试，应定义退避、上限、用户可见日志和重载后的复位行为。
+- `ModelLoadRegistry.Phase.FAILED` 是当前失效周期内的失败标记。若添加自动重试，应定义退避、上限、用户可见日志和重载后的复位行为。
 
 ## 4. 线程、锁与数据交接
 
@@ -106,14 +107,14 @@ stateDiagram-v2
 |---|---|---|
 | 客户端渲染/主线程 | EF accessor 注册、mesh 预热、纹理上传/释放、GL 对象创建与销毁、选择网格、读取实时实体状态 | 大文件哈希、包解密、图片解码、批量脚本编译；不要在每帧为同一模型做重复昂贵工作 |
 | `LAZY_POOL` 等后台池 | 输入与输出文件 I/O、校验、转换、纹理解码、预编译；提交不可变的结果/任务票据 | 调用 `MeshAccessor.create`、操作 GL/TextureManager、直接访问实时 `LivingEntity` 或渲染状态 |
-| `ManifestStore` 后台单写线程 | 懒更新时合并并写清单快照；显式 `generateAll` 使用受同一快照锁保护的同步 `replaceAll` | 执行渲染工作，或依赖一个必须等该写线程完成的渲染线程锁 |
+| `ManifestStore` 后台单写线程 | 懒更新时合并并写清单快照；维护工具可使用受快照锁保护的 `replaceAll` | 执行渲染工作，或依赖一个必须等该写线程完成的渲染线程锁 |
 | 网络处理线程 | 校验方向、连接版本和报文边界；用 `context.enqueueWork` 交给相应主线程 | 直接修改客户端世界/渲染注册表；未握手便接受模型选择 |
 
 规则：
 
 1. 后台工作传递 `ModelResult`、不可变输入快照或明确所有权的资源；共享对象必须说明谁发布、谁关闭、何时失效。`AnimatorEvalInputs` 是异步求值的输入边界，新增 Molang query 时先在渲染线程捕获值。
 2. `YSMMeshLibrary` 的类锁保护状态转换，不在锁内增加大文件 I/O 或等待后台任务。若新代码同时碰到库锁、运行时模型缓存锁或纹理状态，先画出锁顺序；不能让反向调用形成死锁。
-3. 上下文必须成对入栈/出栈。`YSMMeshSelector` 成功选择后设置实体，`YSMMesh.draw` 的 `finally` 清除它；新增提前返回或异常路径也要经过相同清理。
+3. 上下文必须成对入栈/出栈。`RenderEngineEntityScopeMixin` 包围完整的 EF renderer 调用，`YSMPlayerRenderer` 也保护被直接调用的入口。`withEntity` 在 `try/finally` 中恢复外层作用域；网格选择和单次 draw 不拥有实体作用域，取消绘制、覆盖层、异常和嵌套调用均沿用同一契约。
 4. 性能预算沿用当前有界处理：网格预热每 tick 约 8 ms，纹理上传每次 drain 约 10 ms。预算是调度边界，不保证任何单个 GL 调用能被中断；新增任务应能分批并可取消/丢弃。
 
 ## 5. 资源生命周期与唯一所有者
@@ -126,7 +127,7 @@ stateDiagram-v2
 | GPU/CPU/Iris 路径的 VBO、SSBO、着色器关联缓存 | 各渲染路径，向 `MeshReleaser` 注册 | 淘汰单 mesh 或全量失效，由渲染线程调用；路径实现负责幂等释放 |
 | 纹理原始字节、解码中的 `NativeImage`、上传队列、`DynamicTexture` | `TextureStore` | 模型淘汰、替换或全量失效；解码结果交给队列后由队列/上传方接管，过期 token 必须关闭图像 |
 | 编译后的 runtime model、预加载任务 | `YSMRuntimeModel` | 单模型替换、淘汰或全量失效；旧票据不能重新发布 |
-| 每玩家动画状态 | `YSMRuntimeModel` 按 UUID 持有 | 长期未用、模型失效或离开世界 |
+| 每玩家动画状态 | `RuntimeEntityStates` 按 UUID、实体对象和世界对象身份持有，实体与世界均为弱引用 | 长期未用、模型失效或离开世界 |
 | 次级运动的模型几何与拓扑 | `YsmMeshSecondaryMotion.PreparedModel`，按 mesh 弱键缓存 | mesh 淘汰后可回收；资源重载时清空 |
 | 每实体次级运动状态 | `YsmEntityMotionStates`，按实体对象身份持有弱键，并校验世界对象身份 | 实体离开后可回收；换世界时新建；断线或资源重载时清空 |
 | 清单条目格式 | `YsmModelManifestEntry` | 懒转换和全量生成共用同一编码；字段变化应使生成缓存重新验证 |
@@ -180,7 +181,7 @@ stateDiagram-v2
 
 | 维度 | 必看场景 |
 |---|---|
-| 分支 | 官方 YSM、OpenYSM、ModernYSM；未安装 YSM 时可安全启动 |
+| 分支 | 官方 YSM、OpenYSM、ModernYSM；未知分支安全回退，必需依赖缺失时由 Forge 阻止启动 |
 | 模型 | 无模型、内置 Steve/Alex、自定义目录包、加密 `.ysm`；首次加载、缓存命中、切换模型 |
 | 渲染 | 战斗/非战斗、第三人称/第一人称、持有物和盔甲层、GPU 开关、光影包/CPU 回退、Real Camera 捕获 |
 | 生命周期 | LRU 淘汰后重进、F3+T、`/ysm model reload`、快速连续切换、断线重进另一世界 |
@@ -194,9 +195,32 @@ stateDiagram-v2
 这些是降低未来改动成本的目标，**不是要求立即大规模重写**：
 
 1. **先固定协议，再拆类。** 为模型加载结果、缓存条目、渲染资源句柄建立小而稳定的数据契约；保留 `YSMMeshLibrary` 外部入口，以免同时修改所有调用方。
-2. **继续缩小 `YSMMeshLibrary`。** 输出校验与清理已移至 `GeneratedModelCache`，单模型转换已移至 `YsmModelConverter`；LRU 数据与淘汰选择现归 `YsmModelResidency`，懒转换/全量生成共用 `YsmModelManifestEntry` 编码。库保留加载状态机、渲染线程注册与实际资源释放；后续可按后台缓存恢复和渲染线程合并两个阶段继续拆分。
+2. **继续缩小 `YSMMeshLibrary`。** 输出校验已移至 `GeneratedModelCache`，过期文件维护归 `GeneratedCacheMaintenance`，单模型转换已移至 `YsmModelConverter`；LRU 数据与淘汰选择现归 `YsmModelResidency`，懒转换与缓存恢复共用 `YsmModelManifestEntry` 编码；未使用的同步全量转换入口已删除。库保留加载状态机、渲染线程注册与实际资源释放；后续可按后台缓存恢复和渲染线程合并两个阶段继续拆分。
 3. **继续拆分 `TextureStore` 的磁盘与 GL 阶段。** 图片解码已移至 `TextureDecoder`；文件布局/缓存与 TextureManager 注册仍在 `TextureStore`。后续拆分须保持 token、`NativeImage` 交接和延迟释放语义。
 4. **收紧运行时依赖。** `YSMPlayerAnimator` 的输入捕获已移至 `AnimatorEvalInputs`；下一步把纯求值改成显式输入。`model` → `model.runtime` 的反向边已随 `model/library` 拆分与 `RenderBridgeRegistry.MeshRuntime` 反转消除，测试不再需要冻结清单。物理规则先按数据与求解器分界，不按模型名称堆例外。
 5. **给兼容层留可替换入口。** 分支探测、Mixin 目标、反射 API 和对应测试放在同一改动中；遇到新 fork 先建立证据与失败回退，再接入核心路径。
 
 每一步的完成标准是：调用方不需要知道被抽出的内部状态；缓存失效和释放顺序不变；三类测试（单元、签名契约、必要的游戏内矩阵）有对应结果。不要为了目录整齐而一次性移动所有类。
+
+## 10. 2026-12-04 修复边界与复查依据
+
+| 检查项 | 当前实现 | 自动验证 |
+|---|---|---|
+| 实体渲染作用域 | 外层 render 拥有作用域；clear 会撤销未结束的旧作用域；单个 mesh draw 只读实体上下文 | `RenderScopeTest`、`RenderScopeTargetContractTest` 检查嵌套、取消、异常和实际 EF dispatch 调用点 |
+| 绘制与更新 | `PhysicsFrameGate` 用 RenderTick 帧号去重，`YSMPlayerAnimator` 的动画求值也每实体每帧至多启动一次；后续 pass 写回已求得结果 | `PhysicsFrameGateTest`、`RenderPathPolicyTest` |
+| 绘制语义 | `DrawPass` 由 model 层拥有，携带 RenderType、DrawingFunction 和 pass 类型；自定义材质、outline、capture 不进入普通直接材质路径 | 后端仍各自检查硬件、光影和容量；超 EF 容量的最后回退保留既有降级行为 |
+| 运行时加载 | `getIfReady` 只读缓存；模型库明确调度 `preloadAsync`，失败按原有十秒退避重试 | `RuntimeLookupTest`、`RuntimeBoundaryContractTest`、`RuntimeCameraPublicationTest` |
+| 纹理预算 | 待解码任务只持位置/token；按尺寸预检，为编码输入和解码结果申请 `ByteBudget`（至多 128 个图像许可），许可随图像交给上传队列；淘汰、过期和失败必须归还许可 | `TextureDimensionsTest`、`ByteBudgetTest`、`TextureUploadAdmissionTest` |
+| 纹理回退 | 未上传或被拒绝的已注册纹理使用占位纹理，避免 EF 同步加载同一文件绕过异步预算；上传完成标记携带 token | `TextureUploadAdmissionTest` 检查超限、重用资源位置和旧 token 完成 |
+| 网络接收 | `ChunkReceiveWindow` 在入队前检查当前连接、模型、总长度和连续偏移，待写字节上限 16 MiB、至多 512 个分片许可；超限只提交一次失败处理 | `ChunkReceiveWindowTest`、`ModelTransferBackpressureTest`、`ModelTransferTimeoutTest` |
+| 驻留预算 | `YsmModelResidency` 同时按数量和估算字节淘汰；默认 512 MiB，保留一个超大活动模型以便显示 | `YsmModelResidencyTest`；字节数是网格/运行时/编码纹理及已解码纹理的估算，不是驱动显存查询 |
+| 状态所有权 | `ModelLoadRegistry` 拥有模型阶段；`RuntimeEntityStates` 拥有可变会话；`RuntimePartBinding` 拥有网格部件映射；编译集合只读 | `ModelLoadRegistryTest`、`RuntimeEntityStatesTest`、包分层契约 |
+| 客户端/服务端 | 客户端只读集成服务器发布的不可变选择，使用实际活动的集成服务器身份校验；不遍历或序列化 ServerPlayer | 普通模型同步测试与字节码/包依赖复查 |
+| 分支能力 | scan 和 module 共用类名发现；探测失败为未知而非 Legacy；`YsmAnimatableAccess` 由动作轮和变量读取共用，各功能方法按具体类缓存 | `YsmDiscoveryTest`、`YsmWheelAccessorTest`、两 fork 的源码及 JAR 签名矩阵 |
+| 磁盘维护 | `GeneratedCacheMaintenance` 在独立 worker 每分钟最多遍历 512 项；保留清单有效模型、活动作业、动作轮引用及七天内文件；失效元数据会中止本次删除 | `GeneratedCacheMaintenanceTest`、`GeneratedModelCacheTest`、`ModelFilePublicationTest` |
+
+新增依赖保持单向：`util.ByteBudget` 不依赖 Minecraft 或业务包；`DrawPass` 和渲染桥接口由 model 层持有；运行时会话容器不依赖模型库、网络或 GL。`RuntimeBoundaryContractTest` 从实际字节码沿项目调用检查缓存查询不触达 I/O、解析、编译或 executor，异步求值不读取可变实体、ItemStack 或 Forge 注册表；快照中的 Pose 枚举是不可变值。
+
+锁交接也需保持这个方向：模型库可以短暂取得状态容器和文件发布锁；清单写线程可以取得文件发布锁。动作轮复用文件也在发布锁下确认存在，避免与已经开始的删除竞态。维护线程持文件发布锁时只查询内存中的活动引用，不回调模型库、运行时缓存或动作轮的类锁。会话容器先在全局弱所有者集合下取快照，释放集合锁后才清理各容器。编译与读文件均在运行时缓存锁之外，缓存失效仍在释放缓存锁之后才清理绑定骨架。
+
+发布时运行 `scripts/verify-compatibility.ps1`，同时提供 OpenYSM、ModernYSM 的源码和 JAR；缺少输入或用例跳过会失败。然后运行 `scripts/verify-release.ps1 -RequireForkContracts`。兼容报告绑定独立的 Mixin 输入清单和实际发行包 SHA-256，不借用转换缓存版本作为兼容证明。真实 GL、光影、第三方 Mixin 合成及相机画面仍按第 8 节的游戏内矩阵验收。

@@ -668,14 +668,16 @@ public final class YsmDynamicBoneSolver {
      * Start a new pass over the segments: the frame path calls this once per frame, before the first
      * segment, and nothing on the frame path calls it otherwise.
      *
-     * <p>The records are NOT cleared here. A reader wants the pass it just ran, and a frame path that
-     * deleted its own evidence at the top of the next frame would make a stale read impossible to
-     * diagnose - which is the fault this class of record exists to end. {@link #resetProbe()} is what
-     * a test calls between runs.
+     * <p>Readers snapshot the completed pass before starting another. Only that pass is retained;
+     * the monotonically increasing frame id still exposes a stale snapshot without keeping an
+     * unbounded history of every collision query. {@link #resetProbe()} resets a test run.
      */
     static void advanceProbeFrame() {
         if (probeEnabled) {
             probeFrame++;
+            // Consumers snapshot a pass before running the next one. Retaining the entire
+            // history made corpus diagnostics exhaust the heap without adding information.
+            PROBE_QUESTIONS.clear();
         }
     }
 
@@ -1035,6 +1037,23 @@ public final class YsmDynamicBoneSolver {
                        Vector3f bodyVelocity, Colliders colliders, float segmentRadius,
                        boolean[] collideAgainst, float bodyYawRate, float bodyYawAccel,
                        float dt, Quaternionf out, Quaternionf pivotDelta, Matrix4f ancestorFrame) {
+        update(state, gravity, airDrag, verticalFollow, downTarget, pivot, restDir, lever, frequency,
+                damping, mass, maxAngle, bodyVelocity, colliders, segmentRadius, collideAgainst,
+                bodyYawRate, bodyYawAccel, dt, out, pivotDelta, ancestorFrame, Float.POSITIVE_INFINITY);
+    }
+
+    /**
+     * The mesh coordinator also limits swing relative to the pose. Apply that same limit before
+     * querying collision, rather than querying a gravity-relative direction the mesh later discards.
+     * Other callers retain their existing gravity-relative constraint through the overload above.
+     */
+    void update(SegmentState state, float gravity, float airDrag,
+                float verticalFollow, Vector3f downTarget, Vector3f pivot, Vector3f restDir, float lever,
+                float frequency, float damping, float mass, float maxAngle,
+                Vector3f bodyVelocity, Colliders colliders, float segmentRadius,
+                boolean[] collideAgainst, float bodyYawRate, float bodyYawAccel,
+                float dt, Quaternionf out, Quaternionf pivotDelta, Matrix4f ancestorFrame,
+                float poseAngleLimit) {
         out.identity();
         if (state == null || pivot == null || restDir == null) {
             return;
@@ -1287,25 +1306,29 @@ public final class YsmDynamicBoneSolver {
         // matters: the limit is still applied last, so a correction can never leave the piece past
         // its ceiling for the frame that is drawn.
         // ------------------------------------------------------------------
-        applySwingLimit(state, this.target, maxAngle);
+        // The mesh's pose cone is authoritative when supplied. Alternating a gravity cone and
+        // a disjoint pose cone can move the state again even when collision answered "no contact".
+        Vector3f constraintAxis = Float.isFinite(poseAngleLimit) ? this.rest : this.target;
+        float constraintLimit = Math.min(maxAngle, poseAngleLimit);
+        applySwingLimit(state, constraintAxis, constraintLimit);
         // The rotation this call will return, computed here so the collision test is asked about the
         // same direction and measured from the same rest vector as the transform it produces. See
         // resolveCollisions: it uses this for the rest centre and the returned quaternion alike.
         rotationFromTo(this.rotationOut, this.rest, state.direction);
         resolveCollisions(state, pivot, this.rest, lever, maxAngle, colliders, segmentRadius,
-                this.target, this.rotationOut, ancestorFrame);
-        applySwingLimit(state, this.target, maxAngle);
+                constraintAxis, this.rotationOut, ancestorFrame);
+        applySwingLimit(state, constraintAxis, constraintLimit);
 
         state.lastAngle = angleBetween(this.rest, state.direction);
         rotationFromTo(out, this.rest, state.direction);
     }
 
     /**
-     * Recheck body contact after neighbouring cloth panels have pulled this direction.
+     * Recheck body contact after neighbouring pieces have pulled this direction.
      * {@link #update} already prepared the pose's target and integrated the segment; this
      * method only projects the changed direction and keeps the same swing constraint.
      */
-    void projectCoupledCloth(SegmentState state, Vector3f pivot, Vector3f restDir,
+    void projectCoupledSegment(SegmentState state, Vector3f pivot, Vector3f restDir,
                               float lever, float maxAngle, Colliders colliders,
                               float segmentRadius, Quaternionf out, Matrix4f ancestorFrame) {
         if (state == null || pivot == null || restDir == null || colliders == null
@@ -1314,11 +1337,11 @@ public final class YsmDynamicBoneSolver {
         }
         float priorContact = state.lastContact;
         this.rest.set(restDir).normalize();
-        applySwingLimit(state, this.target, maxAngle);
+        applySwingLimit(state, this.rest, maxAngle);
         rotationFromTo(this.rotationOut, this.rest, state.direction);
         resolveCollisions(state, pivot, this.rest, lever, maxAngle, colliders,
-                segmentRadius, this.target, this.rotationOut, ancestorFrame);
-        applySwingLimit(state, this.target, maxAngle);
+                segmentRadius, this.rest, this.rotationOut, ancestorFrame);
+        applySwingLimit(state, this.rest, maxAngle);
         state.lastContact += priorContact;
         state.lastAngle = angleBetween(this.rest, state.direction);
         rotationFromTo(out, this.rest, state.direction);
@@ -1776,7 +1799,9 @@ public final class YsmDynamicBoneSolver {
         // n = axis x d, perpendicular to both, and the axis the projection rotates about.
         this.axis.set(axis).cross(state.direction);
         if (this.axis.lengthSquared() < EPSILON * EPSILON) {
-            return;
+            // An exactly opposed direction still violates the cone. Select a stable meridian
+            // instead of silently leaving a 180-degree swing unconstrained.
+            perpendicularTo(axis, this.axis);
         }
         this.axis.normalize();
         state.direction.set(axis).rotateAxis(maxAngle, this.axis.x, this.axis.y, this.axis.z);
@@ -1873,7 +1898,8 @@ public final class YsmDynamicBoneSolver {
         float tz = to.z;
         float fromLength = (float) Math.sqrt(fx * fx + fy * fy + fz * fz);
         float toLength = (float) Math.sqrt(tx * tx + ty * ty + tz * tz);
-        if (fromLength < EPSILON || toLength < EPSILON) {
+        if (!Float.isFinite(fromLength) || !Float.isFinite(toLength)
+                || fromLength < EPSILON || toLength < EPSILON) {
             out.identity();
             return;
         }
@@ -1884,11 +1910,20 @@ public final class YsmDynamicBoneSolver {
         ty /= toLength;
         tz /= toLength;
         float dot = fx * tx + fy * ty + fz * tz;
-        if (dot > 1.0F - 1.0E-6F) {
-            out.identity();
-            return;
-        }
+        float crossX = fy * tz - fz * ty;
+        float crossY = fz * tx - fx * tz;
+        float crossZ = fx * ty - fy * tx;
         if (dot < -1.0F + 1.0E-6F) {
+            // Near opposition, 1+dot loses precision. Recover the small half-angle cosine
+            // from sin(angle)=|cross|, rather than subtracting two nearly equal floats.
+            float crossLength = (float) Math.sqrt(crossX * crossX + crossY * crossY + crossZ * crossZ);
+            if (crossLength > 1.0E-7F) {
+                float sinHalf = (float) Math.sqrt((1.0F - dot) * 0.5F);
+                float scale = sinHalf / crossLength;
+                out.set(crossX * scale, crossY * scale, crossZ * scale,
+                        crossLength / (2.0F * sinHalf)).normalize();
+                return;
+            }
             // Opposed: any axis perpendicular to `from` will do.
             float ax = Math.abs(fx) < 0.9F ? 1.0F : 0.0F;
             float ay = Math.abs(fx) < 0.9F ? 0.0F : 1.0F;
@@ -1903,6 +1938,8 @@ public final class YsmDynamicBoneSolver {
             out.fromAxisAngleRad(cx / length, cy / length, cz / length, (float) Math.PI);
             return;
         }
-        out.set(fy * tz - fz * ty, fz * tx - fx * tz, fx * ty - fy * tx, 1.0F + dot).normalize();
+        // This is well-conditioned near parallel too; a dot-product deadband used to erase
+        // small but finite swings while the collision query still used the moved direction.
+        out.set(crossX, crossY, crossZ, 1.0F + dot).normalize();
     }
 }

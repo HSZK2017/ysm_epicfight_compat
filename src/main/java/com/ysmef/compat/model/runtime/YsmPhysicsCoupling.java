@@ -30,7 +30,7 @@ final class YsmPhysicsCoupling {
      * bounded by one.
      *
      * <p>This changes the solver's direction but not its angular velocity. The frame coordinator
-     * reprojects cloth against the body after a successful pull, then derives the rendered
+     * reprojects each coupled piece against the body after a successful pull, then derives the rendered
      * quaternion from the resulting direction. Returning whether a pull happened makes that
      * second collision pass conditional.
      */

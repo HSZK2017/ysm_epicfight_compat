@@ -65,7 +65,7 @@ class PackageLayeringContractTest {
             List.of(""),
             // leaves: config, environment and input guards, other mods' claims, accessor mixin
             // interfaces (no logic, no project imports)
-            List.of("config", "env", "input", "compat", "mixin.accessor"),
+            List.of("config", "env", "input", "compat", "util", "mixin.accessor"),
             // the YSM package format: scripts, then the container/geometry/physics declaration
             List.of("ysm.script"),
             List.of("ysm"),

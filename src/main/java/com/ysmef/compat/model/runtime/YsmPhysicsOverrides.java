@@ -152,8 +152,10 @@ public final class YsmPhysicsOverrides {
         if (segments == null || segments.length == 0 || (held == null && limits == null)) {
             return 0;
         }
-        Set<String> names = rigidBones(modelId);
-        Map<String, Float> ceilings = limits(modelId);
+        // Preparation may finish after a reload. Keep the file data in the
+        // prepared result so an old worker cannot repopulate the lookup caches.
+        Set<String> names = read(OVERRIDE_DIR, modelId);
+        Map<String, Float> ceilings = readLimits(OVERRIDE_DIR, modelId);
         if (names.isEmpty() && ceilings.isEmpty()) {
             return 0;
         }

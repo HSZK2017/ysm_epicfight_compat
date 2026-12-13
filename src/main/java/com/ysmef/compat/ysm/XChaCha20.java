@@ -63,6 +63,31 @@ public class XChaCha20 extends ChaCha20Base {
         return out;
     }
 
+    /**
+     * XOR the keystream into {@code data} in place: the caller keeps a payload-sized buffer
+     * instead of holding the ciphertext and the plaintext at the same time. XOR is symmetric
+     * and in-place per byte, so this produces exactly {@link #processBytes} does, minus the
+     * result array.
+     *
+     * <p>Used by {@code YsmFileCrypto} for the .ysm binary payload, whose size reaches hundreds
+     * of megabytes: the four whole-package copies that used to coexist are the peak-memory
+     * problem this variant removes.
+     */
+    public void processBytesInPlace(byte[] data, int offset, int length) {
+        int at = offset;
+        int len = length;
+        while (len > 0) {
+            byte[] keystream = processBlock();
+            int blockLen = Math.min(64, len);
+            for (int i = 0; i < blockLen; i++) {
+                data[at + i] = (byte) (data[at + i] ^ keystream[i]);
+            }
+            incrementCounter();
+            at += blockLen;
+            len -= blockLen;
+        }
+    }
+
     public int updateStateYSM(long hash) {
         int hashMod = (int) Long.remainderUnsigned(hash, 3);
         this.rounds = 10 * hashMod + 10;

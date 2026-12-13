@@ -78,7 +78,7 @@ class NeckRuleCorpusSweepTest {
                 model = YSMGeoModel.fromBinary(binary);
                 sw = binary.widthScale;
                 sh = binary.heightScale;
-            } catch (Throwable t) {
+            } catch (Exception t) {
                 skipped++;
                 continue;
             }

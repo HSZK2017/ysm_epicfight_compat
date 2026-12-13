@@ -1,5 +1,7 @@
 [CmdletBinding()]
-param()
+param(
+    [switch]$RequireForkContracts
+)
 
 Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
@@ -35,6 +37,9 @@ if ($allJars.Count -ne 1) {
 Add-Type -AssemblyName System.IO.Compression
 $archive = [System.IO.Compression.ZipFile]::OpenRead($jarPath)
 try {
+    if (@($archive.Entries | Where-Object { $_.FullName.StartsWith('com/ysmef/smoke/') }).Count -gt 0) {
+        throw 'The client smoke harness must not be present in the release JAR.'
+    }
     $requiredEntries = @(
         'META-INF/mods.toml'
         'META-INF/jarjar/metadata.json'
@@ -64,6 +69,29 @@ try {
     $fingerprint = Read-ArchiveText "$modId/writer_fingerprint.txt"
     if ($fingerprint -notmatch '(?m)^[0-9a-f]{16}$') {
         throw 'Release JAR has no valid conversion-writer fingerprint'
+    }
+    if ($RequireForkContracts) {
+        $reportPath = Join-Path $projectRoot 'build/compatibility-results/summary.json'
+        if (-not (Test-Path -LiteralPath $reportPath -PathType Leaf)) {
+            throw 'Run scripts/verify-compatibility.ps1 for both supported forks before release verification.'
+        }
+        $matrix = Get-Content -LiteralPath $reportPath -Raw | ConvertFrom-Json
+        if ($matrix.releaseSha256 -ne (Get-FileHash -LiteralPath $jarPath -Algorithm SHA256).Hash.ToLowerInvariant()) {
+            throw 'The release JAR is not the artifact packaged by the compatibility matrix.'
+        }
+        . (Join-Path $PSScriptRoot 'compatibility-inputs.ps1')
+        $currentInputs = @(Get-YsmCompatibilityInputs $projectRoot)
+        $recordedInputs = @($matrix.inputs | ForEach-Object { @{ path = $_.path; sha256 = $_.sha256 } })
+        if (($currentInputs | ConvertTo-Json -Depth 4 -Compress) -ne ($recordedInputs | ConvertTo-Json -Depth 4 -Compress)) {
+            throw 'Fork contracts describe different mixin inputs; run the compatibility matrix again.'
+        }
+        foreach ($fork in @('open', 'modern')) {
+            $rows = @($matrix.forks | Where-Object { $_.fork -eq $fork })
+            if ($rows.Count -ne 1 -or $rows[0].passed -notcontains 'suppliedForkTargetsMatchTheirSource' -or
+                     $rows[0].passed -notcontains 'suppliedForkTargetsMatchTheirJar') {
+                throw "Missing required $fork YSM source/JAR signature contracts."
+            }
+        }
     }
 
     $jarJarMetadata = Read-ArchiveText 'META-INF/jarjar/metadata.json' | ConvertFrom-Json

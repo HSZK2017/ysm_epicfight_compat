@@ -28,7 +28,6 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
-import java.util.UUID;
 import java.util.concurrent.ConcurrentHashMap;
 
 /**
@@ -152,28 +151,8 @@ public final class YSMRuntimeModel {
         }
     }
 
-    private final Map<UUID, YSMPlayerAnimator> animators = new ConcurrentHashMap<>();
-
-    /**
-     * Last liveness-clock reading each animator was used at ({@link System#nanoTime}),
-     * used to sweep animators of players that left the world / stopped being rendered,
-     * so a big model's per-player evaluator state (hundreds of KB for large models)
-     * does not accumulate for every player that ever used it (ModernYSM keeps
-     * per-entity state in weak references; the sweep gives the same liveness).
-     *
-     * <p>The clock is deliberately monotonic and not the level's game time: a new world
-     * starts at a lower game time, which made the sweep stall and left every stamp of
-     * the previous world looking fresh (see {@link AnimatorClocks}). Entity tick counts
-     * are not comparable across entities either.
-     */
-    private final Map<UUID, Long> animatorLastTick = new ConcurrentHashMap<>();
-
-    /** Sweep cadence: scan at most every 15 s. */
-    private static final long ANIMATOR_SWEEP_INTERVAL_NANOS = 15_000_000_000L;
-    /** Drop animators unused for more than 60 s. */
-    private static final long ANIMATOR_TTL_NANOS = 60_000_000_000L;
-    private static volatile long lastSweepAtNanos = AnimatorClocks.UNSET_NANOS;
-    private static final java.util.concurrent.atomic.AtomicBoolean SWEEP_IN_PROGRESS = new java.util.concurrent.atomic.AtomicBoolean(false);
+    private final RuntimeEntityStates<YSMPlayerAnimator> sessions = new RuntimeEntityStates<>();
+    private final java.util.function.Supplier<YSMPlayerAnimator> newAnimator = () -> new YSMPlayerAnimator(this);
 
     private YSMRuntimeModel(String modelId, BoneRt[] bones, Map<String, Integer> boneIndex,
                             List<CompiledAnim> parallels, Map<String, CompiledAnim> states,
@@ -190,16 +169,16 @@ public final class YSMRuntimeModel {
                             CameraTarget cameraTarget, List<YsmPhysicsBinding.Part> physicsParts,
                             com.google.gson.JsonElement physicsJson, float widthScale, float heightScale) {
         this.modelId = modelId;
-        this.bones = bones;
-        this.boneIndex = boneIndex;
-        this.parallels = parallels;
-        this.states = states;
-        this.conditionAnims = conditionAnims;
-        this.authoredAnims = authoredAnims == null ? Map.of() : authoredAnims;
-        this.modelVariableNames = modelVariableNames;
+        this.bones = bones.clone();
+        this.boneIndex = java.util.Collections.unmodifiableMap(new LinkedHashMap<>(boneIndex));
+        this.parallels = List.copyOf(parallels);
+        this.states = java.util.Collections.unmodifiableMap(new LinkedHashMap<>(states));
+        this.conditionAnims = java.util.Collections.unmodifiableMap(new LinkedHashMap<>(conditionAnims));
+        this.authoredAnims = authoredAnims == null ? Map.of() : java.util.Collections.unmodifiableMap(new LinkedHashMap<>(authoredAnims));
+        this.modelVariableNames = Set.copyOf(modelVariableNames);
         this.channelCount = channelCount;
         this.cameraTarget = cameraTarget;
-        this.physicsParts = physicsParts;
+        this.physicsParts = List.copyOf(physicsParts);
         this.physicsAnimation = physicsJson == null ? null
                 : YsmPhysicsBinding.animationNameOf(physicsJson);
         this.widthScale = widthScale;
@@ -222,70 +201,15 @@ public final class YSMRuntimeModel {
     }
 
     public YSMPlayerAnimator animatorFor(LivingEntity entity) {
-        UUID uuid = entity.getUUID();
-        long now = System.nanoTime();
-        animatorLastTick.put(uuid, now);
-        YSMPlayerAnimator animator = animators.get(uuid);
-        if (animator == null) {
-            animator = new YSMPlayerAnimator(this);
-            animators.put(uuid, animator);
-        }
-        // A surviving animator can meet a restarted tick counter (respawn, dimension
-        // change): it starts the next evaluation with a fresh animation time base.
+        YSMPlayerAnimator animator = sessions.get(entity.getUUID(), entity, entity.level(), System.nanoTime(),
+                newAnimator);
         animator.observeEntityTick(entity.tickCount);
-        sweepIfDue(now);
         return animator;
     }
 
-    /** Periodically drop stale per-player animators (see {@link #ANIMATOR_TTL_NANOS}). */
-    private static void sweepIfDue(long nowNanos) {
-        long last = lastSweepAtNanos;
-        if (!AnimatorClocks.sweepDue(last, nowNanos, ANIMATOR_SWEEP_INTERVAL_NANOS)) {
-            return;
-        }
-        if (!SWEEP_IN_PROGRESS.compareAndSet(false, true)) {
-            return;
-        }
-        try {
-            lastSweepAtNanos = nowNanos;
-            java.util.List<YSMRuntimeModel> models;
-            synchronized (CACHE) {
-                models = new ArrayList<>(CACHE.values());
-            }
-            for (YSMRuntimeModel model : models) {
-                model.sweepAnimators(nowNanos);
-            }
-        } finally {
-            SWEEP_IN_PROGRESS.set(false);
-        }
-    }
-
-    private void sweepAnimators(long nowNanos) {
-        java.util.Iterator<Map.Entry<UUID, Long>> it = animatorLastTick.entrySet().iterator();
-        while (it.hasNext()) {
-            Map.Entry<UUID, Long> entry = it.next();
-            if (AnimatorClocks.isStale(nowNanos, entry.getValue(), ANIMATOR_TTL_NANOS)) {
-                it.remove();
-                animators.remove(entry.getKey());
-            }
-        }
-    }
-
-    /**
-     * Drop every per-player animator and its liveness stamp, for when the client leaves
-     * the world (see {@code YSMReloadTrigger#onDisconnect}). The animators are keyed by
-     * UUID, so without this they would survive into the next world carrying the previous
-     * life's animation phases; the sweep above is a memory safety net, not a lifecycle
-     * owner.
-     */
+    /** Connection teardown resets session data independently of compiled-model residency. */
     public static void clearAnimators() {
-        synchronized (CACHE) {
-            for (YSMRuntimeModel model : CACHE.values()) {
-                model.animators.clear();
-                model.animatorLastTick.clear();
-            }
-        }
-        lastSweepAtNanos = AnimatorClocks.UNSET_NANOS;
+        RuntimeEntityStates.clearAll();
     }
 
     // ------------------------------------------------------------------
@@ -320,6 +244,22 @@ public final class YSMRuntimeModel {
     private YsmStaticCustomizationTransforms customizationTransforms;
 
     /**
+     * Scratch for the static-visibility inputs, rebuilt every frame and never retained.
+     *
+     * <p>This runs per drawn battle-mode player per frame; a fresh {@code TreeMap} per frame
+     * was one of the allocations the performance review measured (F3). The map is only read
+     * inside {@link #applyEntityVisibility} (fingerprint, molang environment, wheel sampling),
+     * all synchronously on the render thread, so one instance per model is safe. It is cleared
+     * and refilled rather than handed out, because a caller holding a reference could retain
+     * a later frame's contents.
+     */
+    private final java.util.TreeMap<String, Float> visibilityValuesScratch = new java.util.TreeMap<>();
+
+    /** Boxed 0/1 for the static equipment queries: their values are binary, so reuse the boxes. */
+    private static final Float QUERY_ABSENT = 0.0F;
+    private static final Float QUERY_PRESENT = 1.0F;
+
+    /**
      * Battle-mode visibility honoring YSM's current model variables. Falls back
      * to the neutral default form when no selected values are available.
      */
@@ -333,13 +273,49 @@ public final class YSMRuntimeModel {
      */
     public void applyEntityVisibility(YSMMesh mesh, Player player, float partialTick) {
         ensureDefaultPartMap(mesh);
+        evaluateEntityVisibility(mesh, player, partialTick);
+    }
+
+    Set<String> snapshotHiddenBoneNames(Player player, float partialTick) {
+        return hiddenBoneNames(evaluateEntityVisibility(null, player, partialTick));
+    }
+
+    /** A capture reads the same variables, equipment and wheel time without mutating the live mesh. */
+    private boolean[] evaluateEntityVisibility(@javax.annotation.Nullable YSMMesh mesh,
+                                                Player player, float partialTick) {
         java.util.Map<String, Float> observed = YsmModelVariableReader.read(player, modelVariableNames);
-        java.util.Map<String, Float> values = new java.util.TreeMap<>(observed);
+        // The override reconcile is the other allocation this path used to pay every frame:
+        // it snapshots YSM's storage with Map.copyOf even for a player who has never captured
+        // a customization. With nothing tracked it now returns an empty map before that
+        // (see YsmModelVariableState#overridesFor).
+        java.util.Map<String, Float> overrides =
+                YsmModelVariableState.overridesFor(player, modelId, observed);
+
+        // Fast path (F3): nothing about this player can change the static form - no exposed
+        // model variable, no captured customization, no equipment query any static script
+        // reads, and no wheel animation defined for the model. This is the common frame; the
+        // old code still copied `observed` into a TreeMap and hashed it. Everything below
+        // computes exactly what the slow path would for empty inputs: the default hidden mask,
+        // and the customization transforms evaluated (and cached) for no variables.
+        if (observed.isEmpty() && overrides.isEmpty()
+                && staticQueryNames.isEmpty() && wheelAnims.isEmpty()) {
+            boolean[] hidden = defaultHidden();
+            logNoVariablesOnce();
+            if (mesh != null) {
+                setHidden(hidden);
+                customizationTransforms().apply(mesh, Map.of(), hidden,
+                        defaultPartBinding.names(), defaultPartBinding.boneIndices(), null);
+            }
+            return hidden;
+        }
+
+        java.util.Map<String, Float> values = visibilityValuesScratch;
+        values.clear();
+        values.putAll(observed);
         // YSM queues roulette expressions until its next animation pass. Epic
         // Fight can suppress that pass, leaving the public storage behind. A
         // captured UI choice wins until YSM's storage catches up or moves on.
-        for (java.util.Map.Entry<String, Float> entry
-                : YsmModelVariableState.overridesFor(player, modelId, observed).entrySet()) {
+        for (java.util.Map.Entry<String, Float> entry : overrides.entrySet()) {
             if (modelVariableNames.contains(entry.getKey())) {
                 values.put(entry.getKey(), entry.getValue());
             }
@@ -348,14 +324,12 @@ public final class YSMRuntimeModel {
         // Queries the static scripts read and the player state can answer (a hat shown
         // only while a helmet is worn). They join the fingerprint like any variable.
         for (String query : staticQueryNames) {
-            values.put(query, staticQueryValue(player, query));
+            values.put(query, staticQueryValue(player, query) == 0.0F ? QUERY_ABSENT : QUERY_PRESENT);
         }
         WheelSample wheel = sampleWheel(player, values, partialTick);
         boolean[] hidden;
-        if (!variablesExposed && VARIABLES_EMPTY_LOGGED.add(modelId) && !modelVariableNames.isEmpty()) {
-            YSMEpicFightCompat.LOGGER.info(
-                    "YSM-EF Compat: [visibility] no model variables exposed for '{}' (using default form)",
-                    modelId);
+        if (!variablesExposed) {
+            logNoVariablesOnce();
         }
         if (values.isEmpty() && wheel == null) {
             hidden = defaultHidden();
@@ -373,14 +347,38 @@ public final class YSMRuntimeModel {
                 variableHiddenCache.put(fingerprint, hidden);
             }
         }
-        for (int i = 0; i < defaultBoneParts.size(); i++) {
-            int boneIdx = defaultPartBoneIdx[i];
-            defaultBoneParts.get(i).setHidden(boneIdx >= 0 && boneIdx < hidden.length && hidden[boneIdx]);
+        if (mesh != null) {
+            setHidden(hidden);
+            customizationTransforms().apply(mesh, values, hidden,
+                    defaultPartBinding.names(), defaultPartBinding.boneIndices(), wheel);
         }
-        if (customizationTransforms == null) {
-            customizationTransforms = new YsmStaticCustomizationTransforms(this);
+        return hidden;
+    }
+
+    /** Publish the model-variable-empty report once per model (kept out of the fast path's way). */
+    private void logNoVariablesOnce() {
+        if (!modelVariableNames.isEmpty() && VARIABLES_EMPTY_LOGGED.add(modelId)) {
+            YSMEpicFightCompat.LOGGER.info(
+                    "YSM-EF Compat: [visibility] no model variables exposed for '{}' (using default form)",
+                    modelId);
         }
-        customizationTransforms.apply(mesh, values, hidden, defaultPartNames, defaultPartBoneIdx, wheel);
+    }
+
+    /** Write a hidden mask to every per-bone part; shared so both visibility paths agree. */
+    private void setHidden(boolean[] hidden) {
+        for (int i = 0; i < defaultPartBinding.parts().size(); i++) {
+            int boneIdx = defaultPartBinding.boneIndices()[i];
+            defaultPartBinding.parts().get(i).setHidden(boneIdx >= 0 && boneIdx < hidden.length && hidden[boneIdx]);
+        }
+    }
+
+    private YsmStaticCustomizationTransforms customizationTransforms() {
+        YsmStaticCustomizationTransforms transforms = customizationTransforms;
+        if (transforms == null) {
+            transforms = new YsmStaticCustomizationTransforms(this);
+            customizationTransforms = transforms;
+        }
+        return transforms;
     }
 
     private static final java.util.Set<String> VARIABLES_EMPTY_LOGGED = ConcurrentHashMap.newKeySet();
@@ -463,44 +461,20 @@ public final class YSMRuntimeModel {
     public void applyDefaultVisibility(YSMMesh mesh) {
         ensureDefaultPartMap(mesh);
         boolean[] hidden = defaultHidden();
-        for (int i = 0; i < defaultBoneParts.size(); i++) {
-            int boneIdx = defaultPartBoneIdx[i];
+        for (int i = 0; i < defaultPartBinding.parts().size(); i++) {
+            int boneIdx = defaultPartBinding.boneIndices()[i];
             // -1 = the part's bone is not in the runtime bone table: keep it
             // visible (same semantics as before, only without the per-frame
             // substring/lookup work).
-            defaultBoneParts.get(i).setHidden(boneIdx >= 0 && boneIdx < hidden.length && hidden[boneIdx]);
+            defaultPartBinding.parts().get(i).setHidden(boneIdx >= 0 && boneIdx < hidden.length && hidden[boneIdx]);
         }
     }
 
-    private YSMMesh defaultPartMapMesh;
-    private List<MeshPart> defaultBoneParts;
-    private List<String> defaultPartNames;
-    private int[] defaultPartBoneIdx;
+    private RuntimePartBinding defaultPartBinding;
 
     private void ensureDefaultPartMap(YSMMesh mesh) {
-        if (defaultBoneParts != null && defaultPartMapMesh == mesh) {
-            return;
-        }
-        defaultPartMapMesh = mesh;
-        List<MeshPart> parts = new ArrayList<>();
-        List<String> names = new ArrayList<>();
-        List<Integer> idxs = new ArrayList<>();
-        for (Map.Entry<String, MeshPart> entry : mesh.getPartEntrySetSafe()) {
-            String partName = entry.getKey();
-            if (!partName.startsWith(YSMMesh.BONE_PART_PREFIX)) {
-                continue;
-            }
-            String boneName = partName.substring(YSMMesh.BONE_PART_PREFIX.length());
-            Integer boneIdx = boneIndex.get(boneName);
-            parts.add(entry.getValue());
-            names.add(partName);
-            idxs.add(boneIdx != null ? boneIdx : -1);
-        }
-        defaultBoneParts = parts;
-        defaultPartNames = names;
-        defaultPartBoneIdx = new int[idxs.size()];
-        for (int i = 0; i < idxs.size(); i++) {
-            defaultPartBoneIdx[i] = idxs.get(i);
+        if (defaultPartBinding == null || defaultPartBinding.mesh() != mesh) {
+            defaultPartBinding = RuntimePartBinding.bind(mesh, boneIndex);
         }
     }
 
@@ -560,7 +534,10 @@ public final class YSMRuntimeModel {
      * pivots).
      */
     public java.util.Set<String> defaultHiddenBoneNames() {
-        boolean[] hidden = defaultHidden();
+        return hiddenBoneNames(defaultHidden());
+    }
+
+    private Set<String> hiddenBoneNames(boolean[] hidden) {
         java.util.Set<String> out = new java.util.HashSet<>();
         for (int i = 0; i < bones.length && i < hidden.length; i++) {
             if (hidden[i]) {
@@ -1112,56 +1089,29 @@ public final class YSMRuntimeModel {
     private static final java.util.concurrent.atomic.AtomicInteger RELOAD_GENERATION = new java.util.concurrent.atomic.AtomicInteger();
 
     /**
-     * Told about every compiled model that carries a camera target (the RealCamera bridge
-     * registers its bind target from it). A listener rather than a call: the realcamera package
-     * reads compiled models, so this package cannot import it back. Set at client setup, before
-     * any model compiles; null (nobody listening) until then.
+     * Enqueues Real Camera work only after a model has been accepted into CACHE.
+     * The listener must return quickly because publication holds the cache lock.
      */
-    private static volatile java.util.function.BiConsumer<String, CameraTarget> cameraTargetListener;
+    private static volatile java.util.function.Consumer<YSMRuntimeModel> cameraTargetListener;
 
-    public static void setCameraTargetListener(java.util.function.BiConsumer<String, CameraTarget> listener) {
+    public static void setCameraTargetListener(java.util.function.Consumer<YSMRuntimeModel> listener) {
         cameraTargetListener = listener;
     }
 
-    /**
-     * Get the compiled runtime model for a YSM model id, or null if unavailable.
-     *
-     * No per-call disk stat: staleness is handled explicitly by the caller.
-     * YSMMeshLibrary calls {@link #invalidate(String)} after (re)converting a
-     * model, and the reload paths call {@link #invalidateAll()}; without those
-     * the compiled model is cached for the session. (Previously the file mtime
-     * was re-read on every call - a disk stat per player per frame.)
-     *
-     * The compile normally runs on a background thread ({@link #preload(String)},
-     * started when the mesh is registered); while it is in flight this returns
-     * null so the render thread never blocks on the compile, and the caller
-     * renders the un-evaluated fallback for a few frames instead of hitching.
-     */
-    public static YSMRuntimeModel get(String modelId) {
+    /** Validate a queued model at the point its external state is changed. */
+    public static boolean applyIfCurrent(YSMRuntimeModel model, java.util.function.BooleanSupplier action) {
         synchronized (CACHE) {
-            if (CACHE.containsKey(modelId)) {
-                return CACHE.get(modelId);
-            }
+            return CACHE.get(model.modelId) == model && action.getAsBoolean();
         }
-        if (PRELOADING.containsKey(modelId)) {
-            return null;
-        }
-        Long retryAt = FAILED_UNTIL.get(modelId);
-        if (retryAt != null && System.nanoTime() < retryAt) {
-            return null;
-        }
-        return loadAndCache(modelId);
     }
 
-    /**
-     * Background preload: compile the runtime model off the render thread.
-     * Called after conversion and cache restoration,
-     * so the first draw finds the compiled model instead of compiling inline.
-     *
-     * Deduplicated via {@link #PRELOADING}; the result is only cached when the
-     * task is still the current one (reloads/re-conversions drop stale results,
-     * the next {@link #get} then compiles synchronously as the fallback).
-     */
+    /** Cache-only query: never performs I/O, compiles, or starts work. */
+    public static YSMRuntimeModel getIfReady(String modelId) {
+        synchronized (CACHE) {
+            return CACHE.get(modelId);
+        }
+    }
+
     /** Mark the model as preloading before a worker is queued. */
     public static void preloadAsync(String modelId, java.util.concurrent.Executor executor) {
         PreloadJob job = beginPreload(modelId);
@@ -1183,7 +1133,9 @@ public final class YSMRuntimeModel {
     private static PreloadJob beginPreload(String modelId) {
         Object ticket = new Object();
         synchronized (CACHE) {
-            if (CACHE.containsKey(modelId) || PRELOADING.putIfAbsent(modelId, ticket) != null) {
+            Long retryAt = FAILED_UNTIL.get(modelId);
+            if ((retryAt != null && System.nanoTime() < retryAt)
+                    || CACHE.containsKey(modelId) || PRELOADING.putIfAbsent(modelId, ticket) != null) {
                 return null;
             }
             return new PreloadJob(ticket, RELOAD_GENERATION.get());
@@ -1198,48 +1150,36 @@ public final class YSMRuntimeModel {
             }
         }
         try {
-            YSMRuntimeModel model = loadAndCompile(modelId);
-            synchronized (CACHE) {
-                // The same lock guards publication and invalidation: a revoked
-                // ticket can never put an old model back after invalidate().
-                if (PRELOADING.remove(modelId, job.ticket())
-                        && job.generation() == RELOAD_GENERATION.get()) {
-                    if (model != null) {
-                        CACHE.put(modelId, model);
-                        FAILED_UNTIL.remove(modelId);
-                    } else {
-                        // A later lookup may retry once the output is available.
-                        FAILED_UNTIL.put(modelId, System.nanoTime() + RETRY_DELAY_NANOS);
-                    }
-                }
-            }
+            finishPreload(modelId, job, loadAndCompile(modelId));
         } catch (Throwable t) {
-            synchronized (CACHE) {
-                if (PRELOADING.remove(modelId, job.ticket())
-                        && job.generation() == RELOAD_GENERATION.get()) {
-                    FAILED_UNTIL.put(modelId, System.nanoTime() + RETRY_DELAY_NANOS);
-                }
+            finishPreload(modelId, job, null);
+        }
+    }
+
+    private static void finishPreload(String modelId, PreloadJob job, YSMRuntimeModel model) {
+        synchronized (CACHE) {
+            // The same lock guards publication and invalidation, including the camera notification.
+            if (job.generation() != RELOAD_GENERATION.get() || !PRELOADING.remove(modelId, job.ticket())) {
+                return;
+            }
+            if (model != null) {
+                publishCompiled(model);
+            } else {
+                FAILED_UNTIL.put(modelId, System.nanoTime() + RETRY_DELAY_NANOS);
             }
         }
     }
 
-    private static YSMRuntimeModel loadAndCache(String modelId) {
-        synchronized (CACHE) {
-            if (CACHE.containsKey(modelId)) {
-                return CACHE.get(modelId);
+    private static void publishCompiled(YSMRuntimeModel model) {
+        CACHE.put(model.modelId, model);
+        FAILED_UNTIL.remove(model.modelId);
+        var listener = cameraTargetListener;
+        if (listener != null) {
+            try {
+                listener.accept(model);
+            } catch (RuntimeException e) {
+                YSMEpicFightCompat.LOGGER.warn("YSM-EF Compat: could not queue camera target for '{}'", model.modelId, e);
             }
-            // A preload may have been claimed after get() checked the map.
-            if (PRELOADING.containsKey(modelId)) {
-                return null;
-            }
-            YSMRuntimeModel model = loadAndCompile(modelId);
-            if (model != null) {
-                CACHE.put(modelId, model);
-                FAILED_UNTIL.remove(modelId);
-            } else {
-                FAILED_UNTIL.put(modelId, System.nanoTime() + RETRY_DELAY_NANOS);
-            }
-            return model;
         }
     }
 
@@ -1261,6 +1201,8 @@ public final class YSMRuntimeModel {
             PRELOADING.remove(modelId);
             FAILED_UNTIL.remove(modelId);
         }
+        // Outside CACHE: armature construction acquires the bind lock before reading CACHE.
+        YsmBindArmature.invalidate(modelId);
     }
 
     /** Forget all cached runtime models (called when meshes are regenerated). */
@@ -1271,6 +1213,7 @@ public final class YSMRuntimeModel {
             PRELOADING.clear();
             FAILED_UNTIL.clear();
         }
+        YsmBindArmature.invalidateAll();
     }
 
     private static YSMRuntimeModel compile(String modelId, JsonObject root) {
@@ -1362,14 +1305,10 @@ public final class YSMRuntimeModel {
         YSMRuntimeModel model = new YSMRuntimeModel(modelId, bones, boneIndex, parallels, states, conditions, authoredAnims,
                 collectModelVariableNames(root), nextChannelId, cameraTarget,
                 YsmPhysicsBinding.fromJson(root.get("physics")), root.get("physics"), scale[0], scale[1]);
-        model.variantControllers = compileVariantControllers(root, compiledByName);
-        model.staticQueryNames = collectStaticQueryNames(root);
-        model.wheelAnims = compileWheelAnims(root);
+        model.variantControllers = List.copyOf(compileVariantControllers(root, compiledByName));
+        model.staticQueryNames = Set.copyOf(collectStaticQueryNames(root));
+        model.wheelAnims = Map.copyOf(compileWheelAnims(root));
         model.accessoryBones = accessoryBonesOf(bones);
-        java.util.function.BiConsumer<String, CameraTarget> listener = cameraTargetListener;
-        if (cameraTarget != null && listener != null) {
-            listener.accept(modelId, cameraTarget);
-        }
         return model;
     }
 

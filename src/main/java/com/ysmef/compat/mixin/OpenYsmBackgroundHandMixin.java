@@ -8,6 +8,8 @@ import net.minecraftforge.client.event.RenderHandEvent;
 import org.spongepowered.asm.mixin.Mixin;
 import org.spongepowered.asm.mixin.injection.At;
 import org.spongepowered.asm.mixin.injection.Inject;
+import org.spongepowered.asm.mixin.injection.Desc;
+import org.spongepowered.asm.mixin.injection.Group;
 import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
 
 /**
@@ -38,7 +40,8 @@ public abstract class OpenYsmBackgroundHandMixin {
      * the local player is resolved from the client - matching what the target
      * method itself does internally.
      */
-    @Inject(method = "onRenderHand(Lcom/mojang/blaze3d/vertex/PoseStack;Lnet/minecraft/client/renderer/MultiBufferSource;IF)V",
+    @Group(name = "ysmef_background_hand", min = 1)
+    @Inject(target = @Desc(value = "onRenderHand", args = {com.mojang.blaze3d.vertex.PoseStack.class, net.minecraft.client.renderer.MultiBufferSource.class, int.class, float.class}, ret = void.class),
             at = @At("HEAD"), cancellable = true, require = 0)
     private static void ysmef$suppressOpenYsmBackgroundHandModernForm(
             com.mojang.blaze3d.vertex.PoseStack poseStack,
@@ -52,7 +55,8 @@ public abstract class OpenYsmBackgroundHandMixin {
     }
 
     /** Legacy un-obfuscated 2.6.5-era Forge event handler form. */
-    @Inject(method = "onRenderHand(Lnet/minecraftforge/client/event/RenderHandEvent;)V",
+    @Group(name = "ysmef_background_hand", min = 1)
+    @Inject(target = @Desc(value = "onRenderHand", args = {net.minecraftforge.client.event.RenderHandEvent.class}, ret = void.class),
             at = @At("HEAD"), cancellable = true, require = 0)
     private static void ysmef$suppressYsmBackgroundHandInBattleMode(RenderHandEvent event, CallbackInfo ci) {
         LocalPlayer player = Minecraft.getInstance().player;

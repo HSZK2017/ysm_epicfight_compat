@@ -29,6 +29,8 @@ java {
 
 println "Java: ${System.getProperty 'java.version'}, JVM: ${System.getProperty 'java.vm.version'} (${System.getProperty 'java.vendor'}), Arch: ${System.getProperty 'os.arch'}"
 
+def architectureSmokeEnabled = providers.gradleProperty('ysmef.smoke').map { it.toBoolean() }.getOrElse(false)
+
 minecraft {
     mappings channel: mapping_channel, version: mapping_version
     copyIdeResources = true
@@ -204,6 +206,7 @@ tasks.named('processTestResources') { dependsOn generateWriterFingerprint }
 repositories {
     flatDir {
         dir 'libs'
+        if (architectureSmokeEnabled) dir 'build/smoke-dependencies'
     }
     maven {
         url "https://cursemaven.com"
@@ -228,11 +231,18 @@ dependencies {
     // Yes Steve Model / OpenYSM (required)
     // YSM does not publish to Modrinth/CurseForge under a standard artifact format,
     // so place the YSM jar in the 'libs' folder as 'ysm-2.6.5.jar'
+    def smokeYsmVersion = architectureSmokeEnabled ? providers.gradleProperty('ysmef.smoke.ysmVersion').orNull : null
     implementation fg.deobf("libs:ysm:${ysm_version}")
+    if (smokeYsmVersion) {
+        // Keep official class-literal Mixin targets on the compiler classpath while testing a fork at runtime.
+        configurations.runtimeClasspath.exclude(group: 'libs', module: 'ysm')
+        runtimeOnly fg.deobf("libs:ysm-smoke:${smokeYsmVersion}")
+    }
 
-    // Touhou Little Maid + EpicFight_TouhouLittleMaid (optional maid compat)
-    implementation fg.deobf("libs:touhoulittlemaid:1.5.3")
-    implementation fg.deobf("libs:ef_tlm:1.1.1")
+    // The core smoke checks do not need optional maid mods or their transitive runtime mods.
+    def maidConfiguration = architectureSmokeEnabled ? 'compileOnly' : 'implementation'
+    add(maidConfiguration, fg.deobf("libs:touhoulittlemaid:1.5.3"))
+    add(maidConfiguration, fg.deobf("libs:ef_tlm:1.1.1"))
 
     // Zstandard decompression for YSM .ysm binary model packages (nested via Jar-in-Jar)
     implementation "com.github.luben:zstd-jni:1.5.6-3"
@@ -275,12 +285,9 @@ def applyTestSystemProperties = { org.gradle.api.tasks.testing.Test task ->
 }
 
 test {
-    // Regression suite only: the @Tag("probe") classes are measurement tools (corpus sweeps,
-    // per-frame probes) that need private model fixtures and print tables instead of gating a
-    // change. Keeping them in the default run made "green" mean less than it read - 58% of the
-    // test lines were probes and a clean CI run skipped about a fifth of the suite. They still
-    // run, explicitly: `gradlew testProbes`.
-    useJUnitPlatform { excludeTags 'probe' }
+    // A probe can contain a correctness assertion. Include it in the normal gate; unavailable
+    // private fixtures remain explicit skips, rather than silently excluding the entire class.
+    useJUnitPlatform()
     // Real model packages are big: the local corpus holds version-3 .ysm files whose decrypted
     // payload reaches 210 MB, and decrypting one of those transiently needs several times its own
     // size (the cipher works on whole-array copies and the zstd output buffer doubles as it grows).
@@ -294,14 +301,13 @@ test {
     // a real failure that was never re-run. Re-executing the suite costs seconds next
     // to believing a report that describes a different revision.
     outputs.upToDateWhen { false }
-    doFirst { delete layout.buildDirectory.dir('test-results') }
+    doFirst { delete layout.buildDirectory.dir('test-results/test') }
     applyTestSystemProperties(delegate)
 }
 
-// The probe/diagnostic classes, on demand. Not wired into `build`: they are tools whose output
-// is read, not gates; the CI summary and the skip-ratio check apply to the regression suite only.
+// Convenient subset for focused diagnostics. These cases also participate in the normal test gate.
 tasks.register('testProbes', Test) {
-    description = 'Runs the @Tag("probe") diagnostics and corpus sweeps (not part of `build`).'
+    description = 'Runs only the @Tag("probe") diagnostics and corpus sweeps; test runs all cases.'
     group = 'verification'
     testClassesDirs = sourceSets.test.output.classesDirs
     classpath = sourceSets.test.runtimeClasspath
@@ -310,6 +316,52 @@ tasks.register('testProbes', Test) {
     outputs.upToDateWhen { false }
     doFirst { delete layout.buildDirectory.dir('test-results/testProbes') }
     applyTestSystemProperties(delegate)
+}
+
+// Fork verification has its own reports; it must not replace the full regression-suite results.
+tasks.register('testForkContracts', Test) {
+    description = 'Checks the supplied YSM fork source/JAR without overwriting regression reports.'
+    group = 'verification'
+    testClassesDirs = sourceSets.test.output.classesDirs
+    classpath = sourceSets.test.runtimeClasspath
+    useJUnitPlatform { excludeTags 'probe' }
+    filter { includeTestsMatching 'com.ysmef.compat.contract.MixinTargetSignatureTest' }
+    maxHeapSize = '2g'
+    outputs.upToDateWhen { false }
+    doFirst { delete layout.buildDirectory.dir('test-results/testForkContracts') }
+    applyTestSystemProperties(delegate)
+}
+
+// Explicit client smoke harness only. Neither its classes nor its mod metadata enter the release JAR.
+if (architectureSmokeEnabled) {
+    sourceSets {
+        architectureSmoke {
+            java.srcDir 'src/smoke/java'
+            resources.srcDir 'src/smoke/resources'
+            compileClasspath += sourceSets.main.output + sourceSets.main.compileClasspath
+            runtimeClasspath += sourceSets.main.output + sourceSets.main.runtimeClasspath
+        }
+    }
+    // Package the checks separately for a production (SRG) Forge client.
+    // No harness classes or mod metadata are added to the compatibility JAR.
+    tasks.register('effectProbeJar', Jar) {
+        archiveFileName = 'effect-probe.jar'
+        from sourceSets.architectureSmoke.output
+    }
+    reobf { effectProbeJar {} }
+
+    // The signature suite reads optional target bytecode even in a smoke-enabled build.
+    configurations.testRuntimeClasspath.extendsFrom(configurations.compileOnly)
+
+    minecraft.runs.client {
+        workingDirectory project.file(providers.gradleProperty('ysmef.smoke.directory').getOrElse('build/architecture-smoke'))
+        property 'ysmef.smoke.effects', providers.gradleProperty('ysmef.smoke.effects').getOrElse('false')
+        property 'ysmef.smoke.expectedFork', providers.gradleProperty('ysmef.smoke.expectedFork').getOrElse('OPEN_YSM')
+        mods {
+            ysmef_architecture_smoke { source sourceSets.architectureSmoke }
+        }
+        args '--width', '640', '--height', '480'
+    }
 }
 
 jar.finalizedBy('reobfJar')

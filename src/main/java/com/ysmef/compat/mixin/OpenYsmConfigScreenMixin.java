@@ -4,9 +4,8 @@ import com.ysmef.compat.gui.YsmConfigScreenHook;
 import net.minecraft.client.gui.screens.Screen;
 import org.spongepowered.asm.mixin.Mixin;
 import org.spongepowered.asm.mixin.injection.At;
-import org.spongepowered.asm.mixin.injection.Constant;
 import org.spongepowered.asm.mixin.injection.Inject;
-import org.spongepowered.asm.mixin.injection.ModifyConstant;
+import org.spongepowered.asm.mixin.injection.Group;
 import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
 
 /**
@@ -17,25 +16,19 @@ import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
  *
  * The screen lays out 22px checkbox rows at y+45..y+243 and the
  * loading_state_position button at y+264. The mixin:
- * - moves that button down 22px (ModifyConstant of the 264 constant in
- *   m_7856_/init), freeing the y+265 row;
- * - appends a checkbox row bound to this mod's enableGpuRender config.
+ * The init hook appends a checkbox row and moves the loading button together through
+ * {@link YsmConfigScreenHook}; a layout-only hook cannot satisfy the required option group.
  *
- * All injections are non-critical (require = 0): the ModernYSM fork ships a
+ * Alternate hooks share a required group: the ModernYSM fork ships a
  * different GUI (OptionScreen with its own UseGpuRenderer row), where these
  * injections simply do not apply and nothing is added.
  */
 @Mixin(targets = "com.elfmcys.yesstevemodel.client.gui.ExtraPlayerConfigScreen", remap = false)
 public abstract class OpenYsmConfigScreenMixin {
 
-    /** y-offset of the loading_state_position button: 264 -> 286, freeing row 265. */
-    @ModifyConstant(method = "m_7856_", constant = @Constant(intValue = 264), remap = false, require = 0)
-    private int ysmef$makeRoomForGpuRenderRow(int value) {
-        return value + 22;
-    }
-
     /** Append the GPU render checkbox below the last config row. */
-    @Inject(method = "m_7856_", at = @At("TAIL"), require = 0)
+    @Group(name = "ysmef_gpu_option", min = 1)
+    @Inject(method = {"init", "m_7856_"}, at = @At("TAIL"), require = 0)
     private void ysmef$addGpuRenderCheckbox(CallbackInfo ci) {
         YsmConfigScreenHook.addGpuRenderCheckbox((Screen) (Object) this, 265);
     }
@@ -45,6 +38,7 @@ public abstract class OpenYsmConfigScreenMixin {
      * "performance" group (only when the fork is not ModernYSM, which already
      * ships its own UseGpuRenderer checkbox).
      */
+    @Group(name = "ysmef_gpu_option", min = 1)
     @Inject(method = "registerGroups", at = @At("TAIL"), require = 0)
     private void ysmef$addGpuRenderOption(CallbackInfo ci) {
         YsmConfigScreenHook.addOpenYsmGpuRenderOption((Screen) (Object) this);

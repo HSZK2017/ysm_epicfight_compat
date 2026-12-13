@@ -15,6 +15,38 @@ import static org.junit.jupiter.api.Assertions.assertSame;
 
 class YsmWeaponPoseBridgeTest {
     @Test
+    void nestedEntityCannotOverwriteOuterAddonSnapshot() {
+        Armature outer = posedArmature("outer", 1.0F);
+        Armature inner = posedArmature("inner", 1.0F);
+        Armature shared = posedArmature("shared", 0.45F);
+        Object entity = new Object();
+        Object patch = new Object();
+        Object nestedEntity = new Object();
+        YsmWeaponPoseBridge.begin(entity, patch);
+        try {
+            YsmWeaponPoseBridge.capture(entity, outer, outer.getPoseMatrices(), shared);
+            YsmWeaponPoseBridge.begin(nestedEntity, new Object());
+            try {
+                shared.getPoseMatrices()[1].m31 = 1.70F;
+                YsmWeaponPoseBridge.capture(nestedEntity, inner, inner.getPoseMatrices(), shared);
+            } finally {
+                YsmWeaponPoseBridge.end();
+            }
+            boolean entered = YsmWeaponPoseBridge.beginItemLayer(entity, patch, outer);
+            try {
+                assertEquals(0.45F, YsmWeaponPoseBridge.posesForCurrentItem(
+                        outer, outer.getPoseMatrices())[1].m31, 0.0001F);
+                assertEquals(0.45F, YsmWeaponPoseBridge.posesFor(
+                        entity, patch, outer, outer.getPoseMatrices())[1].m31, 0.0001F);
+            } finally {
+                YsmWeaponPoseBridge.endItemLayer(entered);
+            }
+        } finally {
+            YsmWeaponPoseBridge.end();
+        }
+    }
+
+    @Test
     void restPoseWeaponAnchorMovesWithTheModelInsteadOfStayingAtReferenceHeight() {
         Armature source = posedArmature("reference", 1.0F);
         Armature small = posedArmature("small", 0.45F);
@@ -225,6 +257,149 @@ class YsmWeaponPoseBridgeTest {
         } finally {
             YsmWeaponPoseBridge.end();
         }
+    }
+
+    /**
+     * The rebound-joint table is frozen from the latest capture. A
+     * second capture in the same scope (another entity re-posed the shared model
+     * armature, or the model was rebuilt) must refresh it instead of serving the
+     * first capture's matrices.
+     */
+    @Test
+    void secondCaptureInSameScopeRefreshesTheItemJointSnapshot() {
+        Armature source = boneArmature("patch", "Tool_R");
+        Armature firstModel = boneArmature("model-one", "Tool_R");
+        Armature secondModel = boneArmature("model-two", "Tool_R");
+        firstModel.getPoseMatrices()[1].m31 = 1.0F;
+        secondModel.getPoseMatrices()[1].m31 = 2.0F;
+        OpenMatrix4f[] poses = source.getPoseMatrices();
+        Object entity = new Object();
+        Object patch = new Object();
+        YsmWeaponPoseBridge.begin(entity, patch);
+        try {
+            YsmWeaponPoseBridge.capture(entity, source, poses, firstModel);
+            boolean entered = YsmWeaponPoseBridge.beginItemLayer(entity, patch, source);
+            try {
+                assertEquals(1.0F, YsmWeaponPoseBridge.posesForCurrentItem(source, poses)[1].m31, 0.0001F);
+            } finally {
+                YsmWeaponPoseBridge.endItemLayer(entered);
+            }
+
+            YsmWeaponPoseBridge.capture(entity, source, poses, secondModel);
+            entered = YsmWeaponPoseBridge.beginItemLayer(entity, patch, source);
+            try {
+                assertEquals(2.0F, YsmWeaponPoseBridge.posesForCurrentItem(source, poses)[1].m31, 0.0001F,
+                        "the joint table must reflect the latest capture");
+            } finally {
+                YsmWeaponPoseBridge.endItemLayer(entered);
+            }
+        } finally {
+            YsmWeaponPoseBridge.end();
+        }
+    }
+
+    /**
+     * The pooled table must drop joint names that the next
+     * rebound armature does not have - a stale matrix would anchor an addon bone
+     * to a joint of a model that is no longer being drawn.
+     */
+    @Test
+    void itemJointSnapshotDropsJointsTheNextReboundArmatureDoesNotHave() {
+        Armature source = twoChildArmature("patch", true);
+        source.getPoseMatrices()[2].m31 = 7.0F;
+        Armature withSheath = twoChildArmature("model-with-sheath", true);
+        withSheath.getPoseMatrices()[2].m31 = 5.0F;
+        Armature withoutSheath = twoChildArmature("model-without-sheath", false);
+        OpenMatrix4f[] poses = source.getPoseMatrices();
+        Object entity = new Object();
+        Object patch = new Object();
+        YsmWeaponPoseBridge.begin(entity, patch);
+        try {
+            YsmWeaponPoseBridge.capture(entity, source, poses, withSheath);
+            boolean entered = YsmWeaponPoseBridge.beginItemLayer(entity, patch, source);
+            try {
+                assertEquals(5.0F, YsmWeaponPoseBridge.posesForCurrentItem(source, poses)[2].m31, 0.0001F);
+            } finally {
+                YsmWeaponPoseBridge.endItemLayer(entered);
+            }
+
+            YsmWeaponPoseBridge.capture(entity, source, poses, withoutSheath);
+            entered = YsmWeaponPoseBridge.beginItemLayer(entity, patch, source);
+            try {
+                assertEquals(7.0F, YsmWeaponPoseBridge.posesForCurrentItem(source, poses)[2].m31, 0.0001F,
+                        "the source sheath must fall back to its own pose when the model has no such joint");
+            } finally {
+                YsmWeaponPoseBridge.endItemLayer(entered);
+            }
+        } finally {
+            YsmWeaponPoseBridge.end();
+        }
+    }
+
+    /**
+     * F4: the next draw reuses a pooled scope/snapshot. A recycled scope must
+     * start without a capture (otherwise the previous draw's hand anchors would
+     * leak into an entity that has not drawn its mesh yet).
+     */
+    @Test
+    void pooledScopeFromThePreviousDrawStartsWithoutAnchors() {
+        Armature source = boneArmature("patch", "Tool_R");
+        Armature rebound = boneArmature("model", "Tool_R");
+        rebound.getPoseMatrices()[1].m31 = 0.45F;
+        OpenMatrix4f[] poses = source.getPoseMatrices();
+        Object firstEntity = new Object();
+        Object firstPatch = new Object();
+        Object secondEntity = new Object();
+        Object secondPatch = new Object();
+
+        YsmWeaponPoseBridge.begin(firstEntity, firstPatch);
+        try {
+            YsmWeaponPoseBridge.capture(firstEntity, source, poses, rebound);
+            assertEquals(0.45F,
+                    YsmWeaponPoseBridge.posesFor(firstEntity, firstPatch, source, poses)[1].m31, 0.0001F);
+        } finally {
+            YsmWeaponPoseBridge.end();
+        }
+
+        YsmWeaponPoseBridge.begin(secondEntity, secondPatch);
+        try {
+            assertSame(poses, YsmWeaponPoseBridge.posesFor(secondEntity, secondPatch, source, poses));
+            assertSame(poses, YsmWeaponPoseBridge.posesFor(firstEntity, firstPatch, source, poses));
+        } finally {
+            YsmWeaponPoseBridge.end();
+        }
+    }
+
+    private static Armature boneArmature(String name, String childName) {
+        Joint root = new Joint("Root", 0, new OpenMatrix4f());
+        Joint child = new Joint(childName, 1, new OpenMatrix4f());
+        root.addSubJoints(child);
+        Map<String, Joint> joints = new LinkedHashMap<>();
+        joints.put("Root", root);
+        joints.put(childName, child);
+        Armature armature = new Armature(name, 2, root, joints);
+        armature.setPose(new Pose());
+        return armature;
+    }
+
+    private static Armature twoChildArmature(String name, boolean withSheath) {
+        Joint root = new Joint("Root", 0, new OpenMatrix4f());
+        Joint tool = new Joint("Tool_R", 1, new OpenMatrix4f());
+        Map<String, Joint> joints = new LinkedHashMap<>();
+        joints.put("Root", root);
+        joints.put("Tool_R", tool);
+        int jointCount = 2;
+        if (withSheath) {
+            Joint sheath = new Joint("Sheath", 2, new OpenMatrix4f());
+            root.addSubJoints(tool, sheath);
+            joints.put("Sheath", sheath);
+            jointCount = 3;
+        } else {
+            root.addSubJoints(tool);
+        }
+        Armature armature = new Armature(name, jointCount, root, joints);
+        armature.setPose(new Pose());
+        return armature;
     }
 
     private static Armature armature(String name, Map<String, Integer> ids) {

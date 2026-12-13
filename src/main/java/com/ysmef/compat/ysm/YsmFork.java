@@ -101,7 +101,9 @@ public final class YsmFork {
         /** OpenYSM's modernized successor (architectury multi-platform). */
         MODERN_YSM,
         /** YSM is not installed at all. */
-        NONE
+        NONE,
+        /** Present, but none of the verified access paths could identify it. */
+        UNKNOWN
     }
 
     /**
@@ -168,7 +170,7 @@ public final class YsmFork {
                 // The original release obfuscates every class name, so its provider
                 // has no readable name; obfuscatedPlayerCapabilityProviderClass()
                 // covers it instead.
-                case LEGACY_YSM, NONE -> null;
+                case LEGACY_YSM, NONE, UNKNOWN -> null;
             };
         }
 
@@ -340,10 +342,10 @@ public final class YsmFork {
         if (classExists(UNOBFUSCATED_RENDER_EVENT)) {
             return new Info(Fork.OPEN_YSM, UNOBFUSCATED_RENDER_EVENT + " (probe)", version);
         }
-        // Present but none of the readable markers exist -> every class name is
-        // obfuscated, which is the signature of the original release.
-        return new Info(Fork.LEGACY_YSM,
-                "no readable YSM class names present (obfuscated build, probe)", version);
+        if (classExists(LEGACY_OBFUSCATED_PLAYER_CAPABILITY_PROVIDER)) {
+            return new Info(Fork.LEGACY_YSM, "verified obfuscated capability provider (probe)", version);
+        }
+        return new Info(Fork.UNKNOWN, "YSM present; verified capability and render probes unavailable", version);
     }
 
     /**
@@ -382,13 +384,16 @@ public final class YsmFork {
             holder = null;
         }
 
-        String evidence = "scan of " + listed.size() + " YSM classes";
+        return identifyDiscovered(version, listed, holder);
+    }
+
+    static Info identifyDiscovered(String version, List<String> listed, YsmClasses.Holder holder) {
+        if (listed.isEmpty()) return null;
+        String evidence = "discovered " + listed.size() + " YSM classes";
         if (holder == null) {
-            // No readable player capability anywhere in the jar: every name the mod
-            // is addressed by is obfuscated. (The jar's own mixin classes are
-            // readable, which is why name counts are not used here.)
-            return new Info(Fork.LEGACY_YSM,
-                    evidence + "; no readable player capability class (obfuscated build)", version);
+            if (listed.contains(YsmClasses.CAPABILITY_CLASS)) return null; // unreadable is not Legacy
+            return listed.contains(LEGACY_OBFUSCATED_PLAYER_CAPABILITY_PROVIDER)
+                    ? new Info(Fork.LEGACY_YSM, evidence + "; verified obfuscated provider", version) : null;
         }
 
         boolean forgeSubpackage = holder.className().startsWith("com.elfmcys.yesstevemodel.forge.");
