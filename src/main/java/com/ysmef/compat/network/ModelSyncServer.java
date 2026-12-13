@@ -99,6 +99,12 @@ public final class ModelSyncServer {
         if (event.getEntity() instanceof ServerPlayer player) {
             LAST.put(player.getUUID(), readSnapshot(player));
             NetworkHandler.sendToClientPlayer(new S2CVersionCheckPacket(), player);
+            // A respawn or dimension change reuses the negotiated connection. The version
+            // reply is then idempotent, and an update sent while the old entity was no
+            // longer tracked may never have reached its owner. Replay the fresh snapshot
+            // directly, including an empty selection. A first login still waits for the
+            // handshake through sendModelToPlayer's connection check.
+            sendModelToPlayer(player, player);
         }
     }
 

@@ -2,6 +2,10 @@
 
 English · [简体中文](TESTING.md)
 
+## Model sync after respawn
+
+In a disposable single-player save, join as model A and wait for the model handshake. While the death screen is open, have the server change the selection to B. Confirm that the server capability and published snapshot identify B and the client still holds A. If the client already received B before respawn, the missed-update case has not been exercised. Respawn, enter battle mode and verify the selection and rendered texture without selecting B again. Repeat with a disabled selection. See the [in-game results](releases/1.11.0-rc.3.md).
+
 ## Limits of the automated tests
 
 After `./gradlew.bat clean build`, `./scripts/summarize-tests.ps1` lists the number of tests actually executed and the skip count for each test class, and fails when more than 25% of the run was skipped (`-MaxSkipRatio` changes that). CI also shows these numbers in the build summary. Without local models, a game installation, or fork sources, the related cases are skipped conditionally; do not add third-party models to the repository just to reduce the skip count.
