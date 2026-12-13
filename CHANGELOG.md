@@ -2,6 +2,12 @@
 
 [首页](README.md) · [English](README.en.md) · [稳定版下载 / Latest stable](https://github.com/HSZK2017/ysm_epicfight_compat/releases/latest) · [发布流程 / Release checklist](docs/RELEASING.md)
 
+## 1.11.0-rc.6 · 候选版本 / Release candidate
+
+**尚未发布。** 补齐官方 YSM 环境下的 WebP 和 AVIF 解码，支持 BMP，修复旧版 RGBA 被误判为压缩图片和部分多皮肤模型选错贴图的问题。[实机记录及排查步骤](docs/releases/1.11.0-rc.6.md)
+
+**Unreleased.** Adds bundled WebP and AVIF readers and BMP support. Corrects legacy raw pixel detection and filename matching for folder skins.
+
 ## 1.11.0-rc.5 · 候选版本 / Release candidate
 
 **尚未发布。** 主裙完成身体碰撞后，按层序推开可见的外层布料。版本 2 配置自动启用单层围裙碰撞，版本 3 可指定多层顺序和间距。激烈动作仍会压缩、拉伸围裙。[安装、实机对照与限制](docs/releases/1.11.0-rc.5.md)

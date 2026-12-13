@@ -1,0 +1,15 @@
+The release JAR contains these unmodified Java image decoders.
+The project license does not replace their respective licenses.
+
+JWebP 0.2.0 (org.glavo:webp)
+Copyright 2026 Glavo
+Apache License 2.0 (Apache-2.0.txt)
+https://github.com/Glavo/jwebp
+https://repo.maven.apache.org/maven2/org/glavo/webp/0.2.0/webp-0.2.0-sources.jar
+
+JAVIF 0.1.0 (org.glavo:avif)
+Copyright (c) 2026 Glavo
+Mozilla Public License 2.0 (MPL-2.0.txt)
+https://github.com/Glavo/javif
+The source code for this component is available at
+https://repo.maven.apache.org/maven2/org/glavo/avif/0.1.0/avif-0.1.0-sources.jar

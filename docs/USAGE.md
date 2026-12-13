@@ -65,7 +65,7 @@ ModernYSM 下，本模组 GPU 路径跟随其 `UseGpuRenderer` / `UseCompatibili
 | 奔跑或下落时裙摆穿入腿部 | 默认使用单关节绑定。若模型作者提供了[本地权重和闭环配置](SKINNING.md)，核对模型版本及 `[skin]`、`[cloth]` 日志。物理覆盖只调整摆动。 |
 | 头顶发片或尾巴脱离 | 1.10.0 增加贴头几何固定和连续尾巴关节归属修复；若特定模型仍异常，可用模型专属 `physics_overrides` 限制对应骨骼 |
 | YSM 与 EF 同时加载时的旧版兼容性警告 | 本模组只拦截这条针对 Epic Fight 的提示；YSM 的其他加载警告仍正常显示 |
-| WebP / AVIF 贴图不显示 | 依赖 YSM 的反射解码支持；相应实现缺失时跳过并告警。支持 PNG / JPEG，不支持 BMP |
+| 模型持续显示紫黑色 | 查看 `latest.log` 中的 `failed to decode`、`failed to upload` 和 `Failed to load texture`。rc.6 内嵌 WebP、AVIF 解码器，支持 BMP。保留出错文件和贴图名，参考[排查步骤](releases/1.11.0-rc.6.md) |
 | 超大模型包被拒绝 | 源文件默认限 512 MiB；解压载荷受配置、JVM 堆与来源共同限制（本地包取 512 MiB 与堆 1/4 的较小者，服务器下载包再限 32× 压缩大小且最多 256 MiB）；调整方法见技术参考 |
 
 Android ES 路径仍待真机验证。Iris 优化路径原有实机验证仅覆盖一台机器、一种光影、9 个模型，未覆盖超 1000 关节容量及描边 / GUI 通道。

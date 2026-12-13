@@ -226,7 +226,7 @@ YSM 自身同步给客户端的模型存放在 `config/yes_steve_model/cache/cli
 4. **多人联机同步要求专用服务器安装本模组**（服务端读取并广播模型选择，并向客户端发送其缺少的模型包）；未安装时远端玩家回退 EF biped，客户端缺少的模型也无法自动获取
 5. **远程玩家模型需本地可用**：模型包必须在 `config/yes_steve_model/{builtin,custom,auth}`；会话中途新下载的模型需 F3+T 或 `/ysm model reload` 触发重新生成
 6. **混淆目标依赖版本**：官方 2.6.5（＝完全混淆构建）的可读类只有 `mixin/` 包，其 `client.*` 目标全部为 2.6.5 特定混淆名，由 `Ysm*Mixin` 覆盖；OpenYSM/ModernYSM 走未混淆/新签名的 `OpenYsm*`/`ModernYsm*`/`YsmUnobf*` 家族。`mods.toml` 已把 Epic Fight 限制在 `[20.14.17,20.15)`、YSM 限制在 `[2.6,2.7)`，升级依赖需按描述符重新定位并更新契约
-7. **贴图格式**：PNG/JPEG 直读；WebP/AVIF 经 YSM ImageStream 反射解码（OpenYSM/ModernYSM 内置，官方 2.6.5 缺失时跳过并告警）；BMP 不支持
+7. **贴图格式**：静态贴图按内容识别。PNG、JPEG 走原生读取，BMP 用 ImageIO，WebP 和 AVIF 用内嵌解码器，保留分支的 ImageStream 后备。旧版 RGBA 优先核对宽高和字节数。资源包路径写入 PNG，源缓存保留原始编码
 8. **战斗模式默认可见性**：以冻结默认环境静态求值 parallel scale 通道决定变体可见性，个别条件化变体可能首帧可见后被运行时覆盖
 9. **缓存健壮性**：manifest 记录输出哈希，缓存恢复前逐文件校验；损坏只重转该模型；所有输出原子写
 10. **安全上限**：`.ysm` 源文件默认限 512 MiB（`-Dysm_ef_compat.max_package_bytes` 可覆盖）；解压载荷预算 = min(`max_decompressed_bytes`, JVM 堆/4)，服务器下载包再限 min(256 MiB, 32 × 压缩大小) 且不低于 32 MiB，解压缓冲不超过预算（峰值约 2 倍输出）；二进制解析的动画段计数统一上限 100000（geometry 段为 1000000），超限按解析失败处理

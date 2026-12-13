@@ -48,7 +48,7 @@ public final class TextureStore {
     /** textureRL -> original encoded texture bytes (registered into the texture manager on demand). */
     private static final Map<ResourceLocation, byte[]> TEXTURE_DATA = new ConcurrentHashMap<>();
 
-    /** textureRL -> [width, height, format] (format: -1=raw RGBA, 2=PNG, 3=JPEG, 4=WEBP, 5=AVIF). */
+    /** textureRL -> [width, height, format] (format: -1=raw RGBA, 1=BMP, 2=PNG, 3=JPEG, 4=WEBP, 5=AVIF). */
     private static final Map<ResourceLocation, int[]> TEXTURE_INFO = new ConcurrentHashMap<>();
 
     /**
@@ -176,10 +176,29 @@ public final class TextureStore {
             if (rl != null) {
                 return rl;
             }
+            // Folder/zip readers store the stem. Player selection may still include
+            // the texture directory and extension, especially after a reconnect.
+            if (textureName != null) {
+                int start = Math.max(textureName.lastIndexOf('/'), textureName.lastIndexOf('\\')) + 1;
+                String name = textureName.substring(start);
+                if (start > 0 && (rl = textures.get(name)) != null) return rl;
+                int dot = name.lastIndexOf('.');
+                if (dot > 0 && isImageExtension(name.substring(dot + 1))) {
+                    rl = textures.get(name.substring(0, dot));
+                    if (rl != null) return rl;
+                }
+            }
             // First registered texture of this model (LinkedHashMap insertion
             // order) - the same value the old prefix scan returned.
             return textures.isEmpty() ? null : textures.values().iterator().next();
         }
+    }
+
+    private static boolean isImageExtension(String extension) {
+        return switch (extension.toLowerCase(java.util.Locale.ROOT)) {
+            case "png", "jpg", "jpeg", "bmp", "webp", "avif" -> true;
+            default -> false;
+        };
     }
 
     // ------------------------------------------------------------------
@@ -198,18 +217,23 @@ public final class TextureStore {
     public static ResourceLocation registerTextureBytes(String relativePath, byte[] data) {
         ResourceLocation rl = ResourceLocation.fromNamespaceAndPath(MESH_NAMESPACE,
                 "textures/" + relativePath + ".png");
-        registerBytes(rl, data);
+        registerBytes(rl, data, null);
         return rl;
     }
 
-    private static void registerBytes(ResourceLocation rl, byte[] data) {
+    private static void registerBytes(ResourceLocation rl, byte[] data, int[] info) {
+        // Revoke the previous generation before changing its bytes or raw dimensions.
+        TEXTURE_TOKENS.remove(rl);
         TEXTURE_DATA.put(rl, data);
-        TEXTURE_TOKENS.put(rl, NEXT_TEXTURE_TOKEN.incrementAndGet());
+        if (info == null) TEXTURE_INFO.remove(rl);
+        else TEXTURE_INFO.put(rl, info.clone());
         PENDING_TEXTURE_DECODES.remove(rl);
         UPLOADED_TEXTURES.remove(rl);
         DECODED_COSTS.remove(rl);
         FAILED_TEXTURES.remove(rl);
+        TEXTURE_TRANSLUCENT.remove(rl);
         closeStaleUploads(rl);
+        TEXTURE_TOKENS.put(rl, NEXT_TEXTURE_TOKEN.incrementAndGet());
     }
 
     private static boolean isCurrentTexture(ResourceLocation rl, long token) {
@@ -227,12 +251,7 @@ public final class TextureStore {
             }
             textures.put(textureName, location);
         }
-        registerBytes(location, data);
-        if (info != null) {
-            TEXTURE_INFO.put(location, info.clone());
-        } else {
-            TEXTURE_INFO.remove(location);
-        }
+        registerBytes(location, data, info);
     }
 
     /**
@@ -409,24 +428,16 @@ public final class TextureStore {
         NativeImage image = null;
         ByteBudget.Lease lease = null;
         boolean queued = false;
+        byte[] data = TEXTURE_DATA.get(rl);
+        int[] info = TEXTURE_INFO.get(rl);
         try {
-            if (!isCurrentTexture(rl, token)) return;
-            byte[] data = TEXTURE_DATA.get(rl);
-            int[] info = TEXTURE_INFO.get(rl);
             if (data == null || !isCurrentTexture(rl, token)) return;
             long rgbaBytes = TextureDimensions.decodedBytes(data, info);
             long limit = pipelineLimitBytes();
-            // ImageStream also retains a BufferedImage and an ARGB conversion array during decode.
-            long cost = Math.addExact(data.length, Math.multiplyExact(rgbaBytes,
-                    isRiffWebp(data) || isFtypAvif(data) ? 3L : 1L));
-            if (cost > limit) throw new IOException("Texture exceeds the decoded-image budget: " + cost + " bytes");
+            long cost = decodeCost(data, info, rgbaBytes, limit);
             lease = DECODED_BYTES.tryReserve(cost, limit, 128);
             if (lease == null || !isCurrentTexture(rl, token)) return;
             image = TextureDecoder.decodeTexture(rl, data, info);
-            if (image == null) {
-                markDecodeFailed(rl, token);
-                return;
-            }
             long actual = TextureDimensions.rgbaBytes(image.getWidth(), image.getHeight());
             if (actual > rgbaBytes) throw new IOException("Decoded texture exceeds its declared dimensions");
             if (!isCurrentTexture(rl, token)) return;
@@ -445,7 +456,8 @@ public final class TextureStore {
                 }
             }
         } catch (Exception | LinkageError e) {
-            YSMEpicFightCompat.LOGGER.warn("YSM-EF Compat: failed to decode texture {}", rl, e);
+            YSMEpicFightCompat.LOGGER.warn("YSM-EF Compat: failed to decode texture {} (format={}, bytes={}, token={})",
+                    rl, TextureDimensions.format(data, info), data.length, token, e);
             markDecodeFailed(rl, token);
         } finally {
             try { if (image != null) image.close(); }
@@ -458,6 +470,18 @@ public final class TextureStore {
         if (!isCurrentTexture(location, token)) return;
         FAILED_TEXTURES.put(location, token);
         if (!isCurrentTexture(location, token)) FAILED_TEXTURES.remove(location, token);
+    }
+
+    private static long decodeCost(byte[] data, int[] info, long rgbaBytes, long limit) throws IOException {
+        int copies = switch (TextureDimensions.format(data, info)) {
+            case AVIF -> 5; // high bit depth planes, converted ARGB and native pixels
+            case BMP, WEBP -> 3;
+            default -> 1;
+        };
+        if (rgbaBytes > (limit - data.length) / copies) {
+            throw new IOException("Texture exceeds the decoded-image budget of " + limit + " bytes");
+        }
+        return data.length + rgbaBytes * copies;
     }
 
     private static long pipelineLimitBytes() {
@@ -611,9 +635,8 @@ public final class TextureStore {
      * FileNotFoundException when only a DynamicTexture exists, rendering the
      * converted mesh with a garbage/missing texture (red edges).
      *
-     * PNG/JPEG payloads are copied verbatim (stb detects the format by magic
-     * bytes); WebP/AVIF payloads are decoded through YSM's ImageStream and
-     * re-encoded to PNG; legacy raw-RGBA payloads are re-encoded to PNG.
+     * Preserve PNG payloads. Convert other formats to real PNG bytes, including
+     * JPEG, for consumers that check the extension or require a PNG signature.
      */
     public static void stagePackTexture(GeneratedPack.StagedFiles staged, ResourceLocation rl,
                                         byte[] data, int[] info, boolean forceRewrite) throws IOException {
@@ -621,25 +644,24 @@ public final class TextureStore {
         if (file == null) {
             throw new IOException("Pack texture path escapes the pack root: " + rl);
         }
-        if (!forceRewrite && Files.isRegularFile(file) && Files.size(file) > 0) {
-            return;
-        }
-        boolean png = data.length >= 4 && (data[0] & 0xFF) == 0x89 && data[1] == 0x50
-                && data[2] == 0x4E && data[3] == 0x47;
-        boolean jpeg = data.length >= 2 && (data[0] & 0xFF) == 0xFF && (data[1] & 0xFF) == 0xD8;
-        if (png || jpeg) {
-            Files.write(staged.stage(file), data);
-            return;
-        }
+        var format = TextureDimensions.format(data, info);
         NativeImage decoded;
         try {
-            decoded = TextureDecoder.decodePackTexture(data, info);
-        } catch (IOException | RuntimeException e) {
-            YSMEpicFightCompat.LOGGER.warn("YSM-EF Compat: failed to decode pack texture {}", rl, e);
+            decodeCost(data, info, TextureDimensions.decodedBytes(data, info), pipelineLimitBytes());
+            decoded = format == TextureDimensions.Format.PNG ? null : TextureDecoder.decodeTexture(rl, data, info);
+        } catch (IOException | RuntimeException | LinkageError e) {
+            // Keep other skins usable. The original bytes remain in the cache, and the
+            // dynamic path records a failed token if this specific skin is selected.
+            YSMEpicFightCompat.LOGGER.warn("YSM-EF Compat: failed to decode pack texture {} (format={}, bytes={})",
+                    rl, format, data.length, e);
             return;
         }
-        try (NativeImage image = decoded) {
-            if (image != null) {
+        if (decoded == null) {
+            if (!forceRewrite && Files.isRegularFile(file) && Files.size(file) == data.length
+                    && java.util.Arrays.equals(Files.readAllBytes(file), data)) return;
+            Files.write(staged.stage(file), data);
+        } else {
+            try (NativeImage image = decoded) {
                 image.writeToFile(staged.stage(file));
             }
         }
@@ -748,7 +770,7 @@ public final class TextureStore {
     public static String sanitize(String value) {
         StringBuilder sb = new StringBuilder();
         boolean stripped = false;
-        for (char c : value.toLowerCase().toCharArray()) {
+        for (char c : value.toLowerCase(java.util.Locale.ROOT).toCharArray()) {
             if ((c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') || c == '_' || c == '.' || c == '/' || c == '-') {
                 sb.append(c);
             } else {

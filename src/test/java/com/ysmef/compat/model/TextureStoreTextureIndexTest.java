@@ -48,6 +48,24 @@ class TextureStoreTextureIndexTest {
     }
 
     @Test
+    void folderSkinsResolveTheirOwnFilenameBeforeTheFirstTextureFallback() {
+        String model = "folder-texture-alias";
+        ResourceLocation first = rl("folder/default"), second = rl("folder/alternate"), exact = rl("folder/exact");
+        try {
+            TextureStore.registerTexture(model, "default", first, new byte[4], null);
+            TextureStore.registerTexture(model, "outfit.blue", second, new byte[4], null);
+            assertSame(second, TextureStore.findTexture(model, "outfit.blue.png"));
+            assertSame(second, TextureStore.findTexture(model, "textures/outfit.blue.WEBP"));
+            assertSame(second, TextureStore.findTexture(model, "textures\\outfit.blue.avif"));
+            assertSame(first, TextureStore.findTexture(model, "outfit.blue.unknown"));
+            TextureStore.registerTexture(model, "outfit.blue.png", exact, new byte[4], null);
+            assertSame(exact, TextureStore.findTexture(model, "outfit.blue.png"));
+        } finally {
+            TextureStore.releaseTexturesOfModel(model);
+        }
+    }
+
+    @Test
     void reRegisteringATextureNameKeepsItsIndexSlotAndUpdatesTheLocation() {
         String model = "perf-index-reregister";
         ResourceLocation oldSkin = rl("perf-index-reregister/skin");

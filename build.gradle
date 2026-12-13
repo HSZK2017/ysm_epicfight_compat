@@ -250,6 +250,15 @@ dependencies {
     add(maidConfiguration, fg.deobf("libs:touhoulittlemaid:1.5.3"))
     add(maidConfiguration, fg.deobf("libs:ef_tlm:1.1.1"))
 
+    // The official YSM client does not expose the forks' ImageStream decoders.
+    // Keep the Java 17 decoders in separate modules, without optional annotation dependencies.
+    ['webp': '0.2.0', 'avif': '0.1.0'].each { codec, version ->
+        implementation("org.glavo:${codec}:${version}") { transitive = false }
+        jarJar("org.glavo:${codec}:[${version},${version}]") {
+            transitive = false
+        }
+    }
+
     // Zstandard decompression for YSM .ysm binary model packages (nested via Jar-in-Jar)
     implementation "com.github.luben:zstd-jni:1.5.6-3"
     jarJar "com.github.luben:zstd-jni:[1.5.6-3,1.5.6-3]"

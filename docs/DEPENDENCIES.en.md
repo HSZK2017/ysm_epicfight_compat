@@ -2,7 +2,7 @@
 
 English · [简体中文](DEPENDENCIES.md)
 
-This document records the **1.11.0-rc.5 build baseline** and distinguishes the mods players install from the JARs maintainers compile against. Download from the upstream release pages; files may be renamed when placed in `libs/`, but their contents must not be modified. Version ranges come from this project's `mods.toml`; they do not mean every release in a range has been tested in game.
+This document records the **1.11.0-rc.6 build baseline** and distinguishes the mods players install from the JARs maintainers compile against. Download from the upstream release pages; files may be renamed when placed in `libs/`, but their contents must not be modified. Version ranges come from this project's `mods.toml`; they do not mean every release in a range has been tested in game.
 
 ## Runtime
 
@@ -15,7 +15,9 @@ This document records the **1.11.0-rc.5 build baseline** and distinguishes the m
 | EpicFight: TouhouLittleMaid (`ef_tlm`) | [1.1.1, Forge 1.20.1](https://modrinth.com/mod/epicfight_touhoulittlemaid/version/2vK2kKrN) is the compile baseline | Maid integration only; this project declares `1.1+` |
 | Epic Fight Avalon | [20.12.6.4, Forge 1.20.1](https://www.curseforge.com/minecraft/mc-mods/epic-fight-avalon/files/7619938) | Required when `ef_tlm` is installed: the `mods.toml` of its 1.1.1 JAR declares `epic_fight_avalon` as a mandatory dependency |
 
-To install this project, put only `YSM_EpicFight_Compat-1.20.1-<version>-all.jar` in the game's `mods` folder. It bundles `zstd-jni` and does not bundle Epic Fight, YSM, Touhou Little Maid, `ef_tlm`, or Avalon. Without maid integration, the last three optional mods are not needed. Clients and dedicated servers should use matching required mods; when the server has this mod, model packages a viewer is missing are downloaded from the server automatically (except auth models; see [server settings](USAGE.en.md)).
+To install this project, put only `YSM_EpicFight_Compat-1.20.1-<version>-all.jar` in the game's `mods` folder. It bundles `zstd-jni`, `org.glavo:webp:0.2.0` and `org.glavo:avif:0.1.0` and does not bundle Epic Fight, YSM, Touhou Little Maid, `ef_tlm`, or Avalon. Without maid integration, the last three optional mods are not needed. Clients and dedicated servers should use matching required mods; when the server has this mod, model packages a viewer is missing are downloaded from the server automatically (except auth models; see [server settings](USAGE.en.md)).
+
+The [decoder notices](../src/main/resources/META-INF/ysmef-licenses/NOTICE.txt) list the licenses and matching source archives for both Maven Central dependencies. Use the complete `-all.jar`.
 
 ## Build inputs
 

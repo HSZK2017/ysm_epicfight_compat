@@ -1171,7 +1171,7 @@ public final class YsmModelPackage {
 
     private static String extractFileName(String fullPath) {
         String name = fullPath;
-        int lastSlash = name.lastIndexOf('/');
+        int lastSlash = Math.max(name.lastIndexOf('/'), name.lastIndexOf('\\'));
         if (lastSlash >= 0) {
             name = name.substring(lastSlash + 1);
         }

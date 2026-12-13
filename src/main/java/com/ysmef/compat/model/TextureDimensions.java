@@ -13,12 +13,49 @@ final class TextureDimensions {
         return (long) width * height * 4;
     }
 
+    enum Format { RAW, PNG, JPEG, BMP, WEBP, AVIF, UNKNOWN }
+
+    /** Legacy pixels can start with *any* byte signature, even FF D8 or BM. */
+    static Format format(byte[] data, int[] info) {
+        if (info != null && info.length >= 3 && info[2] == -1 && info[0] > 0 && info[1] > 0
+                && data.length % 4 == 0 && (long) info[0] * info[1] == data.length / 4) return Format.RAW;
+        if (data.length >= 4 && data[0] == (byte) 0x89 && tag(data, 1, "PNG")) return Format.PNG;
+        if (data.length >= 2 && data[0] == (byte) 0xff && data[1] == (byte) 0xd8) return Format.JPEG;
+        if (tag(data, 0, "BM")) return Format.BMP;
+        if (tag(data, 0, "RIFF") && tag(data, 8, "WEBP")) return Format.WEBP;
+        if (tag(data, 4, "ftyp")) {
+            long length = Integer.toUnsignedLong(be32(data, 0));
+            int start = 8;
+            if (length == 1 && data.length >= 16) {
+                length = ((long) be32(data, 8) << 32) | Integer.toUnsignedLong(be32(data, 12));
+                start = 16;
+            }
+            long end = length == 0 ? data.length : Math.min(data.length, length);
+            for (int pos = start; pos <= end - 4; pos += 4) {
+                if (pos != start + 4 && (tag(data, pos, "avif") || tag(data, pos, "avis"))) return Format.AVIF;
+            }
+        }
+        return Format.UNKNOWN;
+    }
+
     // WebP RIFF layout: https://developers.google.com/speed/webp/docs/riff_container
     static long decodedBytes(byte[] data, int[] info) throws IOException {
-        if (data.length >= 24 && data[0] == (byte) 0x89 && tag(data, 1, "PNG")) {
+        Format format = format(data, info);
+        if (format == Format.RAW) return data.length;
+        if (format == Format.PNG && data.length >= 24) {
             return rgbaBytes(be32(data, 16), be32(data, 20));
         }
-        if (data.length >= 2 && data[0] == (byte) 0xff && data[1] == (byte) 0xd8) {
+        if (format == Format.BMP && data.length >= 26) {
+            int header = le32(data, 14);
+            if (header == 12) {
+                return rgbaBytes(le16(data, 18), le16(data, 20));
+            }
+            if (header >= 40 && header <= data.length - 14) {
+                return rgbaBytes(le32(data, 18), Math.abs(le32(data, 22)));
+            }
+            throw new IOException("Invalid BMP header");
+        }
+        if (format == Format.JPEG) {
             int p = 2;
             while (p + 3 < data.length) {
                 if ((data[p++] & 255) != 255) break;
@@ -38,7 +75,7 @@ final class TextureDimensions {
             }
             throw new IOException("JPEG dimensions unavailable");
         }
-        if (data.length >= 12 && tag(data, 0, "RIFF") && tag(data, 8, "WEBP")) {
+        if (format == Format.WEBP) {
             for (int p = 12; p + 8 <= data.length;) {
                 long length = Integer.toUnsignedLong(le32(data, p + 4));
                 int start = p + 8;
@@ -60,18 +97,12 @@ final class TextureDimensions {
             }
             throw new IOException("WebP dimensions unavailable");
         }
-        if (data.length >= 12 && tag(data, 4, "ftyp")) {
+        if (format == Format.AVIF) {
             long largest = spatialExtents(data, 0, data.length, 0);
             if (largest > 0) return largest;
             throw new IOException("AVIF dimensions unavailable");
         }
-        if (info != null && info.length >= 3 && info[2] == -1 && info[0] > 0 && info[1] > 0) {
-            long bytes = rgbaBytes(info[0], info[1]);
-            if (bytes <= data.length) return bytes;
-        }
-        int side = (int) Math.sqrt(data.length / 4L);
-        if (side > 0 && (long) side * side * 4 == data.length) return data.length;
-        throw new IOException("Texture allocation dimensions unavailable");
+        throw new IOException("Unsupported or truncated texture (" + format + ", " + data.length + " bytes)");
     }
 
     // AVIF image spatial extents: https://aomediacodec.github.io/av1-avif/#image-spatial-extents-property
@@ -112,6 +143,7 @@ final class TextureDimensions {
 
     private static int u16(byte[] b, int p) { return (b[p] & 255) << 8 | b[p + 1] & 255; }
     private static int be32(byte[] b, int p) { return u16(b, p) << 16 | u16(b, p + 2); }
+    private static int le16(byte[] b, int p) { return b[p] & 255 | (b[p + 1] & 255) << 8; }
     private static int le24(byte[] b, int p) { return b[p] & 255 | (b[p + 1] & 255) << 8 | (b[p + 2] & 255) << 16; }
     private static int le32(byte[] b, int p) { return le24(b, p) | (b[p + 3] & 255) << 24; }
 }

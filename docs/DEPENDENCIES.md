@@ -2,7 +2,7 @@
 
 [English](DEPENDENCIES.en.md) · 简体中文
 
-本表固定 **1.11.0-rc.5 的构建基准**，并区分玩家需安装的模组与维护者编译时使用的 JAR。下载应从上游版本页进行；文件名可在放入 `libs/` 时重命名，内容不可改。版本范围来自本项目 `mods.toml`，不表示范围内的每个发行版都经过实机测试。
+本表固定 **1.11.0-rc.6 的构建基准**，并区分玩家需安装的模组与维护者编译时使用的 JAR。下载应从上游版本页进行；文件名可在放入 `libs/` 时重命名，内容不可改。版本范围来自本项目 `mods.toml`，不表示范围内的每个发行版都经过实机测试。
 
 ## 运行环境
 
@@ -15,7 +15,9 @@
 | EpicFight：TouhouLittleMaid (`ef_tlm`) | [1.1.1, Forge 1.20.1](https://modrinth.com/mod/epicfight_touhoulittlemaid/version/2vK2kKrN) 为编译基准 | 仅女仆联动；本项目声明 `1.1+` |
 | Epic Fight Avalon | [20.12.6.4, Forge 1.20.1](https://www.curseforge.com/minecraft/mc-mods/epic-fight-avalon/files/7619938) | 安装 `ef_tlm` 时必需：其 1.1.1 JAR 的 `mods.toml` 声明 `epic_fight_avalon` 为强制依赖 |
 
-安装本项目时只把 `YSM_EpicFight_Compat-1.20.1-<version>-all.jar` 放入游戏的 `mods` 目录。它内嵌 `zstd-jni`，不内嵌 Epic Fight、YSM、Touhou Little Maid、`ef_tlm` 或 Avalon。女仆联动不用时，不需要后三个可选模组。客户端与专用服务器应使用相互匹配的必需模组；服务器安装本模组时，观看者缺少的模型包会自动从服务器下载（auth 模型除外，见[服务器配置](USAGE.md)）。
+安装本项目时只把 `YSM_EpicFight_Compat-1.20.1-<version>-all.jar` 放入游戏的 `mods` 目录。它内嵌 `zstd-jni`、`org.glavo:webp:0.2.0` 和 `org.glavo:avif:0.1.0`，不内嵌 Epic Fight、YSM、Touhou Little Maid、`ef_tlm` 或 Avalon。女仆联动不用时，不需要后三个可选模组。客户端与专用服务器应使用相互匹配的必需模组；服务器安装本模组时，观看者缺少的模型包会自动从服务器下载（auth 模型除外，见[服务器配置](USAGE.md)）。
+
+两项解码依赖从 Maven Central 获取，随完整的 `-all.jar` 分发。[解码器说明](../src/main/resources/META-INF/ysmef-licenses/NOTICE.txt)列出各自的许可和对应版本源码。
 
 ## 构建输入
 

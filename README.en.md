@@ -22,7 +22,7 @@ Use **Minecraft 1.20.1 · Forge 47.x · Java 17**. Install [Epic Fight](https://
 
 ## Development version
 
-**1.11.0-rc.5** is an unreleased candidate. A connected skirt can now push an apron and other fabric layers outward. Version 2 profiles work without changes. [Setup and checks](docs/releases/1.11.0-rc.5.md) · [Profile format](docs/SKINNING.md)
+**1.11.0-rc.6** is an unreleased candidate. This build fixes missing WebP, AVIF, BMP and legacy RGBA skins and retains layered skirt collision. [Setup and checks](docs/releases/1.11.0-rc.6.md) · [Profile format](docs/SKINNING.md)
 
 **Known limits**　Connected skirts require a matching local profile. Other models keep their existing binding and physics. High kicks and falls may still cause clipping or stretching. Use the stable release above for regular play.
 

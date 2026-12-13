@@ -107,15 +107,23 @@ try {
     }
 
     $jarJarMetadata = Read-ArchiveText 'META-INF/jarjar/metadata.json' | ConvertFrom-Json
-    $zstd = @($jarJarMetadata.jars | Where-Object {
-        $_.identifier.group -eq 'com.github.luben' -and $_.identifier.artifact -eq 'zstd-jni'
-    })
-    if ($zstd.Count -ne 1) {
-        throw 'Release JAR must declare exactly one bundled zstd-jni dependency'
+    foreach ($notice in 'NOTICE.txt', 'Apache-2.0.txt', 'MPL-2.0.txt') {
+        if ($null -eq $archive.GetEntry("META-INF/ysmef-licenses/$notice")) {
+            throw "Missing decoder notice $notice"
+        }
     }
-    $nestedJar = $archive.GetEntry([string] $zstd[0].path)
-    if ($null -eq $nestedJar -or $nestedJar.Length -eq 0) {
-        throw 'Release JAR is missing its declared zstd-jni nested JAR'
+    foreach ($coordinate in 'com.github.luben:zstd-jni', 'org.glavo:webp', 'org.glavo:avif') {
+        $group, $artifact = $coordinate.Split(':')
+        $declared = @($jarJarMetadata.jars | Where-Object {
+            $_.identifier.group -eq $group -and $_.identifier.artifact -eq $artifact
+        })
+        if ($declared.Count -ne 1) {
+            throw "Release JAR must declare exactly one bundled $coordinate dependency"
+        }
+        $nestedJar = $archive.GetEntry([string] $declared[0].path)
+        if ($null -eq $nestedJar -or $nestedJar.Length -eq 0) {
+            throw "Release JAR is missing its declared $coordinate nested JAR"
+        }
     }
 } finally {
     $archive.Dispose()

@@ -65,7 +65,7 @@ If a part of a particular model is still treated as swinging when it should rema
 | Skirt intersects legs when sprinting or falling | Bindings are rigid by default. For [local paint and connected skirts](SKINNING.md), match the profile to the model revision and check the `[skin]` and `[cloth]` logs. Physics overrides only adjust motion. |
 | Hair on top of the head or tail sections detach | Version 1.10.0 adds geometric head contact and consistent joint binding along tails. A remaining model specific issue can be constrained with `physics_overrides` |
 | Old YSM / Epic Fight compatibility warning appears | This mod intercepts only that Epic Fight warning in supported YSM builds; other YSM loading warnings are retained |
-| WebP / AVIF textures do not appear | Decoding depends on YSM's reflective support. If unavailable, the texture is skipped with a warning. PNG and JPEG are supported; BMP is not |
+| Persistent black and magenta skin | Check `latest.log` for `failed to decode`, `failed to upload` or `Failed to load texture`. rc.6 bundles WebP and AVIF readers and supports BMP. See [troubleshooting](releases/1.11.0-rc.6.md#english) |
 | A very large model package is rejected | Source files default to 512 MiB; the decompressed payload is bounded by the setting, the JVM heap and the source (local packages: min(512 MiB, heap/4); downloaded packages: additionally min(256 MiB, 32 × compressed size)); see the technical reference for overrides |
 
 The Android ES path still needs testing on a device. The optimized Iris path has been tested on one machine, one shader pack, and nine models; models above the 1,000 joint capacity and outline / GUI rendering paths have not been covered.
