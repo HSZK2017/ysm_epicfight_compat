@@ -45,6 +45,10 @@ jobs:
         shell: pwsh
         run: .\scripts\summarize-tests.ps1
 
+      - name: Check that intentionally broken implementations fail
+        shell: pwsh
+        run: .\gradlew.bat -I scripts/audit/controls.init.gradle verifyRepairControls --no-daemon
+
       - name: Verify release JAR
         shell: pwsh
         run: .\scripts\verify-release.ps1

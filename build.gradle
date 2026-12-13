@@ -200,7 +200,13 @@ sourceSets.main.resources.srcDir writerFingerprintDir
 // non-degenerate, and it can only fail that way if it sees the production resource.
 sourceSets.test.resources.srcDir writerFingerprintDir
 
-tasks.named('processResources') { dependsOn generateWriterFingerprint }
+tasks.named('processResources') {
+    dependsOn generateWriterFingerprint
+    inputs.property('mod_version', project.mod_version)
+    filesMatching('META-INF/mods.toml') {
+        expand(mod_version: project.mod_version)
+    }
+}
 tasks.named('processTestResources') { dependsOn generateWriterFingerprint }
 
 repositories {

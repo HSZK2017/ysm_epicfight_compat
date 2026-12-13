@@ -1,6 +1,7 @@
 [CmdletBinding()]
 param(
-    [switch]$RequireForkContracts
+    [switch]$RequireForkContracts,
+    [string]$Tag
 )
 
 Set-StrictMode -Version Latest
@@ -21,6 +22,14 @@ function Get-ProjectProperty([string] $name) {
 $modName = Get-ProjectProperty 'mod_name'
 $modId = Get-ProjectProperty 'mod_id'
 $modVersion = Get-ProjectProperty 'mod_version'
+if ($env:GITHUB_REF_TYPE -eq 'tag') {
+    if ($env:GITHUB_REF_NAME -cne "V$modVersion") {
+        throw "GitHub tag '$env:GITHUB_REF_NAME' must match V$modVersion"
+    }
+}
+if ($PSBoundParameters.ContainsKey('Tag') -and $Tag -cne "V$modVersion") {
+    throw "Release tag '$Tag' must match V$modVersion"
+}
 $minecraftVersion = Get-ProjectProperty 'minecraft_version'
 $libsDir = Join-Path $projectRoot 'build/libs'
 $expectedName = "$modName-$minecraftVersion-$modVersion-all.jar"
@@ -87,9 +96,12 @@ try {
         }
         foreach ($fork in @('open', 'modern')) {
             $rows = @($matrix.forks | Where-Object { $_.fork -eq $fork })
-            if ($rows.Count -ne 1 -or $rows[0].passed -notcontains 'suppliedForkTargetsMatchTheirSource' -or
-                     $rows[0].passed -notcontains 'suppliedForkTargetsMatchTheirJar') {
-                throw "Missing required $fork YSM source/JAR signature contracts."
+            if ($rows.Count -ne 1) { throw "Expected exactly one contract report for $fork." }
+            foreach ($required in @('officialYsmTargetsMatchThePackagedJar', 'everyConfiguredMixinIsCoveredBySomeContract',
+                                    'suppliedForkTargetsMatchTheirSource', 'suppliedForkTargetsMatchTheirJar')) {
+                if ($rows[0].passed -cnotcontains $required) {
+                    throw "Missing required $fork YSM signature contract: $required"
+                }
             }
         }
     }
@@ -110,4 +122,9 @@ try {
 }
 
 $hash = (Get-FileHash -LiteralPath $jarPath -Algorithm SHA256).Hash.ToLowerInvariant()
+if ($RequireForkContracts) {
+    $sumPath = Join-Path $libsDir 'SHA256SUMS.txt'
+    [System.IO.File]::WriteAllText($sumPath, "$hash  $expectedName`n", [System.Text.UTF8Encoding]::new($false))
+    Write-Output "Wrote checksums to $sumPath"
+}
 Write-Output "Verified $expectedName (SHA-256: $hash)"
