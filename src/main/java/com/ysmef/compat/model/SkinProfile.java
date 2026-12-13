@@ -12,16 +12,27 @@ import java.util.ArrayList;
 
 /** Local, mesh-specific paint. Grid columns wrap. Row zero stays attached to the waist. */
 public record SkinProfile(Map<Integer, Vector3f> pivots, Map<Integer, Paint> vertices,
-                          int columns, List<String> panels, float swing, Map<Integer, Overlay> overlays) {
+                          int columns, List<String> panels, float swing, Map<Integer, Overlay> overlays,
+                          List<List<String>> layers, float layerGap) {
+    public SkinProfile(Map<Integer, Vector3f> pivots, Map<Integer, Paint> vertices, int columns,
+                       List<String> panels, float swing, Map<Integer, Overlay> overlays) {
+        this(pivots, vertices, columns, panels, swing, overlays,
+                overlays.isEmpty() ? List.of() : List.of(overlayNames(overlays)), 0.002f);
+    }
+
     public SkinProfile(Map<Integer, Vector3f> pivots, Map<Integer, Paint> vertices,
                        int columns, List<String> panels, float swing) {
         this(pivots, vertices, columns, panels, swing, Map.of());
     }
 
-    /** A second fabric layer follows a point on a grid cell, without pulling on the solver. */
+    /** An outer fabric layer follows a point on a grid cell, without pulling on the solver. */
     public record Overlay(String part, int cell, float u, float v) {}
 
     public List<String> overlayParts() {
+        return overlayNames(overlays);
+    }
+
+    private static List<String> overlayNames(Map<Integer, Overlay> overlays) {
         return overlays.values().stream().map(Overlay::part).distinct().sorted().toList();
     }
 
@@ -33,7 +44,7 @@ public record SkinProfile(Map<Integer, Vector3f> pivots, Map<Integer, Paint> ver
 
     public static SkinProfile parse(JsonObject json) {
         int version = integer(json.get("version"));
-        require(version == 1 || version == 2, "unknown version");
+        require(version >= 1 && version <= 3, "unknown version");
         Map<Integer, Vector3f> pivots = new HashMap<>();
         if (json.has("pivots")) {
             for (var entry : json.getAsJsonObject("pivots").entrySet()) {
@@ -85,7 +96,7 @@ public record SkinProfile(Map<Integer, Vector3f> pivots, Map<Integer, Paint> ver
         }
         Map<Integer, Overlay> overlays = new HashMap<>();
         if (json.has("cloth") && json.getAsJsonObject("cloth").has("overlays")) {
-            require(version == 2, "cloth overlays require version 2");
+            require(version >= 2, "cloth overlays require version 2 or later");
             var layers = json.getAsJsonObject("cloth").getAsJsonObject("overlays");
             require(layers.size() > 0 && layers.size() + panels.size() <= 512, "invalid overlay count");
             for (var layer : layers.entrySet()) {
@@ -103,8 +114,30 @@ public record SkinProfile(Map<Integer, Vector3f> pivots, Map<Integer, Paint> ver
                 }
             }
         }
-        require(version == 1 || !overlays.isEmpty(), "version 2 requires cloth overlays");
+        require(version == 1 || !overlays.isEmpty(), "missing cloth overlays");
         require(!paint.isEmpty() || !pivots.isEmpty(), "empty profile");
+        JsonObject grid = json.getAsJsonObject("cloth");
+        if (version == 3) {
+            require(grid.has("layers") && grid.get("layers").isJsonArray(), "missing layer order");
+            var remaining = new java.util.HashSet<>(overlayNames(overlays));
+            var order = new ArrayList<List<String>>();
+            for (var group : grid.getAsJsonArray("layers")) {
+                var names = new ArrayList<String>();
+                for (var part : group.getAsJsonArray()) {
+                    require(part.isJsonPrimitive() && part.getAsJsonPrimitive().isString()
+                            && remaining.remove(part.getAsString()), "unknown or duplicate layer part");
+                    names.add(part.getAsString());
+                }
+                require(!names.isEmpty() && order.size() < 8, "expected 1 to 8 nonempty outer layers");
+                order.add(List.copyOf(names));
+            }
+            require(remaining.isEmpty(), "incomplete layer order");
+            float gap = grid.has("layerGap") ? number(grid.get("layerGap")) : 0.002f;
+            require(gap >= 0 && gap <= 0.05f, "layer gap out of range");
+            return new SkinProfile(Map.copyOf(pivots), Map.copyOf(paint), columns, List.copyOf(panels), swing,
+                    Map.copyOf(overlays), List.copyOf(order), gap);
+        }
+        require(grid == null || !(grid.has("layers") || grid.has("layerGap")), "layer settings require version 3");
         return new SkinProfile(Map.copyOf(pivots), Map.copyOf(paint), columns, List.copyOf(panels), swing, Map.copyOf(overlays));
     }
 

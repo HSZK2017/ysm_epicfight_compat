@@ -2,6 +2,12 @@
 
 [首页](README.md) · [English](README.en.md) · [稳定版下载 / Latest stable](https://github.com/HSZK2017/ysm_epicfight_compat/releases/latest) · [发布流程 / Release checklist](docs/RELEASING.md)
 
+## 1.11.0-rc.5 · 候选版本 / Release candidate
+
+**尚未发布。** 主裙完成身体碰撞后，按层序推开可见的外层布料。版本 2 配置自动启用单层围裙碰撞，版本 3 可指定多层顺序和间距。激烈动作仍会压缩、拉伸围裙。[安装、实机对照与限制](docs/releases/1.11.0-rc.5.md)
+
+**Unreleased.** Visible layers now clear the solved skirt and preceding layers. Existing version 2 profiles work with one overlay layer. Version 3 supports explicit layer order and clearance. Folds can still distort the fabric.
+
 ## 1.11.0-rc.4 · 候选版本 / Release candidate
 
 **尚未发布。** 本地配置版本 2 可将围裙等外层的顶点绑定到下方裙片。原版本 1 配置保持可用。高抬腿时仍可能发生层间穿透。[安装与实机记录](docs/releases/1.11.0-rc.4.md)

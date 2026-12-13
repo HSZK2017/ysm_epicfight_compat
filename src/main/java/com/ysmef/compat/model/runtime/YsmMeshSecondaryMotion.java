@@ -544,7 +544,8 @@ public final class YsmMeshSecondaryMotion {
             if (!simulating && state.colliders != null && YsmPhysicsTuning.collisionEnabled()) {
                 colliding = state.colliders.update(armature, poses);
             }
-            var surface = state.cloth.project(state.live, state.jomlDeltas, colliding ? state.colliders : null);
+            var surface = state.cloth.project(state.live, state.jomlDeltas, colliding ? state.colliders : null,
+                    mesh, YsmPhysicsTuning.collisionEnabled());
             if (surface == null && !state.clothWarning) {
                 state.clothWarning = true;
                 YSMEpicFightCompat.LOGGER.warn("[cloth] {} invalid pose, retaining weighted panel rendering", model.modelId);
@@ -719,9 +720,10 @@ public final class YsmMeshSecondaryMotion {
             if (model.skin != null && !model.skin.panels().isEmpty()) {
                 try {
                     prepared.cloth = ConnectedCloth.prepare(model.skin, mesh, parts.segments(), prepared.held);
-                    YSMEpicFightCompat.LOGGER.info("[cloth] {} connected {} panels, {} nodes, {} links, {} panel edges, {} overlays",
+                    YSMEpicFightCompat.LOGGER.info("[cloth] {} connected {} panels, {} nodes, {} links, {} panel edges, {} overlays, outer layers={}",
                             model.modelId, model.skin.panels().size(), prepared.cloth.rest().length,
-                            prepared.cloth.links().length, prepared.cloth.edges().length, model.skin.overlayParts().size());
+                            prepared.cloth.links().length, prepared.cloth.edges().length, model.skin.overlayParts().size(),
+                            model.skin.layers().size());
                 } catch (RuntimeException e) {
                     YSMEpicFightCompat.LOGGER.warn("[cloth] {} retaining panel physics: {}", model.modelId, e.toString());
                 }

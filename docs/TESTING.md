@@ -57,7 +57,9 @@
 
 ### 运行效果与反向对照
 
-用 JDK 17 运行 `./gradlew.bat -I scripts/audit/controls.init.gradle verifyRepairControls`。先执行 20 组正常对照，再在独立类加载器中逐项改坏实现。每组都必须执行指定用例，且只有对应的断言失败才能算检出。脚本不覆盖编译产物和完整回归的 XML。
+用 JDK 17 运行 `./gradlew.bat -I scripts/audit/controls.init.gradle verifyRepairControls`。先执行 23 组正常对照，再在独立类加载器中逐项改坏实现。每组都必须执行指定用例，且只有对应的断言失败才能算检出。脚本不覆盖编译产物和完整回归的 XML。
+
+层间碰撞的反向用例分别停用边交点检测、外层投影和绘制位置发布。还需在单人测试实例中验证主裙与围裙。对同一帧保留共享网格、未经碰撞的插值位置和最终绘制位置，按真实三角形索引独立检查跨层相交。记录动作、采样次数、主裙节点位移差、外层拉伸和隐藏部件数量。外层修正会改变插值位置，单看位置差不能判断穿透情况。
 
 开发环境可运行 `./gradlew.bat runClient '-Pysmef.smoke=true' '-Pysmef.smoke.effects=true' '-Pysmef.smoke.ysmVersion=open'`。先将 OpenYSM JAR 复制到 `build/smoke-dependencies/ysm-smoke-open.jar`。编译使用官方 YSM，运行时替换成指定分支。开发环境与正式游戏的命名映射不同，需另做正式客户端验证。
 

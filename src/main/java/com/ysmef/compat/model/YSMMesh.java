@@ -60,6 +60,11 @@ public class YSMMesh extends HumanoidMesh {
     private OpenMatrix4f[] transformByPart;
     private ClothSurface cloth;
 
+    public boolean visibleClothPart(String partName) {
+        MeshPart part = parts.get(partName);
+        return part != null && !part.isHidden();
+    }
+
     public void setClothSurface(ClothSurface surface) {
         this.cloth = surface;
     }

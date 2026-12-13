@@ -16,7 +16,20 @@
 
 没有外层时沿用版本 1。需要围裙跟随裙身时，把配置的 `version` 改为 `2`，并在 `cloth` 中添加 `overlays`。它以模型的部件名为键，值为该部件所有顶点的绑定数组。每一行是 `[顶点索引, 裙片序号, u, v]`。序号从 0 开始，对应 `panels`。u 从当前列指向下一列，末列绕回首列。v 从腰侧指向下摆。两者均取 0 到 1，与贴图坐标无关。
 
-外层只跟随四角位移，不给主裙摆额外施力。保留原始厚度和绑定间距，仍可能发生层间穿透。外层不能同时属于主裙片或列入 `vertices`。部件缺角、重复、跨部件共用顶点、越界均会拒绝整个配置并记录原因。核对日志 `[skin]` 的外层顶点数和 `[cloth]` 的外层部件数。旧客户端需要配套的版本 1 文件。
+版本 2 把所有 `overlays` 部件视为同一层。从 1.11.0-rc.5 起，打开 `secondaryMotionCollision` 后，主裙会把穿入的外层推开，默认间距为 0.002 格。关闭碰撞会同时停用身体碰撞和层间修正，外层仍跟随四个角的插值位移。版本 1 不增加外层计算。
+
+需要叠穿时，设 `version` 为 `3`。保留 `cloth.overlays` 中的绑定，在 `cloth` 里加入下列两个字段。此例首层的左右衬布共享修正，最外侧的围裙同时避开可见的主裙和已修正的衬布。
+
+```json
+{
+  "layers": [["LiningLeft", "LiningRight"], ["Apron"]],
+  "layerGap": 0.002
+}
+```
+
+- 主裙 `panels` 自动作为最内层。按从内到外的顺序填写 1 至 8 个非空外层。每个 `overlays` 部件须且只能出现一次。`layerGap` 可省略，范围为 0 至 0.05 格，随模型缩放。
+- 外层位置不能列入 `vertices`。绑定缺失、重复、越界或层序不完整时，客户端会记录原因并拒绝配置。核对日志 `[skin]` 的外层顶点数和 `[cloth]` 的部件数与层数。整圈外层应拆为多个有明确朝外方向的部件。无法判定方向时，日志会报告 `ambiguous outer direction` 并退回原裙片物理。
+- 这是按渲染姿势求解的单向接触。外层不反推主裙，同层不做自碰撞。强折叠、原模型的开缝和快速动作仍可能导致拉伸或局部错位，增加间距可能让围裙悬空。升级到版本 3 前请备份配置，回退时恢复匹配的旧版配置。
 
 ## Profile format
 
@@ -57,4 +70,8 @@ For testing, verify `[skin]` on conversion and `[cloth]` when battle physics sta
 
 Use version 1 for the original grid. Version 2 requires a nonempty `cloth.overlays` object. Map each additional part name to rows of `[positionIndex, panelIndex, u, v]`. Supply every position of that part exactly once. Use zero-based indices into the generated mesh and the panel list. The two coordinates are fractions in [0, 1] along the ring and down the garment, independent of texture coordinates. The last column wraps to the first.
 
-Overlay parts follow bilinearly interpolated corner displacements without loading the solver with another layer of mass. They retain their original offset at rest. This provides one-way coupling with no inter-layer collision guarantee. The combined limit is 512 parts and 32,768 bound positions. Keep overlay positions separate from the painted `vertices` array. Mismatched part ownership, missing positions and invalid coordinates reject the profile before any weights are changed.
+Version 2 groups all overlays into one layer. As of rc.5, `secondaryMotionCollision` enables contact with the underlying skirt. Disabling it removes body and layer corrections while preserving bilinear following. Version 3 adds `cloth.layers`, an array of one to eight nonempty groups from inside to outside. List every overlay name exactly once as shown [above](#围裙和其他外层布料). The main grid is implicit. Optional `cloth.layerGap` defaults to 0.002 blocks and accepts 0 through 0.05 before scaling.
+
+Each layer projects outward against all visible lower layers in their solved positions. Split wraps into parts with a clear outward direction. Ambiguous geometry logs a warning and falls back to panel physics. Contact is one-way, per pose, with no self-collision within a layer. Severe folds can still stretch or separate the fabric.
+
+The combined limit is 512 parts and 32,768 bound positions. Keep overlay positions separate from the painted `vertices` array. Mismatched part ownership, missing positions and invalid coordinates reject the profile before any weights are changed.

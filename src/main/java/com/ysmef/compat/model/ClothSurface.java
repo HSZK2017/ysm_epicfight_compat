@@ -16,6 +16,8 @@ public final class ClothSurface {
     private final SkinProfile skin;
     private final java.util.List<String> parts;
     private final Vector3f[] shifts;
+    private java.util.Map<Integer, Vector3f> resolvedLayers;
+
     private final Matrix4f root = new Matrix4f();
     private final Vector3f[] p = {new Vector3f(), new Vector3f(), new Vector3f()};
     private final Vector3f normal = new Vector3f(), edge = new Vector3f(), original = new Vector3f();
@@ -30,10 +32,16 @@ public final class ClothSurface {
     }
 
     public void publish(Matrix4f frame, Vector3f[] rest, Vector3f[] solved) {
+        resolvedLayers = null;
         root.set(frame);
         for (int i = 0; i < shifts.length; i++) {
             root.transformPosition(rest[i], shifts[i]).negate().add(solved[i]);
         }
+    }
+
+    /** Posed output owned by this entity. The next publish starts from fresh attachment targets. */
+    public void setResolvedLayers(java.util.Map<Integer, Vector3f> layers) {
+        resolvedLayers = layers;
     }
 
     public Vector3f position(float[] xyz, int index, Vector3f out) {
@@ -41,6 +49,7 @@ public final class ClothSurface {
         root.transformPosition(xyz[i], xyz[i + 1], xyz[i + 2], out);
         SkinProfile.Paint paint = skin.vertices().get(index);
         if (paint != null) return out.add(shifts[paint.node()]);
+        if (resolvedLayers != null) return out.set(resolvedLayers.get(index));
         // Interpolate displacement, preserving the authored gap and thickness at rest.
         SkinProfile.Overlay layer = skin.overlays().get(index);
         int width = skin.columns(), a = layer.cell();

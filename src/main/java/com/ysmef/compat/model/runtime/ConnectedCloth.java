@@ -23,7 +23,8 @@ final class ConnectedCloth {
     record Sample(int segment, Vector3f bind, SkinProfile.Paint paint, float swing) {}
     record Link(int a, int b, float length, float stiffness) {}
     record Edge(int a, int b, Vector3f offset, float length) {}
-    record Pattern(SkinProfile skin, Sample[] samples, Vector3f[] rest, int[] counts, Link[] links, Edge[] edges) {}
+    record Pattern(SkinProfile skin, Sample[] samples, Vector3f[] rest, int[] counts, Link[] links, Edge[] edges,
+                   ClothLayers.Layout layers) {}
 
     static Pattern prepare(SkinProfile skin, YsmPhysicsGeometry mesh, YsmPhysicsParts.Segment[] segments,
                            boolean[] held) {
@@ -99,7 +100,7 @@ final class ConnectedCloth {
             }
         }
         return new Pattern(skin, samples.toArray(Sample[]::new), rest, counts,
-                links.toArray(Link[]::new), edges.toArray(Edge[]::new));
+                links.toArray(Link[]::new), edges.toArray(Edge[]::new), ClothLayers.prepare(skin, mesh, rest));
     }
 
     private static int neighbour(int i, int delta, int width) {
@@ -121,6 +122,7 @@ final class ConnectedCloth {
     private float[][] contact;
     private final Pattern pattern;
     private final ClothSurface surface;
+    private final ClothLayers layers;
     private final Vector3f[] positions;
     private final OpenMatrix4f[] joints = new OpenMatrix4f[JointTable.NAMES.length];
     private final Matrix4f root = new Matrix4f();
@@ -131,11 +133,17 @@ final class ConnectedCloth {
         this.pattern = pattern;
         this.positions = vectors(pattern.rest.length);
         this.surface = new ClothSurface(pattern.skin);
+        this.layers = pattern.layers == null ? null : new ClothLayers(pattern.layers);
         Arrays.setAll(joints, i -> new OpenMatrix4f());
     }
 
     /** Re-skin the held spring pose even when LOD skips integration or another pass draws this entity. */
     ClothSurface project(YsmMeshSecondaryMotion.PoseSource poses, Matrix4f[] deltas, YsmBodyColliders body) {
+        return project(poses, deltas, body, null, true);
+    }
+
+    ClothSurface project(YsmMeshSecondaryMotion.PoseSource poses, Matrix4f[] deltas, YsmBodyColliders body,
+                         YSMMesh mesh, boolean layerCollision) {
         for (int i = 0; i < joints.length; i++) {
             OpenMatrix4f pose = poses.poseOf(i), origin = poses.toOriginOf(i);
             if (pose == null || origin == null) return null;
@@ -159,6 +167,8 @@ final class ConnectedCloth {
         constrain(pattern, positions, scale, body);
         for (Vector3f v : positions) if (!v.isFinite()) return null;
         surface.publish(root, pattern.rest, positions);
+        if (layers != null && layerCollision && !layers.solve(surface,
+                mesh == null ? name -> true : mesh::visibleClothPart, positions, root, scale)) return null;
         return surface;
     }
 

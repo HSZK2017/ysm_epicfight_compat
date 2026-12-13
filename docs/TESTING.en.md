@@ -49,7 +49,9 @@ Collision probes verify mesh geometry at query time separately from the publishe
 
 ### Runtime effects and negative controls
 
-With JDK 17, run `./gradlew.bat -I scripts/audit/controls.init.gradle verifyRepairControls`. The 20 controls run first. Isolated class loaders then break one implementation at a time. Only an assertion failure in the specified test counts as a detection. The audit leaves the compiled classes and the full suite's XML intact.
+With JDK 17, run `./gradlew.bat -I scripts/audit/controls.init.gradle verifyRepairControls`. The 23 controls run first. Isolated class loaders then break one implementation at a time. Only an assertion failure in the specified test counts as a detection. The audit leaves the compiled classes and the full suite's XML intact.
+
+The fabric controls disable projected edge crossings, layer projection and publication to the renderer in separate runs. In a single-player copy, record the solved skirt, the bilinear targets and the final overlay positions for the same pose. Test inter-layer triangle crossings independently using the mesh indices. Record movements, sample counts, shared displacement error, edge strain and excluded parts. A change from the bilinear target alone does not establish separation.
 
 For development, copy the real OpenYSM JAR to `build/smoke-dependencies/ysm-smoke-open.jar` and run `./gradlew.bat runClient '-Pysmef.smoke=true' '-Pysmef.smoke.effects=true' '-Pysmef.smoke.ysmVersion=open'`. Compilation uses official YSM and the selected fork replaces it at runtime. Production mappings need a separate check.
 
