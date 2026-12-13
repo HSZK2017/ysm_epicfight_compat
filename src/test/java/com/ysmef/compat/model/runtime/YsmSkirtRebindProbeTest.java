@@ -1,16 +1,12 @@
 package com.ysmef.compat.model.runtime;
 
-import com.google.gson.JsonArray;
 import com.google.gson.JsonElement;
 import com.google.gson.JsonObject;
 import com.google.gson.JsonParser;
 import com.ysmef.compat.model.JointTable;
-import org.joml.Matrix4f;
-import org.joml.Quaternionf;
 import org.joml.Vector3f;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
-import yesman.epicfight.api.animation.Joint;
 import yesman.epicfight.api.utils.math.OpenMatrix4f;
 
 import java.io.IOException;
@@ -21,7 +17,6 @@ import java.nio.file.Path;
 import java.nio.file.Paths;
 import java.security.MessageDigest;
 import java.util.ArrayList;
-import java.util.Arrays;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
@@ -33,47 +28,10 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.junit.jupiter.api.Assumptions.assumeTrue;
 
 /**
- * The re-binding question, measured before it is implemented: if a lower skirt panel were bound to
- * the leg it is nearest to instead of to the Torso, what would the drawn skirt do under Epic
- * Fight's own clips - in every state this round has to answer for.
- *
- * <h2>Why this probe exists beside {@code YsmEfSkirtClipProbeTest}</h2>
- *
- * <p>Two reasons, and both are about the numbers rather than the code.
- *
- * <p><b>1. What the earlier rounds' vertex list is, and what reading it with the wrong stride
- * costs.</b> {@code YsmLegSkirtCollisionProbeTest.Rig.load} fills each piece's {@code own} list with
- * one point per entry of the part array - and that array is the pre-triangulated <b>corner</b> list
- * (stride 3, each corner repeated three times), so {@code own} is a complete list of the piece's
- * corners in triangle order, the same geometry production's {@code YsmPhysicsParts.verticesByBone}
- * builds. Its consumers walk it with the stride of a <b>flat float list</b> ({@code at += 2}) and so
- * read every other entry - half of {@code y/FL2}'s 108 corners. The question this probe answers with
- * numbers rather than argument is what that costs: on this model, nothing measurable, because the
- * fan repeats every vertex three times, so every other corner still covers every distinct vertex.
- * Section 0 reports the two readings side by side; the round's own finding is that they agree to
- * within a thousandth of a block, and that the earlier rounds' clearances are therefore sound.
- *
- * <p><b>2. A vertex-to-vertex metric cannot see a surface between two vertices.</b> A leg's surface
- * passing between two skirt vertices is invisible to a point-to-point distance, so each state is
- * measured twice: panel vertices against the leg's own vertices, and panel vertices against the
- * leg's own <b>triangles</b> - the faces the mesh is drawn with, fanned out of the part arrays
- * exactly as {@code EFMeshJsonWriter} fanned them.
- *
- * <h2>What a re-bound panel means in the drawing</h2>
- *
- * <p>A panel is drawn by {@code pose(joint) x toOrigin(joint)} - the joint baked into the mesh's
- * {@code vindices} at conversion time - and the piece's own secondary-motion delta is applied on
- * top of that. The delta is produced from the piece's pivot, rest direction and lever, which are the
- * <b>bone's</b>, so it is the same delta either way: re-binding changes only which joint's skinning
- * carries the panel. This probe therefore draws a re-bound panel with the candidate joint's
- * deformation followed by the piece's own composed delta, and everything else in the frame loop is
- * production's own.
- *
- * <h2>The states</h2>
- *
- * <p>Epic Fight's own walk, run/sprint, fall and jump, from the clips bundled byte-identically out
- * of the deployed jar (hash-guarded here as in the earlier probe), plus the previous round's
- * synthetic walk as the stress case.
+ * Compare the shipped binding with a uniform blend towards each panel's nearest leg.
+ * The production delta acts on the bind point once, before both joint transforms.
+ * The vertex and face distances are unsigned. Neither measures visible clipping.
+ * The historical stride check is restricted to this writer's repeated index triples.
  */
 @Tag("probe")
 class YsmSkirtRebindProbeTest {
@@ -122,6 +80,7 @@ class YsmSkirtRebindProbeTest {
      * something else (and its alternate form beside it) is measured without editing this table.
      */
     private static Map<Integer, List<String>> limbBones(JsonObject runtime) {
+        var hidden = YSMRuntimeModel.computeDefaultHiddenBoneNames(runtime);
         Map<Integer, List<String>> out = new LinkedHashMap<>();
         for (int joint : LIMBS) {
             out.put(joint, new ArrayList<>());
@@ -133,7 +92,7 @@ class YsmSkirtRebindProbeTest {
                 continue;
             }
             String name = bone.get("name").getAsString();
-            if (bone.has("mapped") && bone.get("mapped").getAsBoolean()) {
+            if (!hidden.contains(name) && bone.has("mapped") && bone.get("mapped").getAsBoolean()) {
                 out.get(joint).add(name);
             }
         }
@@ -159,21 +118,14 @@ class YsmSkirtRebindProbeTest {
     private static float walkedReadingError;
 
     /** One state to drive, exactly as the earlier probe drives them. */
-    private record Drive(String name, String clip, float speed) {}
+    private record Drive(String name, String clip, float speed, boolean loop) {}
 
     private static final Drive[] DRIVES = {
-            new Drive("EF walk", "/epicfight/anim_walk.json", 4.317F),
-            new Drive("EF run/sprint", "/epicfight/anim_run.json", 5.612F),
-            new Drive("EF fall", "/epicfight/anim_fall.json", 0.0F),
-            new Drive("EF jump", "/epicfight/anim_jump.json", 4.317F),
-            new Drive("synthetic walk", null, 4.317F)};
-
-    // The previous round's synthetic gait, unchanged, so its state is the same state.
-    private static final float SYNTH_LEAN = 6.0F;
-    private static final float SYNTH_BOB = 0.022F;
-    private static final float SYNTH_STRIDE = 20.0F;
-    private static final float SYNTH_KNEE = 16.0F;
-    private static final float SYNTH_HERTZ = 1.05F;
+            new Drive("EF walk", "/epicfight/anim_walk.json", 4.317F, true),
+            new Drive("EF run/sprint", "/epicfight/anim_run.json", 5.612F, true),
+            new Drive("EF fall", "/epicfight/anim_fall.json", 0.0F, true),
+            new Drive("EF jump", "/epicfight/anim_jump.json", 4.317F, false),
+            new Drive("synthetic walk", null, 4.317F, true)};
 
     // ------------------------------------------------------------------
     // The measurement
@@ -181,7 +133,12 @@ class YsmSkirtRebindProbeTest {
 
     @Test
     void whatReBindingTheLowerSkirtPanelsToTheirNearestLegWouldDraw() throws Exception {
-        Artefacts artefacts = artefacts();
+        measureArtefacts(artefacts());
+    }
+
+    private void measureArtefacts(Artefacts artefacts) throws Exception {
+        states.clear();
+        walkedReadingError = Float.NaN;
         JsonObject mesh = JsonParser.parseString(Files.readString(artefacts.mesh, StandardCharsets.UTF_8))
                 .getAsJsonObject();
         JsonObject runtime = JsonParser.parseString(
@@ -192,7 +149,7 @@ class YsmSkirtRebindProbeTest {
 
         assertEquals(BIPED_SHA256, sha256Of(resourceBytes("/epicfight/biped.json")),
                 "the bundled Epic Fight biped.json is not the revision the pose recipe was calibrated on");
-        Map<String, Animation> clips = new LinkedHashMap<>();
+        Map<String, EfClipReplay> clips = new LinkedHashMap<>();
         for (Drive drive : DRIVES) {
             if (drive.clip() == null) {
                 continue;
@@ -201,9 +158,9 @@ class YsmSkirtRebindProbeTest {
             String actual = sha256Of(bytes);
             assertEquals(CLIP_SHA256.get(drive.clip()), actual,
                     "the bundled clip " + drive.clip() + " is not the deployed jar's own revision");
-            clips.put(drive.name(), Animation.parse(
+            clips.put(drive.name(), new EfClipReplay(
                     JsonParser.parseString(new String(bytes, StandardCharsets.UTF_8))
-                            .getAsJsonObject(), rig, drive.clip()));
+                            .getAsJsonObject(), rig.armature(), drive.clip(), drive.loop()));
         }
 
         // ---- the geometry, read from the mesh's own part arrays -----------------------------
@@ -259,12 +216,13 @@ class YsmSkirtRebindProbeTest {
                 .append("(`YsmMeshSecondaryMotion.simulate`, the model's own volumes placed every ")
                 .append("frame by `YsmBodyColliders.update`), ").append(FRAMES)
                 .append(" frames of ").append(fmt(DT)).append(" s, the first ").append(WARMUP)
-                .append(" skipped. Pose: Epic Fight's own clips, byte-identical to the deployed ")
+                .append(" skipped for loops. Jump is measured once including its endpoints without warmup. ")
+                .append("Epic Fight's clips are byte-identical to the deployed ")
                 .append("jar's entries (hash-guarded here), composed by the loader's own recipe.\n\n");
         report.append(probeGeometrySection(rig, panels));
 
         for (Drive drive : DRIVES) {
-            Animation animation = drive.clip() == null ? null : clips.get(drive.name());
+            EfClipReplay animation = drive.clip() == null ? null : clips.get(drive.name());
             StateRun shipped = measure(rig, drive, panels, binding, animation, 0.0F, null);
             recordShippedBinding(shipped, binding);
             Map<Float, StateRun> blended = new LinkedHashMap<>();
@@ -345,96 +303,20 @@ class YsmSkirtRebindProbeTest {
     /** The blend the panel-by-panel table is printed at. */
     private static final float PER_PANEL_BLEND = 0.5F;
 
-    /**
-     * The deformation a re-bound panel is drawn with: the shipped binding's own skinning, with the
-     * candidate leg joint's rotation and pivot blended into it by {@code blend}.
-     *
-     * <p>Not a linear interpolation of the two matrices: that would shear the panel, because a
-     * rotation between two rotations is not their average. Each deformation's own basis is taken as
-     * a quaternion and the two are slerped, and the joint's origin is blended as a point - which is
-     * the whole transform for a rigid bind, and exactly the shipped deformation at {@code blend = 0}.
-     *
-     * @param shipped  {@code pose(boneJoint) x toOrigin(boneJoint)}, the panel's own binding
-     * @param legJoint the candidate leg joint the panel would be re-bound to
-     */
-    private static OpenMatrix4f blendedDeformation(YsmLegSkirtCollisionProbeTest.Rig rig,
-                                                   YsmMeshSecondaryMotion.PoseSource pose,
-                                                   int boneJoint, int legJoint, float blend,
-                                                   OpenMatrix4f shipped) {
-        OpenMatrix4f leg = rig.deformationFor(pose, legJoint);
-        if (blend >= 1.0F) {
-            return leg;
-        }
-        Quaternionf from = rotationOf(shipped);
-        Quaternionf to = rotationOf(leg);
-        Quaternionf rotation = new Quaternionf(from).slerp(to, blend);
-        Vector3f pivot = rig.jointOrigin(legJoint);
-        Vector3f shippedPivot = from.transform(new Vector3f(pivot));
-        Vector3f legPivot = to.transform(new Vector3f(pivot));
-        Vector3f origin = shippedPivot.lerp(legPivot, blend);
-        Matrix4f matrix = new Matrix4f().rotation(rotation);
-        matrix.setTranslation(origin.x, origin.y, origin.z);
-        return toOpen(matrix);
-    }
-
-    /** The rotation of a deformation matrix: its three basis vectors, re-orthonormalized. */
-    private static Quaternionf rotationOf(OpenMatrix4f matrix) {
-        Vector3f x = new Vector3f(matrix.m00, matrix.m01, matrix.m02).normalize();
-        Vector3f y = new Vector3f(matrix.m10, matrix.m11, matrix.m12).normalize();
-        Vector3f z = new Vector3f(x).cross(y).normalize();
-        y.set(new Vector3f(z).cross(x));
-        Matrix4f basis = new Matrix4f(
-                x.x, x.y, x.z, 0.0F,
-                y.x, y.y, y.z, 0.0F,
-                z.x, z.y, z.z, 0.0F,
-                0.0F, 0.0F, 0.0F, 1.0F);
-        return basis.getNormalizedRotation(new Quaternionf());
-    }
-
     private static void recordShippedBinding(StateRun shipped, Map<String, Integer> binding) {
         for (Map.Entry<String, Integer> entry : binding.entrySet()) {
             shipped.binding.put(entry.getKey(), legName(entry.getValue()));
         }
     }
 
-    /**
-     * Where a re-bound panel's vertex is drawn: the shipped placement and the leg joint's placement,
-     * interpolated as <b>points</b>, and the pivot the secondary motion then turns about given as
-     * the same interpolation of the two pivots.
-     *
-     * <p>Not an interpolation of the two skinning matrices, which is what a first cut of this did
-     * and what the round's own numbers rejected: the two matrices are rigid motions about different
-     * points (the piece's own bone pivot and the leg joint's origin), and a pointwise average of two
-     * rigid motions is not a rigid motion - it swept the panel 2.9 blocks away in every state, which
-     * is the one thing the blend was supposed to avoid. Interpolating the placements instead is the
-     * motion the eye expects: at 0 the panel is exactly where it always was, at 1 exactly on the leg.
-     */
-    private static final class Placement {
-        final List<Vector3f> points = new ArrayList<>();
-        final List<Vector3f> pivots = new ArrayList<>();
-    }
-
-    private static Placement blendPlacements(YsmLegSkirtCollisionProbeTest.Rig rig,
-                                             YsmMeshSecondaryMotion.PoseSource pose,
-                                             int boneJoint, int legJoint, float blend,
-                                             OpenMatrix4f shipped, List<Vector3f> vertices) {
-        OpenMatrix4f leg = rig.deformationFor(pose, legJoint);
-        Vector3f pivot = new Vector3f();
-        Vector3f shippedPivot = YsmMeshSecondaryMotion.transformPoint(shipped,
-                new Vector3f(rig.jointOrigin(legJoint)), new Vector3f());
-        Vector3f legPivot = YsmMeshSecondaryMotion.transformPoint(leg,
-                new Vector3f(rig.jointOrigin(legJoint)), new Vector3f());
-        Placement out = new Placement();
-        for (Vector3f vertex : vertices) {
-            Vector3f before = YsmMeshSecondaryMotion.transformPoint(shipped, new Vector3f(vertex),
-                    new Vector3f());
-            Vector3f after = YsmMeshSecondaryMotion.transformPoint(leg, new Vector3f(vertex),
-                    new Vector3f());
-            out.points.add(before.lerp(after, blend, new Vector3f()));
-            pivot.set(shippedPivot).lerp(legPivot, blend);
-            out.pivots.add(new Vector3f(pivot));
-        }
-        return out;
+    /** The published part delta acts in bind space before either joint, including at blend zero. */
+    static Vector3f place(Vector3f vertex, OpenMatrix4f delta, OpenMatrix4f torso,
+                          OpenMatrix4f leg, float blend) {
+        var point = new Vector3f(vertex);
+        if (delta != null) YsmMeshSecondaryMotion.transformPoint(delta, point, point);
+        var result = YsmMeshSecondaryMotion.transformPoint(torso, point, new Vector3f());
+        if (blend == 0) return result;
+        return result.lerp(YsmMeshSecondaryMotion.transformPoint(leg, point, new Vector3f()), blend);
     }
 
     private static Map<String, Integer> candidateBinding(YsmLegSkirtCollisionProbeTest.Rig rig, Map<String, PanelGeometry> panels) {
@@ -471,18 +353,18 @@ class YsmSkirtRebindProbeTest {
      * @param baseline the as-shipped run, when this is a re-bound one; used for the moved distance
      */
     private static StateRun measure(YsmLegSkirtCollisionProbeTest.Rig rig, Drive drive, Map<String, PanelGeometry> panels,
-                                    Map<String, Integer> binding, Animation animation,
+                                    Map<String, Integer> binding, EfClipReplay animation,
                                     float blend, StateRun baseline) {
-        boolean rebind = blend > 0.0F;
+        boolean rebind = baseline != null;
         YsmPhysicsParts.Model parts = rig.model();
-        YsmBodyColliders body = rig.colliders();
+        YsmBodyColliders body = rig.colliders().forEntity();
         body.update(rig.armature(), bindPoseMatrices(rig));
         YsmMeshSecondaryMotion.State sim = new YsmMeshSecondaryMotion.State(
                 parts, body, (float) YsmPhysicsTuning.DEFAULTS.maxAngle);
         YsmPhysicsOverrides.markOverrides(rig.modelId, rig.bones, parts.segments(),
                 sim.held, sim.limit);
         YsmMeshSecondaryMotion.PoseSource pose = animation != null
-                ? new ClipPose(rig, animation) : new SyntheticGait(rig);
+                ? animation : new YsmEfSkirtClipProbeTest.SyntheticGait(rig);
         Vector3f velocity = new Vector3f(0.0F, 0.0F, -drive.speed());
 
         StateRun out = new StateRun(drive.name());
@@ -494,7 +376,7 @@ class YsmSkirtRebindProbeTest {
             row.bindMin = (float) minVertexToLimb(rig, entry.getValue().vertices);
             row.points = entry.getValue().vertices.size();
         }
-        Map<String, String> partners = rebind ? partnersOf(panels, binding) : null;
+        Map<String, String> partners = rebind ? partnersOf(rig, panels) : null;
         Map<String, Float> bindPartnerGap = rebind ? partnerGaps(panels, partners, null) : null;
         Map<String, List<List<Vector3f>>> shippedPositions = rebind && baseline != null
                 ? baseline.panelPositions : null;
@@ -502,23 +384,22 @@ class YsmSkirtRebindProbeTest {
                 ? baseline.staticPositions : null;
         int frames = 0;
         int drawnFrames = 0;
-        for (int frame = 0; frame < FRAMES; frame++) {
+        int frameCount = animation == null ? FRAMES : animation.frames(FRAMES, DT);
+        int warmup = animation == null || animation.loop ? WARMUP : 0;
+        for (int frame = 0; frame < frameCount; frame++) {
             float time = frame * DT;
-            if (pose instanceof ClipPose) {
-                ((ClipPose) pose).at(time);
+            if (animation != null) {
+                animation.at(time);
             } else {
-                ((SyntheticGait) pose).at(time);
+                ((YsmEfSkirtClipProbeTest.SyntheticGait) pose).at(time);
             }
-            if (frame == 0) {
-                OpenMatrix4f[] poseMatrices = new OpenMatrix4f[JointTable.COUNT];
-                for (int joint = 0; joint < poseMatrices.length; joint++) {
-                    poseMatrices[joint] = pose.poseOf(joint);
-                }
-                body.update(rig.armature(), poseMatrices);
+            OpenMatrix4f[] poseMatrices = new OpenMatrix4f[JointTable.COUNT];
+            for (int joint = 0; joint < poseMatrices.length; joint++) {
+                poseMatrices[joint] = pose.poseOf(joint);
             }
-            YsmMeshSecondaryMotion.simulate(sim, pose, DT, velocity, new float[]{0.0F, 0.0F},
-                    rig.colliders());
-            if (frame < WARMUP) {
+            assertTrue(body.update(rig.armature(), poseMatrices), "unplaced frame geometry");
+            PhysicsReplayAssertions.simulate(sim, pose, DT, velocity, new float[]{0.0F, 0.0F}, body);
+            if (frame < warmup) {
                 continue;
             }
             frames++;
@@ -542,47 +423,13 @@ class YsmSkirtRebindProbeTest {
                     continue;
                 }
                 row.frames++;
-                int joint = piece.joint;
                 OpenMatrix4f deformation = rig.deformationFor(pose, piece.joint);
-                Placement placement = null;
-                if (rebind) {
-                    Integer override = binding.get(piece.name);
-                    if (override != null) {
-                        joint = override;
-                        placement = blendPlacements(rig, pose, piece.joint, override, blend,
-                                deformation, panels.get(piece.name).vertices);
-                    }
-                }
-                Matrix4f delta = rig.drawnDelta(sim, index);
+                OpenMatrix4f legTransform = rig.deformationFor(pose, binding.get(piece.name));
                 List<Vector3f> drawn = new ArrayList<>();
                 List<Vector3f> staticPlacement = new ArrayList<>();
-                for (int at = 0; at < panels.get(piece.name).vertices.size(); at++) {
-                    Vector3f local;
-                    if (placement != null) {
-                        local = placement.points.get(at);
-                    } else {
-                        local = YsmMeshSecondaryMotion.transformPoint(deformation,
-                                new Vector3f(panels.get(piece.name).vertices.get(at)),
-                                new Vector3f());
-                    }
-                    staticPlacement.add(new Vector3f(local));
-                    if (placement != null) {
-                        // The solver's delta turns the piece about the piece's OWN bind pivot,
-                        // because the piece's pivot and rest direction are its bone's. Re-binding
-                        // moves that pivot, and the same rotation about the origin would then
-                        // translate the panel by the pivot's whole travel - 1.0 to 1.4 blocks of
-                        // pure error on this model. So it is conjugated to turn about the pivot the
-                        // placement puts the piece around: the same delta at `joint == piece.joint`,
-                        // and the correct one otherwise.
-                        Vector3f pivot = placement.pivots.get(at);
-                        drawn.add(new Matrix4f()
-                                .translate(pivot.x, pivot.y, pivot.z)
-                                .mul(delta)
-                                .translate(-pivot.x, -pivot.y, -pivot.z)
-                                .transformPosition(new Vector3f(local)));
-                    } else {
-                        drawn.add(delta.transformPosition(new Vector3f(local)));
-                    }
+                for (Vector3f vertex : panels.get(piece.name).vertices) {
+                    staticPlacement.add(place(vertex, null, deformation, legTransform, blend));
+                    drawn.add(place(vertex, sim.deltas[index], deformation, legTransform, blend));
                 }
                 if (!rebind) {
                     out.staticPositions.computeIfAbsent(piece.name, key -> new ArrayList<>())
@@ -655,16 +502,25 @@ class YsmSkirtRebindProbeTest {
                 }
             }
         }
+        assertEquals(frameCount - warmup, frames);
         out.frames = frames;
         for (PanelRun row : out.panels.values()) {
             row.skinDepth = row.bindMin - row.skinMin;
         }
-        // d) the boundary: how far each re-bound panel sits from the nearest panel that keeps its
-        //    Torso binding, posed - the largest such distance over the measured frames.
+        // All 36 pieces have a candidate binding. Compare the actual 24 parent-child
+        // seams, including the zero-blend control where the skinning is unchanged.
         if (rebind) {
             out.partners = partners;
             out.bindPartnerGap = bindPartnerGap;
             out.partnerGap.putAll(partnerGaps(panels, partners, out.drawnPositions));
+            assertEquals(24, out.partnerGap.size(), "two seams on each of twelve strips");
+            assertEquals(PANELS.length, out.moved.size());
+            if (blend == 0) {
+                assertEquals(0.0F, out.worstMove(), 1.0E-6F);
+                assertEquals(0.0F, out.worstStaticMove(), 1.0E-6F);
+            } else {
+                assertTrue(out.worstMove() > 1.0E-5F, "blend did not change a single position");
+            }
         }
         return out;
     }
@@ -743,7 +599,7 @@ class YsmSkirtRebindProbeTest {
             for (Vector3f vertex : leg) {
                 nearestVertex = Math.min(nearestVertex, point.distance(vertex));
             }
-            double cutoff = Math.min(least, nearestVertex + longestEdge);
+            double cutoff = Math.min(least, nearestVertex) + longestEdge;
             double cutoffSquared = cutoff * cutoff;
             for (int[] triangle : triangles) {
                 Vector3f a = leg.get(triangle[0]);
@@ -924,9 +780,8 @@ class YsmSkirtRebindProbeTest {
                     ? Double.NaN : minVertexToLimb(rig, panel.scrambled);
             float disagreement = Double.isFinite(walkedGap) ? (float) Math.abs(trueGap - walkedGap)
                     : Float.NaN;
-            if (Float.isFinite(disagreement)) {
-                worst = Math.max(worst, disagreement);
-            }
+            assertTrue(Float.isFinite(disagreement), entry.getKey());
+            worst = Math.max(worst, disagreement);
             out.append("| `").append(entry.getKey()).append("` | ").append(panel.vertices.size())
                     .append(" | ").append(panel.scrambled.size()).append(" | ")
                     .append(fmt((float) trueGap)).append(" | ")
@@ -935,9 +790,7 @@ class YsmSkirtRebindProbeTest {
         }
         out.append("\n**Largest disagreement between the two readings of the same panel: ")
                 .append(String.format(Locale.ROOT, "%.6f", worst))
-                .append(" blocks** - so the earlier rounds' vertex metric is the same measurement ")
-                .append("this round makes, and the round's correction to itself is that the stride ")
-                .append("costs it nothing on this model.\n\n");
+                .append(" blocks**\n\n");
         walkedReadingError = worst;
         return out.toString();
     }
@@ -972,8 +825,7 @@ class YsmSkirtRebindProbeTest {
      * row is the same model, the same clip and the same frame loop, differing only in the fraction
      * of the candidate leg joint's deformation the re-bound panels receive.
      *
-     * <p>`worst depth` is the largest leg-through-cloth depth any panel reaches - the number the
-     * report is about, and the one that must fall. `closest` is the least distance the drawn cloth
+     * <p>`worst depth` is the largest loss of sampled bind clearance. `closest` is the least distance the drawn cloth
      * ever comes to the drawn leg; `face` is the same against the leg's own triangles. `rose` and
      * `fell` count the panels whose depth moved by more than 0.005 blocks either way, and
      * `moved` is the largest distance any cloth corner was drawn from where the shipped binding
@@ -984,7 +836,8 @@ class YsmSkirtRebindProbeTest {
         out.append("## 2. The blend ladder, state by state\n\n")
                 .append("`blend` is the fraction of the candidate leg joint's own deformation a ")
                 .append("re-bound panel receives: 0 is the shipped Torso binding (the control), 1 is ")
-                .append("a rigid bind to the leg joint. All lengths in blocks.\n\n")
+                .append("a rigid bind to the leg joint. Depth means loss of minimum vertex clearance.\n")
+                .append("Face is an unsigned vertex-to-triangle distance. All lengths in blocks.\n\n")
                 .append("| state | blend | worst depth | deepest panel | closest | face | wire | ")
                 .append("rose | fell | joint frame moved | drawn moved |\n")
                 .append("|---|---|---|---|---|---|---|---|---|---|---|\n");
@@ -1061,7 +914,7 @@ class YsmSkirtRebindProbeTest {
         for (Map.Entry<String, Map<Float, StateRun>> entry : states.entrySet()) {
             out.append("### ").append(entry.getKey()).append("\n\n")
                     .append("| blend | worst depth | deepest panel | rose | fell | closest | ")
-                    .append("moved | gap to a Torso-bound neighbour |\n")
+                    .append("moved | largest parent-child gap increase |\n")
                     .append("|---|---|---|---|---|---|---|---|\n");
             for (Map.Entry<Float, StateRun> row : entry.getValue().entrySet()) {
                 StateRun run = row.getValue();
@@ -1103,11 +956,9 @@ class YsmSkirtRebindProbeTest {
             }
             out.append('\n');
         }
-        out.append("`rose` and `fell` count the panels whose leg-through-cloth depth moved by more ")
-                .append("than 0.005 blocks against the shipped binding; `gap to a Torso-bound ")
-                .append("neighbour` is the largest widening of the distance between a re-bound panel ")
-                .append("and the nearest panel that keeps its Torso binding - the number that decides ")
-                .append("whether the skirt tears where the two bindings meet.\n");
+        out.append("Rose and fell count changes in minimum vertex clearance loss above 0.005 blocks. ")
+                .append("Gap increase compares the closest vertex pair on adjacent panels with their ")
+                .append("bind distance. It is not a test of holes in the rendered cloth.\n");
         return out.toString();
     }
 
@@ -1116,37 +967,17 @@ class YsmSkirtRebindProbeTest {
                 : joint == LEFT_THIGH || joint == LEFT_SHIN ? "left" : "-";
     }
 
-    /** The nearest panel that keeps its Torso binding, per re-bound panel, in the bind pose. */
-    private static Map<String, String> partnersOf(Map<String, PanelGeometry> panels,
-                                                  Map<String, Integer> binding) {
+    private static Map<String, String> partnersOf(YsmLegSkirtCollisionProbeTest.Rig rig,
+                                                  Map<String, PanelGeometry> panels) {
         Map<String, String> out = new LinkedHashMap<>();
-        for (Map.Entry<String, PanelGeometry> entry : panels.entrySet()) {
-            if (!binding.containsKey(entry.getKey())) {
-                continue;
-            }
-            String best = "-";
-            double least = Double.MAX_VALUE;
-            for (Map.Entry<String, PanelGeometry> other : panels.entrySet()) {
-                if (binding.containsKey(other.getKey())) {
-                    continue;
-                }
-                double distance = minVertexDistance(entry.getValue().vertices,
-                        other.getValue().vertices);
-                if (distance < least) {
-                    least = distance;
-                    best = other.getKey();
-                }
-            }
-            out.put(entry.getKey(), best);
+        for (var bone : rig.bones) {
+            if (!panels.containsKey(bone.name) || bone.parent < 0) continue;
+            String parent = rig.bones[bone.parent].name;
+            if (panels.containsKey(parent)) out.put(bone.name, parent);
         }
         return out;
     }
 
-    /**
-     * The largest distance from each re-bound panel to its Torso-bound partner over the measured
-     * frames ({@code drawn} holds each panel's own drawn corners per frame), or the bind-pose
-     * distance when {@code drawn} is null.
-     */
     private static Map<String, Float> partnerGaps(Map<String, PanelGeometry> panels,
                                                   Map<String, String> partners,
                                                   Map<String, List<List<Vector3f>>> drawn) {
@@ -1167,10 +998,11 @@ class YsmSkirtRebindProbeTest {
             } else {
                 List<List<Vector3f>> first = drawn.get(name);
                 List<List<Vector3f>> second = drawn.get(partner);
-                if (first == null || second == null) {
-                    continue;
-                }
-                for (int frame = 0; frame < Math.min(first.size(), second.size()); frame++) {
+                assertNotNull(first, name);
+                assertNotNull(second, partner);
+                assertTrue(!first.isEmpty(), name);
+                assertEquals(first.size(), second.size(), partner);
+                for (int frame = 0; frame < first.size(); frame++) {
                     widest = Math.max(widest, (float) minVertexDistance(first.get(frame),
                             second.get(frame)));
                 }
@@ -1289,250 +1121,6 @@ class YsmSkirtRebindProbeTest {
             }
             return name;
         }
-    }
-
-    // ------------------------------------------------------------------
-    // The pose the clips give (the earlier probe's own recipe)
-    // ------------------------------------------------------------------
-
-    private static final Matrix4f BLENDER_TO_MINECRAFT =
-            new Matrix4f(1.0F, 0.0F, 0.0F, 0.0F,
-                    0.0F, 0.0F, -1.0F, 0.0F,
-                    0.0F, 1.0F, 0.0F, 0.0F,
-                    0.0F, 0.0F, 0.0F, 1.0F);
-
-    private static final class Animation {
-        final String path;
-        final float[] times;
-        final float duration;
-        final Map<Integer, OpenMatrix4f[]> worlds = new LinkedHashMap<>();
-
-        private Animation(String path, float[] times, float duration) {
-            this.path = path;
-            this.times = times;
-            this.duration = duration;
-        }
-
-        static Animation parse(JsonObject doc, YsmLegSkirtCollisionProbeTest.Rig rig, String path) throws IOException {
-            JsonArray nodes = doc.getAsJsonArray("animation");
-            Map<Integer, List<float[]>> keyTimes = new LinkedHashMap<>();
-            Map<Integer, List<Matrix4f>> keyMatrices = new LinkedHashMap<>();
-            float last = 0.0F;
-            for (JsonElement element : nodes) {
-                JsonObject node = element.getAsJsonObject();
-                int joint = JointTable.idOf(node.get("name").getAsString());
-                assertTrue(joint >= 0, "the clip names a joint this mod's table does not have: "
-                        + node.get("name").getAsString());
-                JsonArray timeArray = node.getAsJsonArray("time");
-                JsonArray transformArray = node.getAsJsonArray("transform");
-                List<float[]> times = new ArrayList<>();
-                List<Matrix4f> matrices = new ArrayList<>();
-                for (int i = 0; i < timeArray.size(); i++) {
-                    float time = timeArray.get(i).getAsFloat();
-                    if (time < 0.0F) {
-                        continue;
-                    }
-                    last = Math.max(last, time);
-                    Matrix4f raw = new Matrix4f(matrixOf(transformArray.get(i).getAsJsonArray()))
-                            .transpose();
-                    if (joint == JointTable.ROOT) {
-                        raw = BLENDER_TO_MINECRAFT.mul(raw, new Matrix4f());
-                    }
-                    times.add(new float[]{time});
-                    matrices.add(raw);
-                }
-                keyTimes.put(joint, times);
-                keyMatrices.put(joint, matrices);
-            }
-            int sampleCount = Math.max(2, Math.round(last / DT) + 1);
-            float[] sampleTimes = new float[sampleCount];
-            for (int i = 0; i < sampleCount; i++) {
-                sampleTimes[i] = i * DT;
-            }
-            Animation animation = new Animation(path, sampleTimes, last);
-            Map<Integer, OpenMatrix4f[]> locals = new LinkedHashMap<>();
-            for (Map.Entry<Integer, List<float[]>> entry : keyTimes.entrySet()) {
-                int joint = entry.getKey();
-                Joint skeleton = rig.jointById(joint);
-                if (skeleton == null) {
-                    continue;
-                }
-                OpenMatrix4f inverseLocal = OpenMatrix4f.invert(skeleton.getLocalTransform(), null);
-                List<float[]> times = entry.getValue();
-                List<Matrix4f> matrices = keyMatrices.get(joint);
-                OpenMatrix4f[] sheet = new OpenMatrix4f[sampleCount];
-                for (int i = 0; i < sampleCount; i++) {
-                    float time = sampleTimes[i];
-                    int begin = 0;
-                    int end = Math.max(0, times.size() - 1);
-                    while (end - begin > 1) {
-                        int mid = begin + (end - begin) / 2;
-                        if (times.get(mid)[0] <= time && times.get(mid + 1)[0] > time) {
-                            begin = mid;
-                            end = mid + 1;
-                            break;
-                        }
-                        if (times.get(mid)[0] > time) {
-                            end = mid;
-                        } else if (times.get(mid + 1)[0] <= time) {
-                            begin = mid;
-                        }
-                    }
-                    Matrix4f keyframe = matrices.get(begin);
-                    OpenMatrix4f local = joint == JointTable.ROOT
-                            ? toOpen(keyframe)
-                            : OpenMatrix4f.mul(inverseLocal, toOpen(keyframe), null);
-                    sheet[i] = local;
-                }
-                locals.put(joint, sheet);
-            }
-            OpenMatrix4f[] rootWorld = new OpenMatrix4f[sampleCount];
-            Arrays.setAll(rootWorld, i -> new OpenMatrix4f());
-            compose(rig.armatureRoot(), rootWorld, locals, animation.worlds, sampleCount);
-            return animation;
-        }
-
-        private static void compose(Joint joint, OpenMatrix4f[] parentWorlds,
-                                    Map<Integer, OpenMatrix4f[]> locals,
-                                    Map<Integer, OpenMatrix4f[]> worlds, int samples) {
-            OpenMatrix4f[] sheet = locals.get(joint.getId());
-            OpenMatrix4f[] out = new OpenMatrix4f[samples];
-            for (int i = 0; i < samples; i++) {
-                OpenMatrix4f local = sheet == null ? joint.getLocalTransform() : sheet[i];
-                OpenMatrix4f combined = OpenMatrix4f.mul(joint.getLocalTransform(), local, null);
-                out[i] = OpenMatrix4f.mul(parentWorlds[i], combined, null);
-            }
-            worlds.put(joint.getId(), out);
-            for (Joint child : joint.getSubJoints()) {
-                compose(child, out, locals, worlds, samples);
-            }
-        }
-    }
-
-    private static final class ClipPose implements YsmMeshSecondaryMotion.PoseSource {
-        private final YsmLegSkirtCollisionProbeTest.Rig rig;
-        private final Animation animation;
-        private int sample = -1;
-
-        ClipPose(YsmLegSkirtCollisionProbeTest.Rig rig, Animation animation) {
-            this.rig = rig;
-            this.animation = animation;
-        }
-
-        void at(float seconds) {
-            float time = animation.duration > 0.0F ? seconds % animation.duration : seconds;
-            if (time < 0.0F) {
-                time = 0.0F;
-            }
-            sample = Math.min(animation.times.length - 1, Math.round(time / DT));
-        }
-
-        @Override
-        public OpenMatrix4f toOriginOf(int joint) {
-            return rig.toOriginOf(joint);
-        }
-
-        @Override
-        public OpenMatrix4f poseOf(int joint) {
-            OpenMatrix4f[] sheet = animation.worlds.get(joint);
-            return sheet == null || sample < 0 ? null : sheet[sample];
-        }
-    }
-
-    private static final class SyntheticGait implements YsmMeshSecondaryMotion.PoseSource {
-        private static final OpenMatrix4f IDENTITY = new OpenMatrix4f();
-        private final YsmLegSkirtCollisionProbeTest.Rig rig;
-        private final OpenMatrix4f[] poses = new OpenMatrix4f[JointTable.COUNT];
-
-        SyntheticGait(YsmLegSkirtCollisionProbeTest.Rig rig) {
-            this.rig = rig;
-            for (int i = 0; i < poses.length; i++) {
-                poses[i] = new OpenMatrix4f();
-            }
-            at(0.0F);
-        }
-
-        void at(float seconds) {
-            float phase = (float) (2.0D * Math.PI * SYNTH_HERTZ * seconds);
-            float bob = SYNTH_BOB * (float) Math.sin(2.0F * phase);
-            OpenMatrix4f torso = about(rig.jointOrigin(JointTable.TORSO), SYNTH_LEAN, bob);
-            poses[JointTable.TORSO] = torso;
-            poses[JointTable.CHEST] = OpenMatrix4f.mul(torso,
-                    about(rig.jointOrigin(JointTable.CHEST),
-                            SYNTH_LEAN * 0.55F + 2.5F * (float) Math.sin(2.0F * phase), bob * 0.5F),
-                    new OpenMatrix4f());
-            poses[JointTable.HEAD] = OpenMatrix4f.mul(poses[JointTable.CHEST],
-                    about(rig.jointOrigin(JointTable.HEAD),
-                            -SYNTH_LEAN * 0.45F + 3.5F * (float) Math.sin(2.0F * phase + 1.0F), 0.0F),
-                    new OpenMatrix4f());
-            OpenMatrix4f thighRight = OpenMatrix4f.mul(torso,
-                    about(rig.jointOrigin(JointTable.THIGH_R),
-                            SYNTH_STRIDE * (float) Math.sin(phase), 0.0F), new OpenMatrix4f());
-            OpenMatrix4f thighLeft = OpenMatrix4f.mul(torso,
-                    about(rig.jointOrigin(JointTable.THIGH_L),
-                            SYNTH_STRIDE * (float) Math.sin(phase + Math.PI), 0.0F),
-                    new OpenMatrix4f());
-            poses[JointTable.THIGH_R] = thighRight;
-            poses[JointTable.THIGH_L] = thighLeft;
-            poses[JointTable.LEG_R] = OpenMatrix4f.mul(thighRight,
-                    about(rig.jointOrigin(JointTable.LEG_R),
-                            SYNTH_KNEE * (float) Math.sin(phase + 2.0F), 0.0F), new OpenMatrix4f());
-            poses[JointTable.LEG_L] = OpenMatrix4f.mul(thighLeft,
-                    about(rig.jointOrigin(JointTable.LEG_L),
-                            SYNTH_KNEE * (float) Math.sin(phase + Math.PI + 2.0F), 0.0F),
-                    new OpenMatrix4f());
-        }
-
-        @Override
-        public OpenMatrix4f toOriginOf(int joint) {
-            return rig.toOriginOf(joint);
-        }
-
-        @Override
-        public OpenMatrix4f poseOf(int joint) {
-            return joint >= 0 && joint < poses.length ? poses[joint] : IDENTITY;
-        }
-    }
-
-    private static OpenMatrix4f about(Vector3f origin, float degrees, float bob) {
-        Matrix4f matrix = new Matrix4f()
-                .translate(origin.x, origin.y + bob, origin.z)
-                .rotateX((float) Math.toRadians(degrees))
-                .translate(-origin.x, -origin.y, -origin.z);
-        return toOpen(matrix);
-    }
-
-    private static OpenMatrix4f toOpen(Matrix4f matrix) {
-        OpenMatrix4f out = new OpenMatrix4f();
-        out.m00 = matrix.m00();
-        out.m01 = matrix.m01();
-        out.m02 = matrix.m02();
-        out.m03 = matrix.m03();
-        out.m10 = matrix.m10();
-        out.m11 = matrix.m11();
-        out.m12 = matrix.m12();
-        out.m13 = matrix.m13();
-        out.m20 = matrix.m20();
-        out.m21 = matrix.m21();
-        out.m22 = matrix.m22();
-        out.m23 = matrix.m23();
-        out.m30 = matrix.m30();
-        out.m31 = matrix.m31();
-        out.m32 = matrix.m32();
-        out.m33 = matrix.m33();
-        return out;
-    }
-
-    private static Matrix4f matrixOf(JsonArray values) {
-        return new Matrix4f(
-                values.get(0).getAsFloat(), values.get(4).getAsFloat(),
-                values.get(8).getAsFloat(), values.get(12).getAsFloat(),
-                values.get(1).getAsFloat(), values.get(5).getAsFloat(),
-                values.get(9).getAsFloat(), values.get(13).getAsFloat(),
-                values.get(2).getAsFloat(), values.get(6).getAsFloat(),
-                values.get(10).getAsFloat(), values.get(14).getAsFloat(),
-                values.get(3).getAsFloat(), values.get(7).getAsFloat(),
-                values.get(11).getAsFloat(), values.get(15).getAsFloat());
     }
 
     // ------------------------------------------------------------------

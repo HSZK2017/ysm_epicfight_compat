@@ -18,7 +18,6 @@ import yesman.epicfight.api.animation.Joint;
 import yesman.epicfight.api.utils.math.OpenMatrix4f;
 
 import java.io.IOException;
-import java.io.InputStream;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -252,8 +251,8 @@ class YsmLegSkirtCollisionProbeTest {
         // ---- the assertions ---------------------------------------------------------------------
         assertNotNull(leastPanel, "the mesh clearance must be measured for at least one panel");
         assertTrue(leastClearance > 0.0F,
-                "the drawn skirt's own mesh must not overlap the drawn leg's own mesh anywhere in "
-                        + "any measured gait, or the report's defect is present in this measurement; "
+                "the sampled skirt and leg vertices must not coincide in "
+                        + "any measured gait. Face intersections are outside this check. "
                         + "the closest approach is " + fmt(leastClearance) + " blocks on "
                         + leastPanel);
         report.append("\n**Closest the drawn skirt comes to the drawn leg over the sprint: ")
@@ -1865,14 +1864,13 @@ class YsmLegSkirtCollisionProbeTest {
         }
 
         /**
-         * The least distance from a panel's drawn vertices to the leg's drawn vertices: negative when
-         * the two bodies overlap, which is what "the skirt clips through the leg" is.
+         * The least distance from a panel's drawn vertices to the leg's drawn vertices: always non-negative.
          *
          * <p>Both clouds are placed through the same chain - the piece's composed delta in BIND space,
          * then the joint's own deformation - so this is a statement about the two meshes as they are
          * drawn, not about a collider standing in for one of them. The panel's vertices are
          * strided to the mesh's own resolution and the leg's to its own: the panels are surfaces a
-         * few centimetres across and the answer wanted is a clearance in tenths of a block.
+         * few centimetres across. This is a sampled unsigned distance.
          */
         float clearanceTo(Segment segment, OpenMatrix4f deformation, Matrix4f delta,
                           List<Vector3f> placedLeg) {
@@ -1903,11 +1901,30 @@ class YsmLegSkirtCollisionProbeTest {
          * {@code YsmBodyColliders#update}.
          */
         private void buildArmatureFrom(YsmBindArmature.BindPivots pivots, String stem) {
+            buildArmatureFrom(pivots, stem, false);
+        }
+
+        // Only the historical wrong-order control uses the pre-correction Blender-space root.
+        void restoreHistoricalRoot() {
+            buildArmatureFrom(bindPivots, modelId, true);
+        }
+
+        private YsmBindArmature.BindPivots bindPivots;
+
+        private void buildArmatureFrom(YsmBindArmature.BindPivots pivots, String stem, boolean historical) {
+            bindPivots = pivots;
             Joint reference;
             try {
-                reference = referenceBiped();
+                reference = EfClipReplay.biped().rootJoint;
             } catch (IOException e) {
                 throw new IllegalStateException("the bundled Epic Fight biped.json is unreadable", e);
+            }
+            if (historical) {
+                OpenMatrix4f raw = new OpenMatrix4f(reference.getLocalTransform());
+                raw.mulFront(yesman.epicfight.api.asset.JsonAssetLoader.MINECRAFT_TO_BLENDER_COORD);
+                Joint old = new Joint(reference.getName(), reference.getId(), raw);
+                for (Joint child : reference.getSubJoints()) old.addSubJoints(child);
+                reference = old;
             }
             Joint rig = copyHierarchy(reference, new OpenMatrix4f(), pivots.byJoint(), true);
             rig.initOriginTransform(new OpenMatrix4f());
@@ -1983,10 +2000,8 @@ class YsmLegSkirtCollisionProbeTest {
          * which are what a leg passing between two skirt vertices is invisible to - is read here
          * instead, straight from the part arrays the loader reads.
          *
-         * <p>The part array is the pre-triangulated corner list Epic Fight stores
-         * ({@code stride 3}, each corner repeated three times), so entry {@code 3k} of the array is
-         * the vertex ordinal of the k-th corner, and every four consecutive corners are one quad,
-         * fanned {@code (0,1,2)} and {@code (2,3,0)} - the same fan {@code EFMeshJsonWriter} wrote.
+         * Each triangle already has three corners, each stored as (position, UV, normal).
+         * Re-fanning groups of four would join corners of unrelated faces.
          */
         static Geometry meshGeometry(JsonObject mesh, String partName) {
             JsonObject vertices = mesh.getAsJsonObject("vertices");
@@ -2004,14 +2019,10 @@ class YsmLegSkirtCollisionProbeTest {
             for (int k = 0; k * 3 < array.size(); k++) {
                 corners.add(vertex(positions, array.get(k * 3).getAsInt()));
             }
+            assertEquals(0, array.size() % 9, "incomplete triangle in " + partName);
             List<int[]> triangles = new ArrayList<>();
-            for (int quad = 0; quad * 4 + 3 < corners.size(); quad += 4) {
-                int a = quad;
-                int b = quad + 1;
-                int c = quad + 2;
-                int d = quad + 3;
-                triangles.add(new int[]{a, b, c});
-                triangles.add(new int[]{c, d, a});
+            for (int start = 0; start < corners.size(); start += 3) {
+                triangles.add(new int[]{start, start + 1, start + 2});
             }
             return new Geometry(partName, corners, triangles);
         }
@@ -2218,31 +2229,6 @@ class YsmLegSkirtCollisionProbeTest {
     // The armature helpers, mirroring YsmBindArmature's own
     // ------------------------------------------------------------------
 
-    private static Joint referenceBiped() throws IOException {
-        String text;
-        try (InputStream stream = YsmLegSkirtCollisionProbeTest.class
-                .getResourceAsStream("/epicfight/biped.json")) {
-            assertTrue(stream != null, "the bundled Epic Fight biped.json is not on the test classpath");
-            text = new String(stream.readAllBytes(), StandardCharsets.UTF_8);
-        }
-        JsonObject armature = JsonParser.parseString(text).getAsJsonObject().getAsJsonObject("armature");
-        JsonArray joints = armature.getAsJsonArray("joints");
-        Map<String, Integer> idOf = new HashMap<>();
-        for (int i = 0; i < joints.size(); i++) {
-            idOf.put(joints.get(i).getAsString(), i);
-        }
-        return buildReference(armature.getAsJsonArray("hierarchy").get(0).getAsJsonObject(), idOf);
-    }
-
-    private static Joint buildReference(JsonObject node, Map<String, Integer> idOf) {
-        Joint joint = new Joint(node.get("name").getAsString(), idOf.get(node.get("name").getAsString()),
-                matrixOf(node.getAsJsonArray("transform")));
-        for (JsonElement child : node.getAsJsonArray("children")) {
-            joint.addSubJoints(buildReference(child.getAsJsonObject(), idOf));
-        }
-        return joint;
-    }
-
     private static Joint copyHierarchy(Joint reference, OpenMatrix4f parentWorld,
                                        Map<Integer, Vector3f> pivots, boolean root) {
         OpenMatrix4f local = new OpenMatrix4f(reference.getLocalTransform());
@@ -2253,10 +2239,11 @@ class YsmLegSkirtCollisionProbeTest {
                 local.m31 = pivot.y;
                 local.m32 = pivot.z;
             } else {
-                Vector3f offset = inversePoint(parentWorld, pivot);
-                local.m30 = offset.x;
-                local.m31 = offset.y;
-                local.m32 = offset.z;
+                OpenMatrix4f offset = OpenMatrix4f.mul(OpenMatrix4f.invert(parentWorld, null),
+                        new OpenMatrix4f().translate(pivot.x, pivot.y, pivot.z), null);
+                local.m30 = offset.m30;
+                local.m31 = offset.m31;
+                local.m32 = offset.m32;
             }
         }
         Joint joint = new Joint(reference.getName(), reference.getId(), local);
@@ -2265,16 +2252,6 @@ class YsmLegSkirtCollisionProbeTest {
             joint.addSubJoints(copyHierarchy(child, world, pivots, false));
         }
         return joint;
-    }
-
-    private static Vector3f inversePoint(OpenMatrix4f world, Vector3f point) {
-        float x = point.x - world.m30;
-        float y = point.y - world.m31;
-        float z = point.z - world.m32;
-        return new Vector3f(
-                world.m00 * x + world.m01 * y + world.m02 * z,
-                world.m10 * x + world.m11 * y + world.m12 * z,
-                world.m20 * x + world.m21 * y + world.m22 * z);
     }
 
     private static OpenMatrix4f toOpen(Matrix4f matrix) {
@@ -2295,27 +2272,6 @@ class YsmLegSkirtCollisionProbeTest {
         out.m31 = matrix.m31();
         out.m32 = matrix.m32();
         out.m33 = matrix.m33();
-        return out;
-    }
-
-    private static OpenMatrix4f matrixOf(JsonArray values) {
-        OpenMatrix4f out = new OpenMatrix4f();
-        out.m00 = values.get(0).getAsFloat();
-        out.m10 = values.get(1).getAsFloat();
-        out.m20 = values.get(2).getAsFloat();
-        out.m30 = values.get(3).getAsFloat();
-        out.m01 = values.get(4).getAsFloat();
-        out.m11 = values.get(5).getAsFloat();
-        out.m21 = values.get(6).getAsFloat();
-        out.m31 = values.get(7).getAsFloat();
-        out.m02 = values.get(8).getAsFloat();
-        out.m12 = values.get(9).getAsFloat();
-        out.m22 = values.get(10).getAsFloat();
-        out.m32 = values.get(11).getAsFloat();
-        out.m03 = values.get(12).getAsFloat();
-        out.m13 = values.get(13).getAsFloat();
-        out.m23 = values.get(14).getAsFloat();
-        out.m33 = values.get(15).getAsFloat();
         return out;
     }
 

@@ -1,8 +1,5 @@
 package com.ysmef.compat.model.runtime;
 
-import com.google.gson.JsonArray;
-import com.google.gson.JsonElement;
-import com.google.gson.JsonObject;
 import com.google.gson.JsonParser;
 import com.ysmef.compat.model.JointTable;
 import com.ysmef.compat.ysm.YsmModelPackage;
@@ -53,28 +50,9 @@ import static org.junit.jupiter.api.Assumptions.assumeTrue;
  *
  * <h2>The pose, built the way Epic Fight builds it</h2>
  *
- * <p>Every number here comes from the clip files in {@code src/test/resources/epicfight/}, which
- * are byte-identical copies of the deployed Epic Fight jar's own entries (SHA-256 pinned below), and
- * from the recipe read out of Epic Fight's source rather than remembered:
- *
- * <ul>
- *   <li>{@code JsonAssetLoader#getTransformSheet}: the JSON array is a <b>transposed</b> matrix; the
- *       Root joint gets {@code BLENDER_TO_MINECRAFT_COORD} on the front and <b>no</b> local
- *       inversion, every other joint gets {@code invert(joint local)} on the front, and the result
- *       is decomposed and its quaternion normalized. So for every joint except Root,
- *       {@code animLocal = invert(local) * keyframe}.</li>
- *   <li>{@code JointTransform#getAnimationBoundMatrix} with {@code AnimationTransformEntry}: the
- *       world matrix is {@code parentWorld * local * animLocal}.</li>
- *   <li>Between keyframes, {@code TransformSheet#getInterpolationInfo}: the bracketing pair with a
- *       clamped progression, translation lerped and rotation lerped; past the last keyframe the
- *       value is held.</li>
- * </ul>
- *
- * <p>The joint locals are the ones this mod's own armature is built from - Epic Fight's reference
- * biped's rotations with the model's own pivots - because that is the armature the running game
- * poses, and because the product {@code local * invert(local)} is the identity, the pose that comes
- * out is the clip's authored transform wherever the pivots agree and the model's pivots where they
- * differ. That is exactly what the mod evaluates on screen.
+ * <p>Load each hash-pinned clip against Epic Fight's reference armature and apply
+ * the sampled Pose to the model's own bind armature. The replay isolates the animation
+ * and does not reproduce live animator layers, transitions or playback rate changes.
  *
  * <h2>The two numbers per panel</h2>
  *
@@ -137,7 +115,7 @@ class YsmEfSkirtClipProbeTest {
     private static final State EF_RUN =
             new State("EF run/sprint", "/epicfight/anim_run.json", true, 5.612F, 0.0F, true);
     private static final State EF_FALL =
-            new State("EF fall", "/epicfight/anim_fall.json", false, 0.0F, 0.0F, true);
+            new State("EF fall", "/epicfight/anim_fall.json", true, 0.0F, 0.0F, true);
     private static final State EF_JUMP =
             new State("EF jump", "/epicfight/anim_jump.json", false, 4.317F, 0.0F, true);
     /** The previous round's synthetic walk, for the side-by-side the brief asks for. */
@@ -180,7 +158,7 @@ class YsmEfSkirtClipProbeTest {
         assertNotNull(rig, "the model's converted artefacts must be readable");
 
         YsmDynamicBoneSolver.enableProbeForTests();
-        Map<String, Animation> clips = new LinkedHashMap<>();
+        Map<String, EfClipReplay> clips = new LinkedHashMap<>();
         for (State state : STATES) {
             if (state.clip() == null) {
                 continue;
@@ -191,9 +169,9 @@ class YsmEfSkirtClipProbeTest {
                     "the bundled clip " + state.clip() + " is not the deployed Epic Fight jar's "
                             + "own revision: hash " + actual);
             System.out.println("YSKIRT-CLIP " + state.clip() + " " + actual);
-            clips.put(state.name(), Animation.parse(
+            clips.put(state.name(), new EfClipReplay(
                     JsonParser.parseString(new String(bytes, StandardCharsets.UTF_8)).getAsJsonObject(),
-                    rig, state.clip()));
+                    rig.armature(), state.clip(), state.loop()));
         }
 
         StringBuilder report = new StringBuilder();
@@ -203,19 +181,17 @@ class YsmEfSkirtClipProbeTest {
                 .append("(`YsmMeshSecondaryMotion.simulate`, the model's own colliders placed every ")
                 .append("frame by `YsmBodyColliders.update`), ").append(FRAMES).append(" frames of ")
                 .append(fmt(DT)).append(" s, the first ").append(WARMUP)
-                .append(" skipped. The pose is Epic Fight's own: the clips bundled in ")
+                .append(" skipped for loops. Jump is measured once including its endpoints with no warmup. The pose is Epic Fight's own: the clips bundled in ")
                 .append("`src/test/resources/epicfight/` are byte-identical to the deployed ")
                 .append("`epic-fight-20.14.17` jar's entries (hash-guarded in the probe), and the ")
-                .append("pose is built by the loader's own recipe - `animLocal = invert(joint ")
-                .append("local) * keyframe` with the Root's own coordinate correction, composed ")
-                .append("`parentWorld * local * animLocal`, interpolated between the bracketing ")
-                .append("keyframes and held past the last one.\n\n");
+                .append("clip is decoded on the EF biped, baked, interpolated at frame time and ")
+                .append("applied to the model's own pivots via Armature.setPose.\n\n");
 
         report.append(clipReport(clips));
 
         Map<String, Run> runs = new LinkedHashMap<>();
         for (State state : STATES) {
-            Animation animation = state.clip() == null ? null : clips.get(state.name());
+            EfClipReplay animation = state.clip() == null ? null : clips.get(state.name());
             Run run = measure(rig, state, animation);
             runs.put(state.name(), run);
             report.append(runSection(state, run));
@@ -235,6 +211,20 @@ class YsmEfSkirtClipProbeTest {
         report.append(experimentSection(EF_FALL, rig, sortedByKey(sized),
                 runs.get(EF_FALL.name())));
         report.append(panelBindings(rig));
+
+        // Keep the original >= 0.08 calibration on its original input. The corrected
+        // sampler changes the pose, so compare wrong and correct vertex positions separately.
+        var historicalRig = YsmLegSkirtCollisionProbeTest.loadRig(pack, MAID);
+        historicalRig.restoreHistoricalRoot();
+        report.append("\n## Historical stimulus (excluded from current measurements)\n\n");
+        for (State state : List.of(EF_RUN, EF_FALL)) {
+            var old = new HistoricalPose(historicalRig, state.clip(), clips.get(state.name()).duration());
+            Run control = measure(historicalRig, state, null, null, "historical " + state.name(), old);
+            report.append(state.name()).append(" reversed-order clearance loss ")
+                    .append(fmt(control.reversedDepth)).append("\n\n");
+            assertTrue(control.reversedDepth >= 0.08F,
+                    "historical reversed-order stimulus missing: " + control.reversedDepth);
+        }
 
         Path out = Paths.get("build", "reports", "ysm-ef-skirt-round.md");
         Files.createDirectories(out.getParent());
@@ -272,14 +262,13 @@ class YsmEfSkirtClipProbeTest {
                 "the EF run must swing the thigh further than the EF walk: run "
                         + run.thighSwingDeg + " deg, walk " + walk.thighSwingDeg + " deg");
 
-        // The historical >= 0.08 readings came from applying the delta AFTER the joint.
-        // Require that stimulus on the old order and compare the corrected order directly to
-        // the production CPU vertex writer, including each measured frame of the fall.
+        // Compare the two transform orders on the same EF-sampled positions. The CPU
+        // renderer verifies the correct order inside the loop, independently of clearance.
         for (Run clip : List.of(run, fall)) {
             assertTrue(clip.verticesChecked > 0 && clip.maxOrderError > 1.0E-4F,
                     "vertex control must distinguish the two orders");
-            assertTrue(clip.reversedDepth >= 0.08F, "historical reversed-order stimulus missing: "
-                    + clip.reversedDepth);
+            assertTrue(Float.isFinite(clip.reversedDepth) && clip.reversedDepth > 0,
+                    "the reversed placement must lose clearance in this clip");
             assertTrue(Float.isFinite(clip.worstSkinDepth) && clip.worstTurn > 0.0F,
                     "clip must measure finite clearance and actually trigger collision response");
         }
@@ -308,6 +297,8 @@ class YsmEfSkirtClipProbeTest {
         // volumes left at their bind centres - that round's own path - the contact is much smaller,
         // because the cloth has to swing into a stationary volume rather than into one the limb
         // carries with it.
+        assertEquals(SYNTH_LEAN + SYNTH_STRIDE, runs.get(SYNTHETIC_WALK.name()).thighSwingDeg,
+                0.05F, "synthetic pose must not apply toOrigin twice");
         Run bindSpace = runs.get(SYNTHETIC_BIND.name());
         assertNotNull(bindSpace, "the bind-space control must have been measured");
         assertTrue(bindSpace.worstWire < run.worstWire,
@@ -473,7 +464,7 @@ class YsmEfSkirtClipProbeTest {
     }
 
     private static Run measure(YsmLegSkirtCollisionProbeTest.Rig rig, State state,
-                               Animation animation) throws ReflectiveOperationException {
+                               EfClipReplay animation) throws ReflectiveOperationException {
         return measure(rig, state, animation, null, state.name());
     }
 
@@ -482,8 +473,14 @@ class YsmEfSkirtClipProbeTest {
      * @param label             the name this run was measured under
      */
     private static Run measure(YsmLegSkirtCollisionProbeTest.Rig rig, State state,
-                               Animation animation, YsmBodyColliders collidersOverride,
+                               EfClipReplay animation, YsmBodyColliders collidersOverride,
                                String label) throws ReflectiveOperationException {
+        return measure(rig, state, animation, collidersOverride, label, null);
+    }
+
+    private static Run measure(YsmLegSkirtCollisionProbeTest.Rig rig, State state, EfClipReplay animation,
+                               YsmBodyColliders collidersOverride, String label, HistoricalPose historical)
+            throws ReflectiveOperationException {
         var renderer = new CpuVertexCheck();
         YsmPhysicsParts.Model parts = rig.model();
         YsmBodyColliders body = collidersOverride == null ? rig.colliders().forEntity() : collidersOverride;
@@ -498,7 +495,7 @@ class YsmEfSkirtClipProbeTest {
         SyntheticGait gait = state.clip() == null ? new SyntheticGait(rig) : null;
         Vector3f velocity = new Vector3f(0.0F, 0.0F, -state.speed());
         YsmMeshSecondaryMotion.PoseSource pose =
-                animation != null ? new ClipPose(rig, animation) : gait;
+                historical != null ? historical : animation != null ? animation : gait;
 
         Run out = new Run();
         out.colliders = bindBody;
@@ -532,10 +529,14 @@ class YsmEfSkirtClipProbeTest {
         }
         boolean placePerFrame = state.placeCollidersPerFrame();
         int frames = 0;
-        for (int frame = 0; frame < FRAMES; frame++) {
+        int frameCount = animation == null ? FRAMES : animation.frames(FRAMES, DT);
+        int warmup = animation == null || animation.loop ? WARMUP : 0;
+        for (int frame = 0; frame < frameCount; frame++) {
             float time = frame * DT;
-            if (animation != null) {
-                ((ClipPose) pose).at(time + state.phaseOffset());
+            if (historical != null) {
+                historical.at(time);
+            } else if (animation != null) {
+                animation.at(time + state.phaseOffset());
             } else {
                 gait.at(time);
             }
@@ -550,10 +551,14 @@ class YsmEfSkirtClipProbeTest {
             usedColliders.visited.clear();
             PhysicsReplayAssertions.simulate(sim, pose, DT, velocity, new float[]{0.0F, 0.0F},
                     usedColliders);
-            if (frame < WARMUP) {
+            // update() seeds the pendulum on its first call and returns before collision.
+            // Check both phases, including all loop warmup frames.
+            assertEquals(frame == 0 ? 0 : body.count(), usedColliders.visited.cardinality(),
+                    "volume visits in " + label + " at frame " + frame);
+            if (frame < warmup) {
                 continue;
             }
-            assertEquals(body.count(), usedColliders.visited.cardinality(), "unvisited volumes in " + label);
+
             frames++;
             for (int i = 0; i < segments; i++) {
                 YsmLegSkirtCollisionProbeTest.Segment piece = rig.segments.get(i);
@@ -713,6 +718,7 @@ class YsmEfSkirtClipProbeTest {
             panel.skinDepth = bind - panel.skinMin;
             out.worstSkinDepth = Math.max(out.worstSkinDepth, panel.skinDepth);
         }
+        assertEquals(frameCount - warmup, frames);
         out.frames = frames;
         assertTrue(usedColliders.countCalls > 0,
                 "the solver must actually use the collider set supplied to this experiment: " + label);
@@ -720,187 +726,57 @@ class YsmEfSkirtClipProbeTest {
     }
 
     // ------------------------------------------------------------------
-    // The pose the clips give
+    // Reproduce only the old stimulus. The old loader rounded time to a 60 Hz grid,
+    // picked the previous key and cancelled the model-local transform for non-root
+    // tracks. These two pinned clips have all twenty tracks.
+    private static final class HistoricalPose implements YsmMeshSecondaryMotion.PoseSource {
+        private final YsmLegSkirtCollisionProbeTest.Rig rig;
+        private final float duration;
+        private final OpenMatrix4f[][] samples;
+        private int index;
+
+        HistoricalPose(YsmLegSkirtCollisionProbeTest.Rig rig, String path, float duration) throws IOException {
+            this.rig = rig;
+            this.duration = duration;
+            samples = new OpenMatrix4f[Math.round(duration / DT) + 1][JointTable.COUNT];
+            var nodes = JsonParser.parseString(new String(resourceBytes(path), StandardCharsets.UTF_8))
+                    .getAsJsonObject().getAsJsonArray("animation");
+            for (var element : nodes) {
+                var node = element.getAsJsonObject();
+                int id = JointTable.idOf(node.get("name").getAsString());
+                var times = node.getAsJsonArray("time");
+                var keys = node.getAsJsonArray("transform");
+                int key = 0;
+                for (int f = 0; f < samples.length; f++) {
+                    while (key + 2 < times.size() && times.get(key + 1).getAsFloat() <= f * DT) key++;
+                    float[] values = new float[16];
+                    for (int k = 0; k < 16; k++) values[k] = keys.get(key).getAsJsonArray().get(k).getAsFloat();
+                    var local = OpenMatrix4f.load(null, values);
+                    local.transpose();
+                    if (id == JointTable.ROOT) {
+                        local.mulFront(yesman.epicfight.api.asset.JsonAssetLoader.BLENDER_TO_MINECRAFT_COORD);
+                        local.mulFront(rig.armatureRoot().getLocalTransform());
+                    }
+                    samples[f][id] = local;
+                }
+            }
+            for (var frame : samples) {
+                for (int id = 1; id < frame.length; id++) {
+                    assertNotNull(frame[id]);
+                    frame[id] = OpenMatrix4f.mul(frame[JointTable.PARENTS[id]], frame[id], null);
+                }
+            }
+        }
+
+        void at(float time) { index = Math.min(samples.length - 1, Math.round((time % duration) / DT)); }
+        public OpenMatrix4f poseOf(int joint) { return samples[index][joint]; }
+        public OpenMatrix4f toOriginOf(int joint) { return rig.toOriginOf(joint); }
+    }
+
+    // Synthetic control
     // ------------------------------------------------------------------
 
-    /**
-     * Epic Fight's own {@code BLENDER_TO_MINECRAFT_COORD}, applied to the Root keyframe by
-     * {@code JsonAssetLoader#getTransformSheet}'s {@code rootCorrection}. The same rotation the
-     * bundled {@code biped.json}'s Root carries in its own local transform, which is why the two
-     * cancel in the loader's product.
-     */
-    private static final Matrix4f BLENDER_TO_MINECRAFT =
-            new Matrix4f(1.0F, 0.0F, 0.0F, 0.0F,
-                    0.0F, 0.0F, -1.0F, 0.0F,
-                    0.0F, 1.0F, 0.0F, 0.0F,
-                    0.0F, 0.0F, 0.0F, 1.0F);
-
-    /** A clip: per joint, the world matrices at the sampled frames, in the model's own frame. */
-    private static final class Animation {
-        final String path;
-        final float[] times;
-        final float duration;
-        final Map<Integer, OpenMatrix4f[]> worlds = new LinkedHashMap<>();
-        final Map<Integer, OpenMatrix4f[]> locals = new LinkedHashMap<>();
-        final Map<Integer, Matrix4f> keyframes = new LinkedHashMap<>();
-
-        private Animation(String path, float[] times, float duration) {
-            this.path = path;
-            this.times = times;
-            this.duration = duration;
-        }
-
-        static Animation parse(JsonObject doc, YsmLegSkirtCollisionProbeTest.Rig rig, String path)
-                throws IOException {
-            JsonArray nodes = doc.getAsJsonArray("animation");
-            // Every joint's keyframes, converted to the local transform the pose composes.
-            Map<Integer, List<float[]>> keyTimes = new LinkedHashMap<>();
-            Map<Integer, List<Matrix4f>> keyMatrices = new LinkedHashMap<>();
-            float last = 0.0F;
-            for (JsonElement element : nodes) {
-                JsonObject node = element.getAsJsonObject();
-                int joint = JointTable.idOf(node.get("name").getAsString());
-                assertTrue(joint >= 0, "the clip names a joint this mod's table does not have: "
-                        + node.get("name").getAsString());
-                JsonArray timeArray = node.getAsJsonArray("time");
-                JsonArray transformArray = node.getAsJsonArray("transform");
-                List<float[]> times = new ArrayList<>();
-                List<Matrix4f> matrices = new ArrayList<>();
-                for (int i = 0; i < timeArray.size(); i++) {
-                    float time = timeArray.get(i).getAsFloat();
-                    if (time < 0.0F) {
-                        continue;
-                    }
-                    last = Math.max(last, time);
-                    Matrix4f raw = transpose(matrixOf(transformArray.get(i).getAsJsonArray()));
-                    if (joint == JointTable.ROOT) {
-                        // The loader's own root correction: matrix.mulFront(BLENDER_TO_MINECRAFT),
-                        // the same rotation the bundled biped's Root carries in its own local.
-                        raw = BLENDER_TO_MINECRAFT.mul(raw, new Matrix4f());
-                    }
-                    times.add(new float[]{time});
-                    matrices.add(raw);
-                }
-                keyTimes.put(joint, times);
-                keyMatrices.put(joint, matrices);
-            }
-            int sampleCount = Math.max(2, Math.round(last / DT) + 1);
-            float[] sampleTimes = new float[sampleCount];
-            for (int i = 0; i < sampleCount; i++) {
-                sampleTimes[i] = i * DT;
-            }
-            Animation animation = new Animation(path, sampleTimes, last);
-            for (Map.Entry<Integer, List<Matrix4f>> entry : keyMatrices.entrySet()) {
-                if (!entry.getValue().isEmpty()) {
-                    animation.keyframes.put(entry.getKey(), entry.getValue().get(0));
-                }
-            }
-            Map<Integer, OpenMatrix4f[]> locals = new LinkedHashMap<>();
-            for (Map.Entry<Integer, List<float[]>> entry : keyTimes.entrySet()) {
-                int joint = entry.getKey();
-                Joint skeleton = rig.jointById(joint);
-                if (skeleton == null) {
-                    continue;
-                }
-                // The local the loader composes: invert(the joint's own local) x keyframe, and for
-                // the Root the coordinate correction with no inversion at all.
-                OpenMatrix4f inverseLocal = OpenMatrix4f.invert(skeleton.getLocalTransform(), null);
-                List<float[]> times = entry.getValue();
-                List<Matrix4f> matrices = keyMatrices.get(joint);
-                OpenMatrix4f[] sheet = new OpenMatrix4f[sampleCount];
-                for (int i = 0; i < sampleCount; i++) {
-                    float time = sampleTimes[i];
-                    int begin = 0;
-                    int end = Math.max(0, times.size() - 1);
-                    while (end - begin > 1) {
-                        int mid = begin + (end - begin) / 2;
-                        if (times.get(mid)[0] <= time && times.get(mid + 1)[0] > time) {
-                            begin = mid;
-                            end = mid + 1;
-                            break;
-                        }
-                        if (times.get(mid)[0] > time) {
-                            end = mid;
-                        } else if (times.get(mid + 1)[0] <= time) {
-                            begin = mid;
-                        }
-                    }
-                    Matrix4f keyframe = matrices.get(begin);
-                    float span = times.get(end)[0] - times.get(begin)[0];
-                    float progression = span <= 1.0E-9F ? 1.0F
-                            : Math.min(1.0F, Math.max(0.0F, (time - times.get(begin)[0]) / span));
-                    OpenMatrix4f local = joint == JointTable.ROOT
-                            ? toOpen(keyframe)
-                            : OpenMatrix4f.mul(inverseLocal, toOpen(keyframe), null);
-                    sheet[i] = local;
-                }
-                locals.put(joint, sheet);
-            }
-            animation.locals.putAll(locals);
-            // The composition, once: world = parentWorld * local * animLocal, per sample.
-            OpenMatrix4f[] rootWorld = new OpenMatrix4f[sampleCount];
-            java.util.Arrays.setAll(rootWorld, i -> new OpenMatrix4f());
-            compose(rig.armatureRoot(), rootWorld, locals, animation.worlds, sampleCount);
-            return animation;
-        }
-
-        /** One depth-first pass, so a joint's parent world is always already computed. */
-        private static void compose(Joint joint, OpenMatrix4f[] parentWorlds,
-                                    Map<Integer, OpenMatrix4f[]> locals,
-                                    Map<Integer, OpenMatrix4f[]> worlds, int samples) {
-            OpenMatrix4f[] sheet = locals.get(joint.getId());
-            OpenMatrix4f[] out = new OpenMatrix4f[samples];
-            for (int i = 0; i < samples; i++) {
-                OpenMatrix4f local = sheet == null ? joint.getLocalTransform() : sheet[i];
-                OpenMatrix4f combined = OpenMatrix4f.mul(joint.getLocalTransform(), local, null);
-                out[i] = OpenMatrix4f.mul(parentWorlds[i], combined, null);
-            }
-            worlds.put(joint.getId(), out);
-            for (Joint child : joint.getSubJoints()) {
-                compose(child, out, locals, worlds, samples);
-            }
-        }
-    }
-
-    /**
-     * The clip, evaluated at a time: the joints the model's armature has, as the world matrices
-     * Epic Fight would hand the renderer at that instant.
-     */
-    private static final class ClipPose implements YsmMeshSecondaryMotion.PoseSource {
-        private final YsmLegSkirtCollisionProbeTest.Rig rig;
-        private final Animation animation;
-        private int sample = -1;
-
-        ClipPose(YsmLegSkirtCollisionProbeTest.Rig rig, Animation animation) {
-            this.rig = rig;
-            this.animation = animation;
-        }
-
-        void at(float seconds) {
-            float time = seconds;
-            if (animation.duration > 0.0F) {
-                time = seconds % animation.duration;
-            }
-            if (time < 0.0F) {
-                time = 0.0F;
-            }
-            sample = Math.min(animation.times.length - 1, Math.round(time / DT));
-        }
-
-        @Override
-        public OpenMatrix4f toOriginOf(int joint) {
-            return rig.toOriginOf(joint);
-        }
-
-        @Override
-        public OpenMatrix4f poseOf(int joint) {
-            OpenMatrix4f[] sheet = animation.worlds.get(joint);
-            return sheet == null || sample < 0 ? null : sheet[sample];
-        }
-    }
-
-    /** The previous round's synthetic gait, kept so its column is the same measurement. */
-    private static final class SyntheticGait implements YsmMeshSecondaryMotion.PoseSource {
+    static final class SyntheticGait implements YsmMeshSecondaryMotion.PoseSource {
         private static final OpenMatrix4f IDENTITY = new OpenMatrix4f();
         private final YsmLegSkirtCollisionProbeTest.Rig rig;
         private final OpenMatrix4f[] poses = new OpenMatrix4f[JointTable.COUNT];
@@ -976,7 +852,10 @@ class YsmEfSkirtClipProbeTest {
 
         @Override
         public OpenMatrix4f poseOf(int joint) {
-            return joint >= 0 && joint < poses.length ? poses[joint] : IDENTITY;
+            // about() supplies a deformation. Both body.update and the skinning path expect
+            // pose matrices and multiply them by toOrigin themselves.
+            return joint >= 0 && joint < poses.length
+                    ? OpenMatrix4f.mul(poses[joint], rig.restWorldOf(joint), null) : IDENTITY;
         }
     }
 
@@ -1088,7 +967,7 @@ class YsmEfSkirtClipProbeTest {
     private static OpenMatrix4f[] bindPoseMatrices(YsmLegSkirtCollisionProbeTest.Rig rig) {
         OpenMatrix4f[] out = new OpenMatrix4f[JointTable.COUNT];
         for (int joint = 0; joint < out.length; joint++) {
-            yesman.epicfight.api.animation.Joint skeleton = rig.jointById(joint);
+            Joint skeleton = rig.jointById(joint);
             out[joint] = skeleton == null ? null : rig.restWorldOf(joint);
         }
         return out;
@@ -1223,16 +1102,16 @@ class YsmEfSkirtClipProbeTest {
     // The report
     // ------------------------------------------------------------------
 
-    private static String clipReport(Map<String, Animation> clips) {
+    private static String clipReport(Map<String, EfClipReplay> clips) {
         StringBuilder out = new StringBuilder();
         out.append("## 0. The clips, as loaded\n\n")
-                .append("| clip | keys | duration | sampled frames |\n|---|---|---|---|\n");
-        for (Map.Entry<String, Animation> entry : clips.entrySet()) {
-            Animation animation = entry.getValue();
+                .append("| clip | tracks | duration | replay frames |\n|---|---|---|---|\n");
+        for (Map.Entry<String, EfClipReplay> entry : clips.entrySet()) {
+            EfClipReplay animation = entry.getValue();
             out.append("| ").append(entry.getKey()).append(" (`").append(animation.path)
-                    .append("`) | ").append(animation.worlds.size()).append(" joints | ")
-                    .append(fmt(animation.duration)).append(" s | ")
-                    .append(animation.times.length).append(" |\n");
+                    .append("`) | ").append(animation.joints()).append(" joints | ")
+                    .append(fmt(animation.duration())).append(" s | ")
+                    .append(animation.frames(FRAMES, DT)).append(" |\n");
         }
         out.append('\n');
         return out.toString();
@@ -1556,43 +1435,6 @@ class YsmEfSkirtClipProbeTest {
         Path pack = root.getParent().resolve("ysm_epicfight_compat").resolve("resourcepack")
                 .resolve("assets").resolve("ysm_epicfight_compat");
         return Files.isDirectory(pack.resolve("ysm_runtime/entity")) ? pack : null;
-    }
-
-    private static Matrix4f matrixOf(JsonArray values) {
-        return new Matrix4f(
-                values.get(0).getAsFloat(), values.get(1).getAsFloat(),
-                values.get(2).getAsFloat(), values.get(3).getAsFloat(),
-                values.get(4).getAsFloat(), values.get(5).getAsFloat(),
-                values.get(6).getAsFloat(), values.get(7).getAsFloat(),
-                values.get(8).getAsFloat(), values.get(9).getAsFloat(),
-                values.get(10).getAsFloat(), values.get(11).getAsFloat(),
-                values.get(12).getAsFloat(), values.get(13).getAsFloat(),
-                values.get(14).getAsFloat(), values.get(15).getAsFloat());
-    }
-
-    private static Matrix4f transpose(Matrix4f matrix) {
-        return new Matrix4f(matrix).transpose();
-    }
-
-    private static OpenMatrix4f toOpen(Matrix4f matrix) {
-        OpenMatrix4f out = new OpenMatrix4f();
-        out.m00 = matrix.m00();
-        out.m01 = matrix.m01();
-        out.m02 = matrix.m02();
-        out.m03 = matrix.m03();
-        out.m10 = matrix.m10();
-        out.m11 = matrix.m11();
-        out.m12 = matrix.m12();
-        out.m13 = matrix.m13();
-        out.m20 = matrix.m20();
-        out.m21 = matrix.m21();
-        out.m22 = matrix.m22();
-        out.m23 = matrix.m23();
-        out.m30 = matrix.m30();
-        out.m31 = matrix.m31();
-        out.m32 = matrix.m32();
-        out.m33 = matrix.m33();
-        return out;
     }
 
     private static String fmt(float value) {
