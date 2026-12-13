@@ -153,11 +153,15 @@ public final class YsmBodyColliders implements YsmDynamicBoneSolver.Colliders {
      * implementations would be two chances for a skirt to rest on a thigh in one and sink into it in
      * the other.
      */
-    private record BindVolume(int joint, float x, float y, float z,
+    record BindVolume(int joint, float x, float y, float z,
                               float axisX, float axisY, float axisZ,
                               float halfLength, float radius) {}
 
     private final List<BindVolume> bindVolumes;
+
+    BindVolume bindVolume(int index) {
+        return bindVolumes.get(index);
+    }
     /** Resolved per frame: [end0 x,y,z, end1 x,y,z, radius] per volume. */
     private final float[] resolved;
     /** The joint behind each resolved volume, for the log. */
@@ -626,6 +630,20 @@ public final class YsmBodyColliders implements YsmDynamicBoneSolver.Colliders {
                 resolved[base], resolved[base + 1], resolved[base + 2],
                 resolved[base + 4], resolved[base + 5], resolved[base + 6],
                 resolved[base + 7]);
+    }
+
+    /** A soft garment can overlap the fitted capsule at rest. Only correct additional penetration. */
+    boolean resolveCloth(Vector3f point, Vector3f velocity, int index, float clearance) {
+        int base = index * 8;
+        if (!placed) {
+            BindVolume v = bindVolumes.get(index);
+            float dx = v.axisX * v.halfLength, dy = v.axisY * v.halfLength, dz = v.axisZ * v.halfLength;
+            return pushOutOfCapsule(point, velocity, 0, v.x - dx, v.y - dy, v.z - dz,
+                    v.x + dx, v.y + dy, v.z + dz, clearance);
+        }
+        return pushOutOfCapsule(point, velocity, 0,
+                resolved[base], resolved[base + 1], resolved[base + 2],
+                resolved[base + 4], resolved[base + 5], resolved[base + 6], clearance);
     }
 
     /** The same push-out against a volume's bind geometry. See {@link #resolve}. */

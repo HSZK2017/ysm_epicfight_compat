@@ -96,6 +96,8 @@ public final class YsmMeshSecondaryMotion {
          * claim about it.
          */
         final OpenMatrix4f[] deltas;
+        final ConnectedCloth cloth;
+        boolean clothWarning;
         /** JOML twin of {@link #deltas}, where the composition happens. */
         final Matrix4f[] jomlDeltas;
         /**
@@ -235,6 +237,7 @@ public final class YsmMeshSecondaryMotion {
 
         private State(PreparedModel prepared, YsmBodyColliders colliders) {
             this.parts = prepared.parts;
+            this.cloth = prepared.cloth == null ? null : new ConnectedCloth(prepared.cloth);
             this.colliders = colliders;
             this.maxAnglePerJoint = prepared.maxAnglePerJoint;
             int count = prepared.parts.segments().length;
@@ -283,6 +286,7 @@ public final class YsmMeshSecondaryMotion {
     static final class PreparedModel {
         final YsmPhysicsParts.Model parts;
         final YsmBodyColliders colliderTemplate;
+        ConnectedCloth.Pattern cloth;
         final float maxAnglePerJoint;
         final int[] jointsLeft;
         final int[] jointsInPiece;
@@ -487,6 +491,11 @@ public final class YsmMeshSecondaryMotion {
         boolean colliding = false;
         float dt = 0.0F;
         YsmPhysicsParts.Segment[] segments = state.parts.segments();
+        if (simulating || state.cloth != null) {
+            if (state.live == null) state.live = new ArmaturePose();
+            state.live.armature = armature;
+            state.live.poses = poses;
+        }
         if (simulating) {
             double now = YSMRuntimeBridge.frameSeconds();
             dt = state.lastStepSeconds < 0.0 ? 0.0F : (float) (now - state.lastStepSeconds);
@@ -529,12 +538,18 @@ public final class YsmMeshSecondaryMotion {
             // with the author's parameters.
             YsmDynamicBoneSolver.Colliders colliders =
                     colliding ? state.colliders : YsmDynamicBoneSolver.NO_COLLIDERS;
-            if (state.live == null) {
-                state.live = new ArmaturePose();
-            }
-            state.live.armature = armature;
-            state.live.poses = poses;
             simulate(state, state.live, dt, bodyVelocity, turn, colliders);
+        }
+        if (state.cloth != null) {
+            if (!simulating && state.colliders != null && YsmPhysicsTuning.collisionEnabled()) {
+                colliding = state.colliders.update(armature, poses);
+            }
+            var surface = state.cloth.project(state.live, state.jomlDeltas, colliding ? state.colliders : null);
+            if (surface == null && !state.clothWarning) {
+                state.clothWarning = true;
+                YSMEpicFightCompat.LOGGER.warn("[cloth] {} invalid pose, retaining weighted panel rendering", model.modelId);
+            }
+            mesh.setClothSurface(surface);
         }
 
         float maxDegrees = 0.0F;
@@ -701,6 +716,16 @@ public final class YsmMeshSecondaryMotion {
             // it writes says which bones were held and the frame path below needs no file of its own.
             YsmPhysicsOverrides.markOverrides(model.modelId, model.bones, parts.segments(),
                     prepared.held, prepared.limit);
+            if (model.skin != null && !model.skin.panels().isEmpty()) {
+                try {
+                    prepared.cloth = ConnectedCloth.prepare(model.skin, mesh, parts.segments(), prepared.held);
+                    YSMEpicFightCompat.LOGGER.info("[cloth] {} connected {} panels, {} nodes, {} links, {} panel edges",
+                            model.modelId, model.skin.panels().size(), prepared.cloth.rest().length,
+                            prepared.cloth.links().length, prepared.cloth.edges().length);
+                } catch (RuntimeException e) {
+                    YSMEpicFightCompat.LOGGER.warn("[cloth] {} retaining panel physics: {}", model.modelId, e.toString());
+                }
+            }
             return prepared;
         } catch (Throwable t) {
             YSMEpicFightCompat.LOGGER.warn(
@@ -1669,7 +1694,7 @@ public final class YsmMeshSecondaryMotion {
      */
     private static final Matrix4f composeScratch = new Matrix4f();
 
-    private static Matrix4f copyDeformation(OpenMatrix4f m, Matrix4f out) {
+    static Matrix4f copyDeformation(OpenMatrix4f m, Matrix4f out) {
         // The skinning position reader uses xyz with input w=1 and discards output w.
         // Some EF pose/toOrigin products carry a noncanonical fourth row; treating it
         // as projective here would disagree with that actual vertex-position contract.

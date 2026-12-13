@@ -12,6 +12,7 @@ final class YsmModelManifestEntry {
         JsonObject entry = new JsonObject();
         entry.addProperty("sig", result.fingerprint());
         entry.addProperty("csig", result.contentFingerprint());
+        if (!result.skinSignature().isEmpty()) entry.addProperty("skinSig", result.skinSignature());
         entry.addProperty("mesh", result.meshId());
         entry.addProperty("mhash", result.meshHash());
         entry.addProperty("msize", result.meshSize());

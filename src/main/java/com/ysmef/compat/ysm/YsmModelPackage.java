@@ -33,6 +33,10 @@ import java.util.stream.Stream;
 public final class YsmModelPackage {
 
     private static final Path YSM_CONFIG = configRoot();
+
+    public static Path skinningDirectory() {
+        return YSM_CONFIG.toAbsolutePath().normalize().resolveSibling("ysm_epicfight_compat").resolve("skinning");
+    }
     private static final String[] ROOTS = {"builtin", "built", "custom", "auth"};
 
     /**

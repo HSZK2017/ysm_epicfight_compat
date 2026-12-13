@@ -29,7 +29,7 @@ final class YsmModelConverter {
     record ModelResult(String modelId, String meshId, int quads, long fingerprint,
                        long contentFingerprint, String defaultTextureRL,
                        String meshHash, long meshSize, String runtimeHash, long runtimeSize,
-                       List<TextureEntry> textures) {}
+                       List<TextureEntry> textures, String skinSignature) {}
 
     /**
      * Worker: convert one model package (decrypt, write mesh + runtime JSON,
@@ -64,7 +64,8 @@ final class YsmModelConverter {
             String meshId = TextureStore.sanitize(modelId);
             Path outFile = staged.stage(meshDir.resolve(meshId + ".json"));
             Path runtimeFile = staged.stage(runtimeDir.resolve(meshId + ".json"));
-            int quads = EFMeshJsonWriter.write(pkg, outFile, runtimeFile, defaultTextureRL);
+            LocalSkinProfile profile = LocalSkinProfile.read(modelId);
+            int quads = EFMeshJsonWriter.write(pkg, outFile, runtimeFile, defaultTextureRL, profile);
             if (quads < 0) {
                 YSMEpicFightCompat.LOGGER.warn("YSM-EF Compat: skipping model '{}' (no geometry after conversion)", modelId);
                 return null;
@@ -80,7 +81,7 @@ final class YsmModelConverter {
                     // a second time just for the manifest.
                     pkg.contentFingerprint != -1L ? pkg.contentFingerprint : YsmModelPackage.contentFingerprint(modelId),
                     defaultTextureRL,
-                    meshHash, meshSize, runtimeHash, runtimeSize, textures);
+                    meshHash, meshSize, runtimeHash, runtimeSize, textures, profile.signature());
         } catch (Exception e) {
             YSMEpicFightCompat.LOGGER.warn("YSM-EF Compat: failed to convert model {}", modelId, e);
             return null;

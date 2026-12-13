@@ -41,8 +41,7 @@ import java.util.Map;
  * convention (the loader applies a -90deg X rotation: (x, y, z)_mc -> (x, -z, y)),
  * and the YSM model's width/height scale is baked into the vertex positions.
  *
- * Each vertex is rigidly bound to one Epic Fight joint (weight 1.0), so Epic
- * Fight's combat animations deform the mesh through joint skinning.
+ * A matching local profile can replace individual rigid bindings with up to four influences.
  */
 public class EFMeshJsonWriter {
 
@@ -70,15 +69,22 @@ public class EFMeshJsonWriter {
      * @return the number of quads converted, or -1 if the model has no geometry
      */
     public static int write(YsmModelPackage pkg, Path outFile, Path runtimeFile, String textureRL) throws IOException {
+        return write(pkg, outFile, runtimeFile, textureRL, LocalSkinProfile.read(pkg.modelId));
+    }
+
+    static int write(YsmModelPackage pkg, Path outFile, Path runtimeFile, String textureRL,
+                     LocalSkinProfile profile) throws IOException {
         YSMGeoModel geoModel = pkg.geometry;
         if (geoModel == null) {
             return -1;
         }
-        int quads = writeMeshJson(geoModel, pkg.widthScale, pkg.heightScale, outFile, textureRL);
+        JsonObject runtime = new JsonObject();
+        int quads = writeMeshJson(geoModel, pkg.widthScale, pkg.heightScale, outFile, textureRL,
+                pkg.modelId, profile, runtime);
         if (quads < 0) {
             return -1;
         }
-        writeRuntimeJson(pkg, geoModel, runtimeFile);
+        writeRuntimeJson(pkg, geoModel, runtimeFile, runtime);
         return quads;
     }
 
@@ -87,7 +93,8 @@ public class EFMeshJsonWriter {
      * and quads are pre-converted to the conventions of the source model) and
      * emits the Epic Fight animmodels JSON.
      */
-    private static int writeMeshJson(YSMGeoModel geoModel, float scaleW, float scaleH, Path outFile, String textureRL) throws IOException {
+    private static int writeMeshJson(YSMGeoModel geoModel, float scaleW, float scaleH, Path outFile, String textureRL,
+                                     String modelId, LocalSkinProfile profile, JsonObject runtime) throws IOException {
         List<Float> positions = new ArrayList<>();
         List<Float> normals = new ArrayList<>();
         List<Float> uvs = new ArrayList<>();
@@ -137,6 +144,7 @@ public class EFMeshJsonWriter {
             parts.add(entry.getKey(), partArray(entry.getValue()));
         }
         vertices.add("parts", parts);
+        profile.apply(modelId, vertices, runtime);
 
         root.add("vertices", vertices);
 
@@ -151,8 +159,7 @@ public class EFMeshJsonWriter {
      * (hierarchy, bind transforms, EF joint binding) plus the molang animations that
      * drive YSM's model-changing behavior.
      */
-    private static void writeRuntimeJson(YsmModelPackage pkg, YSMGeoModel geoModel, Path runtimeFile) throws IOException {
-        JsonObject root = new JsonObject();
+    private static void writeRuntimeJson(YsmModelPackage pkg, YSMGeoModel geoModel, Path runtimeFile, JsonObject root) throws IOException {
 
         JsonArray bones = new JsonArray();
         for (YSMGeoModel.Bone bone : geoModel.bonesByName.values()) {
@@ -466,12 +473,10 @@ public class EFMeshJsonWriter {
     }
 
     /**
-     * The Epic Fight joint this bone's geometry is baked onto - the value written into every one of
-     * the bone's vertices as its skin joint.
+     * The default Epic Fight joint of this bone, before optional per-vertex paint.
      *
-     * <p><b>One decision, two readers.</b> The mesh's per-vertex joint index is what the skinning
-     * draws the geometry with (the compute path's {@code affectingJointIndices}, this mod's GPU
-     * path's {@code jointOfPart} and the CPU path all read it), and the runtime bone table's
+     * <p><b>One decision, two readers.</b> The default joint index is what rigid skinning
+     * draws the geometry with, and the runtime bone table's
      * {@code joint} field is what the physics follows - {@code poses[joint] x toOrigin[joint]}
      * places a part's pivot and rest direction, and the swing is written back onto the same part.
      * Those two numbers therefore have to be the same joint: otherwise the geometry is drawn in one

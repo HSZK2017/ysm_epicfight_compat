@@ -18,6 +18,9 @@ layout(location = 2) in vec4 a_normal;
 layout(location = 3) in uint a_boneId;
 layout(location = 4) in uint a_partId;
 layout(location = 5) in float a_cullable;
+layout(location = 6) in uint a_count;
+layout(location = 7) in uvec3 a_extraBones;
+layout(location = 8) in vec4 a_weights;
 
 out float v_cullable;
 
@@ -84,7 +87,13 @@ void main() {
         v_packedLight = 0;
         return;
     }
-    mat4 boneMat = joint.transform * part.transform;
+    mat4 skin = joint.transform;
+    if (a_count > 1u) {
+        skin = skin * a_weights.x + bones[a_extraBones.x].transform * a_weights.y;
+        if (a_count > 2u) skin += bones[a_extraBones.y].transform * a_weights.z;
+        if (a_count > 3u) skin += bones[a_extraBones.z].transform * a_weights.w;
+    }
+    mat4 boneMat = skin * part.transform;
     vec4 eyePos = boneMat * vec4(a_position, 1.0);
     gl_Position = u_proj * eyePos;
 

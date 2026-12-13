@@ -58,6 +58,11 @@ public class YSMMesh extends HumanoidMesh {
     public DrawPass currentDrawPass() { return currentDrawPass; }
     /** Per-part runtime transforms, indexed by part ordinal (see rebindPartTransforms). */
     private OpenMatrix4f[] transformByPart;
+    private ClothSurface cloth;
+
+    public void setClothSurface(ClothSurface surface) {
+        this.cloth = surface;
+    }
     /** partName -> ordinal into transformByPart, built once at rebind time. */
     private final Map<String, Integer> partIndex = new HashMap<>();
 
@@ -151,6 +156,7 @@ public class YSMMesh extends HumanoidMesh {
     }
 
     public void clearRuntimeTransforms() {
+        cloth = null;
         if (this.transformByPart != null) {
             java.util.Arrays.fill(this.transformByPart, null);
         }
@@ -189,6 +195,8 @@ public class YSMMesh extends HumanoidMesh {
                       Mesh.DrawingFunction drawingFunction, int packedLight, float r, float g, float b, float a,
                       int overlay, @Nullable Armature armature, OpenMatrix4f[] poses) {
         boolean posePushed = false;
+        List<MeshPart> emitted = null;
+        cloth = null;
         RenderBridgeRegistry.MeshRuntime runtime = RenderBridgeRegistry.meshRuntime();
         DrawPass previousPass = currentDrawPass;
         currentDrawPass = DrawPass.of(renderType, drawingFunction,
@@ -243,6 +251,22 @@ public class YSMMesh extends HumanoidMesh {
                 posePushed = true;
                 poseStack.scale(MAID_SCALE_COMPENSATION, MAID_SCALE_COMPENSATION, MAID_SCALE_COMPENSATION);
             }
+            // EF's part matrix can only move a whole panel. Emit the solved triangles once,
+            // then exclude exactly those parts from the regular backend for this draw.
+            if (cloth != null) {
+                ClothSurface patch = cloth;
+                emitted = new ArrayList<>(patch.panels().size());
+                RenderType material = texture == null ? renderType : EpicFightRenderTypes.replaceTexture(texture, renderType);
+                var consumer = bufferSources.getBuffer(EpicFightRenderTypes.makeTriangulated(material));
+                for (String panel : patch.panels()) {
+                    MeshPart part = this.parts.get(BONE_PART_PREFIX + panel);
+                    if (part.isHidden()) continue;
+                    patch.draw(this, part, poseStack.last(), consumer, drawingFunction,
+                            packedLight, r, g, b, a, overlay);
+                    emitted.add(part);
+                    part.setHidden(true);
+                }
+            }
             // Real Camera's vertex-catcher passes (its tetrahedral binding
             // probes and its first-person body render) only see vertices
             // written into their own buffer source: the direct-GL paths (GPU
@@ -285,6 +309,10 @@ public class YSMMesh extends HumanoidMesh {
                     runtime.currentEntity());
         } finally {
             try {
+                if (emitted != null) {
+                    for (MeshPart part : emitted) part.setHidden(false);
+                }
+                cloth = null;
                 if (posePushed) {
                     poseStack.popPose();
                 }

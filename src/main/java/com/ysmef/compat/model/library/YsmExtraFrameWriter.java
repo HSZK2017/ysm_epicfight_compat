@@ -551,8 +551,11 @@ public final class YsmExtraFrameWriter {
                     authored.put(sample.joint, scaledPos(pivot, pkg.widthScale, pkg.heightScale));
                 }
             }
-            return com.ysmef.compat.model.runtime.YsmBindArmature.pivotsOf(pkg.modelId, names, joints, mapped,
-                    defaultHiddenBones(pkg.modelId), verticesByBone, authored);
+            Map<Integer, Vector3f> overrides = new HashMap<>();
+            var pivots = new HashMap<>(com.ysmef.compat.model.runtime.YsmBindArmature.pivotsOf(pkg.modelId, names, joints, mapped,
+                    defaultHiddenBones(pkg.modelId, overrides), verticesByBone, authored));
+            pivots.putAll(overrides);
+            return pivots;
         } catch (RuntimeException e) {
             YSMEpicFightCompat.LOGGER.warn("YSM-EF Compat: [framepivots] model='{}': shared pivots unavailable ({}); using the wheel converter's own",
                     pkg.modelId, e.toString());
@@ -574,7 +577,7 @@ public final class YsmExtraFrameWriter {
      * The bones the model's default form hides, read from its converted runtime JSON (written
      * before the wheel animations are converted); empty when it is not there yet.
      */
-    private static Set<String> defaultHiddenBones(String modelId) {
+    private static Set<String> defaultHiddenBones(String modelId, Map<Integer, Vector3f> overrides) {
         try {
             java.nio.file.Path file = GeneratedPack.runtimeFile(GeneratedPack.meshIdOf(modelId));
             if (file == null || !java.nio.file.Files.isRegularFile(file)) {
@@ -582,6 +585,9 @@ public final class YsmExtraFrameWriter {
             }
             JsonObject runtime = com.google.gson.JsonParser.parseString(java.nio.file.Files.readString(file)).getAsJsonObject();
             runtime.remove("camera");
+            if (runtime.has("skin")) {
+                overrides.putAll(com.ysmef.compat.model.SkinProfile.parse(runtime.getAsJsonObject("skin")).pivots());
+            }
             return com.ysmef.compat.model.runtime.YSMRuntimeModel.computeDefaultHiddenBoneNames(runtime);
         } catch (Throwable t) {
             return Set.of();

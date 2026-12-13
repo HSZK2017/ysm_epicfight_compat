@@ -20,6 +20,14 @@ public final class RepairControls {
     private record Check(String owner, String operation, String test, String assertion) {}
 
     private static final List<Check> CHECKS = List.of(
+        new Check("model.library.LocalSkinProfile", "apply",
+                "model.library.LocalSkinProfileTest", "onlyPaintedIndicesChangeAndPivotsTravelWithThem"),
+        new Check("gpu.YsmGpuMesh", "putSkin",
+                "gpu.YsmGpuWeightsTest", "packedInfluencesFollowTheVertexAndKeepTheirExactSlots"),
+        new Check("model.runtime.ConnectedCloth", "constrain",
+                "model.runtime.ConnectedClothTest", "anImpulseReachesBothNeighboursAcrossTheWrapAndTheNextRow"),
+        new Check("model.ClothSurface", "publish",
+                "model.runtime.ConnectedClothTest", "weightedPoseAndHeldLodAreIndependentPerEntity"),
         new Check("model.TextureStore", "ensureTextureUploaded",
                 "model.TextureUploadAdmissionTest", "oversizedImageIsRejectedBeforeNativeDecodeAndCannotBecomeASynchronousEfFallback"),
         new Check("network.ModelTransferClient", "onChunk",

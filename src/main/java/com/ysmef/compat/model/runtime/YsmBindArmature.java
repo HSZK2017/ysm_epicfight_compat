@@ -291,12 +291,17 @@ public final class YsmBindArmature {
          return null;
       }
 
+      return buildFromReference(modelId, runtime, mesh, ref);
+   }
+
+   static HumanoidArmature buildFromReference(String modelId, YSMRuntimeModel runtime, YSMMesh mesh, HumanoidArmature ref) {
       if (ref == null) {
          return null;
       } else {
          com.ysmef.compat.model.runtime.YsmBindArmature.GeometryInput input = inputOf(runtime, mesh);
          com.ysmef.compat.model.runtime.YsmBindArmature.GeometryData geometry = collectGeometry(input, warningSink());
          com.ysmef.compat.model.runtime.YsmBindArmature.BindPivots bind = computePivots(input, geometry, warningSink());
+         if (runtime.skin != null) bind.byJoint().putAll(runtime.skin.pivots());
          Vector3f hip = bind.byJoint().get(0);
          Vector3f chest = bind.byJoint().get(8);
          Vector3f neck = bind.byJoint().get(9);

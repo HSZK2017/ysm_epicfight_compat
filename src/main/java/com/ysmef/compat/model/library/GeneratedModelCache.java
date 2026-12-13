@@ -43,6 +43,8 @@ final class GeneratedModelCache {
      */
     boolean fingerprintMatches(String modelId, JsonObject modelEntry) {
         try {
+            String skin = modelEntry.has("skinSig") ? modelEntry.get("skinSig").getAsString() : "";
+            if (!LocalSkinProfile.read(modelId).signature().equals(skin)) return false;
             if (modelEntry.get("sig").getAsLong() == YsmModelPackage.fingerprint(modelId)) {
                 return true;
             }

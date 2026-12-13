@@ -22,7 +22,7 @@ class YsmModelManifestEntryTest {
                         new TextureEntry("skin", ResourceLocation.parse("sample:textures/skin.png"),
                                 new byte[0], new int[]{64, 32, 4}, "skin-hash", 505L),
                         new TextureEntry("plain", ResourceLocation.parse("sample:textures/plain.png"),
-                                new byte[0], null, "plain-hash", 606L)));
+                                new byte[0], null, "plain-hash", 606L)), "");
 
         JsonObject entry = YsmModelManifestEntry.from(result);
         assertEquals(Set.of("sig", "csig", "mesh", "mhash", "msize", "rhash", "rsize", "textures"),

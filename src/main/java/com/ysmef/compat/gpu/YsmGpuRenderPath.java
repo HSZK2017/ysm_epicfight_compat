@@ -217,24 +217,25 @@ public final class YsmGpuRenderPath {
             float[] positions = mesh.positions();
             for (var part : mesh.getAllParts()) {
                 var vertices = part.getVertices();
-                if (!vertices.isEmpty() && partIdx < gpu.jointOfPart.length) {
+                if (!vertices.isEmpty() && partIdx < mesh.getPartCount()) {
                     yesman.epicfight.api.client.model.VertexBuilder vb = vertices.get(0);
                     int p = vb.position * 3;
                     if (p + 2 < positions.length) {
-                        int joint = gpu.jointOfPart[partIdx];
-                        jointScratch.load(poses[joint]);
-                        jointScratch.mulBack(toOrigin[joint]);
-                        OpenMatrix4f delta = mesh.getPartTransform(partIdx);
-                        if (delta != null) {
-                            jointScratch.mulBack(delta);
+                        OpenMatrix4f out = new OpenMatrix4f();
+                        for (int k = 0; k < mesh.affectingJointCounts()[vb.position]; k++) {
+                            int joint = mesh.affectingJointIndices()[vb.position][k];
+                            float weight = mesh.weights()[mesh.affectingWeightIndices()[vb.position][k]];
+                            jointScratch.load(poses[joint]);
+                            jointScratch.mulBack(toOrigin[joint]);
+                            OpenMatrix4f delta = mesh.getPartTransform(partIdx);
+                            if (delta != null) jointScratch.mulBack(delta);
+                            var sample = OpenMatrix4f.mul(jointScratch,
+                                    OpenMatrix4f.ofTranslation(positions[p], positions[p + 1], positions[p + 2],
+                                            new OpenMatrix4f()), new OpenMatrix4f());
+                            out.m30 += weight * sample.m30;
+                            out.m31 += weight * sample.m31;
+                            out.m32 += weight * sample.m32;
                         }
-                        // skinning matrix x vertex position (point transform).
-                        // OpenMatrix4f is row-vector convention: the translation
-                        // lives in the last row (m30/m31/m32).
-                        OpenMatrix4f out = OpenMatrix4f.mul(jointScratch,
-                                OpenMatrix4f.ofTranslation(positions[p], positions[p + 1], positions[p + 2],
-                                        new OpenMatrix4f()),
-                                new OpenMatrix4f());
                         minX = Math.min(minX, out.m30);
                         maxX = Math.max(maxX, out.m30);
                         minY = Math.min(minY, out.m31);

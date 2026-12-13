@@ -79,6 +79,9 @@ public final class YsmBoneSkinShader {
                 GL20.glBindAttribLocation(p, 3, "a_boneId");
                 GL20.glBindAttribLocation(p, 4, "a_partId");
                 GL20.glBindAttribLocation(p, 5, "a_cullable");
+                GL20.glBindAttribLocation(p, 6, "a_count");
+                GL20.glBindAttribLocation(p, 7, "a_extraBones");
+                GL20.glBindAttribLocation(p, 8, "a_weights");
             }, vs, fs);
 
             // Both shader variants declare the BoneBlock with an explicit

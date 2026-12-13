@@ -59,6 +59,7 @@ public final class YSMRuntimeModel {
     }
 
     public final String modelId;
+    com.ysmef.compat.model.SkinProfile skin;
     final BoneRt[] bones;
     final Map<String, Integer> boneIndex;
     final List<CompiledAnim> parallels;
@@ -1305,6 +1306,7 @@ public final class YSMRuntimeModel {
         YSMRuntimeModel model = new YSMRuntimeModel(modelId, bones, boneIndex, parallels, states, conditions, authoredAnims,
                 collectModelVariableNames(root), nextChannelId, cameraTarget,
                 YsmPhysicsBinding.fromJson(root.get("physics")), root.get("physics"), scale[0], scale[1]);
+        if (root.has("skin")) model.skin = com.ysmef.compat.model.SkinProfile.parse(root.getAsJsonObject("skin"));
         model.variantControllers = List.copyOf(compileVariantControllers(root, compiledByName));
         model.staticQueryNames = Set.copyOf(collectStaticQueryNames(root));
         model.wheelAnims = Map.copyOf(compileWheelAnims(root));
