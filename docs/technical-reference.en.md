@@ -2,7 +2,7 @@
 
 English · [简体中文](technical-reference.md) · [Back to README](../README.en.md)
 
-This document covers model parsing, class responsibilities, performance mechanisms, debug parameters, and known limitations, for development and troubleshooting. Read the README first for installation, build setup, and the main flow.
+This document covers model parsing, class responsibilities, performance mechanisms, debug parameters, and known limitations, for development and troubleshooting. See the [README](../README.en.md) for installation and [developer guide](DEVELOPMENT.en.md) for build setup and execution flow.
 
 The performance figures and in-game verification records here come from the original README and are not remeasurements in the current environment. Class and test counts may also change as the source evolves.
 
@@ -202,11 +202,11 @@ Unit tests (`src/test`, JUnit 5, no Minecraft runtime needed):
 .\gradlew.bat test
 # Including the golden test for the real .ysm decryption chain:
 .\gradlew.bat test "-Dysmef.golden.ysm=C:/path/to/model.ysm"
-# Diagnostics and corpus measurement (@Tag("probe") classes/methods; not in the default test):
+# Run only the diagnostics already included in test
 .\gradlew.bat testProbes
 ```
 
-`test` runs the regression tests only; the `@Tag("probe")` diagnostics need private models or an install and run explicitly through `testProbes`. `scripts/summarize-tests.ps1` fails by default when the regression run skips more than 25% (`-MaxSkipRatio` adjusts that; `-TaskName testProbes` summarizes the probe run). `MixinTargetSignatureTest` also asserts configuration coverage: every class named in the two mixin configurations must be checked by the official JAR, a supplied fork's source/jar, or a class-literal target verified at compile time.
+Default `test` includes the diagnostic assertions. `testProbes` selects just that subset. Missing fixtures cause skips, and the summary fails on any failure or a skip rate above 25%. See [testing](TESTING.en.md) for fixture paths and the independent fork contracts.
 
 - **Molang evaluator** (12): arithmetic/variables/ternary/comparison/`??`/functions/statement sequences/division-by-zero sanitizing/error fallback/constant folding/function argument counts
 - **CityHash fixed vectors** (3): bootstrap vectors + consistency of range variants (correctness is pinned end to end by the trailing hash of real .ysm files)

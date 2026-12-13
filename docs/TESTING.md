@@ -15,7 +15,7 @@
 
 缓存回归测试使用临时网格、运行时文件和纹理字节，覆盖清单生成、逐项校验、同长度损坏、文件缺失及过期文件清理。延迟释放测试覆盖到期释放、重新排队与重载时立即释放。`PivotRuleCorpusSweepTest`、`NeckRuleCorpusSweepTest` 和 `ShoeLegStaticAuditTest` 是对私有样本库的测量工具，报告中的候选规则差异不是预设的通过阈值；几何不变量由独立的断言测试验证。
 
-升级 OpenYSM 或 ModernYSM 时，在本机提供相应源码，运行 README 中的 `MixinTargetSignatureTest` 命令。官方 YSM JAR 的目标检查在默认构建中执行；`everyConfiguredMixinIsCoveredBySomeContract` 断言两个 mixin 配置里的每个类都至少被一条检查路径覆盖（官方 JAR、分支源码/JAR、或编译期类字面量目标），新增分支 mixin 若未归类会直接失败而不是被静默过滤。
+升级 OpenYSM 或 ModernYSM 时，按下方[分支检查步骤](#架构修复的发行检查)同时提供源码和发行包。官方 YSM JAR 的目标检查在默认构建中执行；`everyConfiguredMixinIsCoveredBySomeContract` 断言两个 mixin 配置里的每个类都至少被一条检查路径覆盖（官方 JAR、分支源码/JAR、或编译期类字面量目标），新增分支 mixin 若未归类会直接失败而不是被静默过滤。
 
 ## 游戏内验收矩阵
 

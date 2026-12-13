@@ -2,7 +2,7 @@
 
 [English](technical-reference.en.md) · 简体中文 · [返回 README](../README.md)
 
-本文保留模型解析、类职责、性能机制、调试参数及已知限制，供开发与排障查阅。安装、构建准备和主流程请先阅读 README。
+本文保留模型解析、类职责、性能机制、调试参数及已知限制，供开发与排障查阅。安装见[首页](../README.md)，构建和执行流程见[开发指南](DEVELOPMENT.md)。
 
 本文的性能数字与游戏内验证记录来自原 README，不代表对当前环境重新测量的结果。类数量和测试数量也可能随源码更新变化。
 
@@ -202,11 +202,11 @@ YSM 自身同步给客户端的模型存放在 `config/yes_steve_model/cache/cli
 .\gradlew.bat test
 # 含真实 .ysm 解密链黄金用例：
 .\gradlew.bat test "-Dysmef.golden.ysm=C:\path\to\model.ysm"
-# 诊断/语料测量用例（@Tag("probe") 的类与类内方法，默认 test 不运行）：
+# 单独运行默认 test 已包含的探针子集
 .\gradlew.bat testProbes
 ```
 
-`test` 只跑回归用例；`@Tag("probe")` 的诊断与语料测量需要私人模型/安装目录，单独用 `testProbes` 运行。`scripts/summarize-tests.ps1` 默认在回归套件跳过率超过 25% 时失败（`-MaxSkipRatio` 可调，`-TaskName testProbes` 可汇总探针运行）。`MixinTargetSignatureTest` 另有配置覆盖断言：两个 mixin 配置里的每个类都必须落入官方 JAR、分支源码/JAR 或编译期类字面量三类检查之一。
+默认 `test` 包含探针断言，`testProbes` 仅选取这个子集。缺少样本会产生跳过记录，汇总遇到失败或跳过率超过 25% 时会失败。样本路径和两种分支的独立签名检查见[测试指南](TESTING.md)。
 
 - **Molang 求值器**（12）：算术/变量/三元/比较/`??`/函数/语句序列/除零 sanitize/错误回退/常量折叠/函数参数计数
 - **CityHash 固定向量**（3）：自举向量 + 范围变体一致性（正确性由真实 .ysm 文件尾哈希端到端钉死）

@@ -2,7 +2,7 @@
 
 English · [简体中文](ARCHITECTURE.md)
 
-> Baseline: workspace source as of 2026-12-04 (v1.10.3 plus the unreleased `model/library` split and untrusted-input hardening). Target environment: Minecraft 1.20.1, Forge 47, Epic Fight 20.14.17, and official YSM 2.6.5, OpenYSM, and ModernYSM. This document describes the **current implementation** and the **constraints future changes must follow**; items marked "planned" are not yet implemented. See the [README](../README.en.md) for features and configuration.
+> Target environment for 1.11.0-rc.1 includes Minecraft 1.20.1, Forge 47, Epic Fight 20.14.17 and one of official YSM 2.6.5, OpenYSM or ModernYSM. This guide covers the implementation and design constraints. Items marked “planned” are still pending. [Installation](../README.en.md) · [Settings](USAGE.en.md)
 
 ## 1. Behavior to preserve
 
@@ -172,7 +172,7 @@ Commit messages must at least state: the data flow and owners involved, thread h
 ### Automated checks
 
 1. For routine changes, run `./gradlew test`. For converter or parser changes, add real-model/golden samples so the tests do not only exercise your own implementation details.
-2. For changes to official obfuscated release targets, run the default jar signature contract. For changes to OpenYSM/ModernYSM targets, run `MixinTargetSignatureTest` with `-Dysmef.fork=open|modern` plus `-Dysmef.fork.source=<source root>` or `-Dysmef.fork.jar=<released jar>`. See the README for the full commands.
+2. Run the default official YSM JAR checks and the independent source/JAR matrix for OpenYSM and ModernYSM. See [testing](TESTING.en.md).
 3. When changing the generated format, check the `CACHE_KEY` change and how old manifests are rebuilt; when changing asynchronous or release logic, test "invalidated/replaced before the task completes" and double release.
 
 ### Minimum in-game matrix

@@ -2,7 +2,7 @@
 
 [English](ARCHITECTURE.en.md) · 简体中文
 
-> 基线：2026-12-04 的工作区源码（v1.10.3 + 当前工作区的架构修复与输入加固）。目标环境为 Minecraft 1.20.1、Forge 47、Epic Fight 20.14.17，以及官方 YSM 2.6.5、OpenYSM、ModernYSM。本文描述**当前实现**和**今后改动必须遵守的约束**；标为“待演进”的内容尚未实现。功能和配置说明见 [README](../README.md)。
+> 目标环境为 Minecraft 1.20.1、Forge 47、Epic Fight 20.14.17，以及官方 YSM 2.6.5、OpenYSM、ModernYSM。本文涵盖 1.11.0-rc.1 的模块边界和后续约束。标为“待演进”的内容尚未实现。[安装说明](../README.md) · [配置](USAGE.md)
 
 ## 1. 要守住的行为
 
@@ -172,7 +172,7 @@ stateDiagram-v2
 ### 自动检查
 
 1. 常规修改运行 `./gradlew test`。转换器或解析器改动补充真实模型/黄金样例，防止只测试自己的实现细节。
-2. 改动官方混淆版目标，运行默认的 jar 签名契约。改动 OpenYSM/ModernYSM 目标，用 `-Dysmef.fork=open|modern` 加 `-Dysmef.fork.source=<源码根目录>` 或 `-Dysmef.fork.jar=<发行包>` 运行 `MixinTargetSignatureTest`。完整命令见 README。
+2. 运行官方混淆版的默认 JAR 检查和 OpenYSM、ModernYSM 的独立源码及 JAR 检查。完整命令见[测试指南](TESTING.md)。
 3. 改动生成格式时核对 `CACHE_KEY` 变化及旧清单重建行为；改动异步或释放逻辑时测试“任务完成前失效/替换”和重复释放。
 
 ### 游戏内最小矩阵

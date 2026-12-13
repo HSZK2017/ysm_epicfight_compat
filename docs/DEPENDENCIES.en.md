@@ -2,7 +2,7 @@
 
 English · [简体中文](DEPENDENCIES.md)
 
-This document records the **v1.10.3 build baseline** and distinguishes the mods players install from the JARs maintainers compile against. Download from the upstream release pages; files may be renamed when placed in `libs/`, but their contents must not be modified. Version ranges come from this project's `mods.toml`; they do not mean every release in a range has been tested in game.
+This document records the **1.11.0-rc.1 build baseline** and distinguishes the mods players install from the JARs maintainers compile against. Download from the upstream release pages; files may be renamed when placed in `libs/`, but their contents must not be modified. Version ranges come from this project's `mods.toml`; they do not mean every release in a range has been tested in game.
 
 ## Runtime
 
@@ -15,7 +15,7 @@ This document records the **v1.10.3 build baseline** and distinguishes the mods 
 | EpicFight: TouhouLittleMaid (`ef_tlm`) | [1.1.1, Forge 1.20.1](https://modrinth.com/mod/epicfight_touhoulittlemaid/version/2vK2kKrN) is the compile baseline | Maid integration only; this project declares `1.1+` |
 | Epic Fight Avalon | [20.12.6.4, Forge 1.20.1](https://www.curseforge.com/minecraft/mc-mods/epic-fight-avalon/files/7619938) | Required when `ef_tlm` is installed: the `mods.toml` of its 1.1.1 JAR declares `epic_fight_avalon` as a mandatory dependency |
 
-To install this project, put only `YSM_EpicFight_Compat-1.20.1-1.10.3-all.jar` in the game's `mods` folder. It bundles `zstd-jni` and does not bundle Epic Fight, YSM, Touhou Little Maid, `ef_tlm`, or Avalon. Without maid integration, the last three optional mods are not needed. Clients and dedicated servers should use matching required mods; when the server has this mod, model packages a viewer is missing are downloaded from the server automatically (except auth models; see the server configuration in the README).
+To install this project, put only `YSM_EpicFight_Compat-1.20.1-<version>-all.jar` in the game's `mods` folder. It bundles `zstd-jni` and does not bundle Epic Fight, YSM, Touhou Little Maid, `ef_tlm`, or Avalon. Without maid integration, the last three optional mods are not needed. Clients and dedicated servers should use matching required mods; when the server has this mod, model packages a viewer is missing are downloaded from the server automatically (except auth models; see [server settings](USAGE.en.md)).
 
 ## Build inputs
 
@@ -32,5 +32,5 @@ These three JARs are currently tracked by Git, so they are also included in the 
 ## Maintenance and verification
 
 1. Before upgrading an upstream dependency, check the official release page, the `META-INF/mods.toml` inside the JAR, the file hashes, and the license; update `gradle.properties`, `build.gradle`, this project's `mods.toml`, and the Chinese and English READMEs and docs together. When replacing files in `libs/`, keep the version and checksum records in this table.
-2. Run `./gradlew.bat clean build`, `./scripts/summarize-tests.ps1`, and `./scripts/verify-release.ps1`. When upgrading a YSM fork, also run the `MixinTargetSignatureTest` from the README, then check rendering and integrations with the [in-game acceptance matrix](TESTING.en.md).
+2. Run the source build and tests from the [developer guide](DEVELOPMENT.en.md). Verify both forks against their sources and packaged JARs, then follow the [in-game matrix](TESTING.en.md) and [release checklist](RELEASING.md).
 3. When publishing, confirm that CI's build, tests, and JAR verification all passed for **the same commit**; upload only the `-all.jar` verified for that commit and its SHA-256. Do not use the JAR without the `-all` suffix as the player installation package.

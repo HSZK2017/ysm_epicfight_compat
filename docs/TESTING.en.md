@@ -10,7 +10,7 @@ The default `test` includes diagnostic and corpus-measurement cases. `@Tag("prob
 
 Cache regression tests use temporary meshes, runtime files, and texture bytes, and cover manifest generation, per-entry validation, same-length corruption, missing files, and cleanup of stale files. Deferred release tests cover release when due, requeueing, and immediate release on reload. `PivotRuleCorpusSweepTest`, `NeckRuleCorpusSweepTest`, and `ShoeLegStaticAuditTest` are measurement tools for a private sample library; the candidate rule differences in their reports are not predefined pass thresholds. Geometric invariants are verified by separate assertion tests.
 
-When updating OpenYSM or ModernYSM, provide the corresponding source locally and run the `MixinTargetSignatureTest` command from the README. Target checks for the official YSM JAR run in the default build; `everyConfiguredMixinIsCoveredBySomeContract` asserts that every mixin named in the two mixin configurations is covered by at least one check (official JAR, fork source/jar, or a class-literal target verified at compile time), so a new fork mixin that is not classified fails instead of being filtered out silently.
+When updating OpenYSM or ModernYSM, supply both source trees and both JARs as described in [release checks](#architecture-release-checks). Target checks for the official YSM JAR run in the default build; `everyConfiguredMixinIsCoveredBySomeContract` asserts that every mixin named in the two mixin configurations is covered by at least one check (official JAR, fork source/jar, or a class-literal target verified at compile time), so a new fork mixin that is not classified fails instead of being filtered out silently.
 
 ## In-game acceptance matrix
 
