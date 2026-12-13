@@ -719,9 +719,9 @@ public final class YsmMeshSecondaryMotion {
             if (model.skin != null && !model.skin.panels().isEmpty()) {
                 try {
                     prepared.cloth = ConnectedCloth.prepare(model.skin, mesh, parts.segments(), prepared.held);
-                    YSMEpicFightCompat.LOGGER.info("[cloth] {} connected {} panels, {} nodes, {} links, {} panel edges",
+                    YSMEpicFightCompat.LOGGER.info("[cloth] {} connected {} panels, {} nodes, {} links, {} panel edges, {} overlays",
                             model.modelId, model.skin.panels().size(), prepared.cloth.rest().length,
-                            prepared.cloth.links().length, prepared.cloth.edges().length);
+                            prepared.cloth.links().length, prepared.cloth.edges().length, model.skin.overlayParts().size());
                 } catch (RuntimeException e) {
                     YSMEpicFightCompat.LOGGER.warn("[cloth] {} retaining panel physics: {}", model.modelId, e.toString());
                 }

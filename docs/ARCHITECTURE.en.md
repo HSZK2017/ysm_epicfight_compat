@@ -2,7 +2,7 @@
 
 English · [简体中文](ARCHITECTURE.md)
 
-> Target environment for 1.11.0-rc.3 includes Minecraft 1.20.1, Forge 47, Epic Fight 20.14.17 and one of official YSM 2.6.5, OpenYSM or ModernYSM. This guide covers the implementation and design constraints. Items marked “planned” are still pending. [Installation](../README.en.md) · [Settings](USAGE.en.md)
+> Target environment for 1.11.0-rc.4 includes Minecraft 1.20.1, Forge 47, Epic Fight 20.14.17 and one of official YSM 2.6.5, OpenYSM or ModernYSM. This guide covers the implementation and design constraints. Items marked “planned” are still pending. [Installation](../README.en.md) · [Settings](USAGE.en.md)
 
 ## 1. Behavior to preserve
 

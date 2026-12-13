@@ -14,6 +14,7 @@ import yesman.epicfight.api.client.model.VertexBuilder;
  */
 public final class ClothSurface {
     private final SkinProfile skin;
+    private final java.util.List<String> parts;
     private final Vector3f[] shifts;
     private final Matrix4f root = new Matrix4f();
     private final Vector3f[] p = {new Vector3f(), new Vector3f(), new Vector3f()};
@@ -21,6 +22,9 @@ public final class ClothSurface {
 
     public ClothSurface(SkinProfile skin) {
         this.skin = skin;
+        var names = new java.util.ArrayList<>(skin.panels());
+        names.addAll(skin.overlayParts());
+        this.parts = java.util.List.copyOf(names);
         this.shifts = new Vector3f[skin.columns() * skin.rows()];
         for (int i = 0; i < shifts.length; i++) shifts[i] = new Vector3f();
     }
@@ -34,12 +38,20 @@ public final class ClothSurface {
 
     public Vector3f position(float[] xyz, int index, Vector3f out) {
         int i = index * 3;
-        return root.transformPosition(xyz[i], xyz[i + 1], xyz[i + 2], out)
-                .add(shifts[skin.vertices().get(index).node()]);
+        root.transformPosition(xyz[i], xyz[i + 1], xyz[i + 2], out);
+        SkinProfile.Paint paint = skin.vertices().get(index);
+        if (paint != null) return out.add(shifts[paint.node()]);
+        // Interpolate displacement, preserving the authored gap and thickness at rest.
+        SkinProfile.Overlay layer = skin.overlays().get(index);
+        int width = skin.columns(), a = layer.cell();
+        int b = a % width == width - 1 ? a - width + 1 : a + 1;
+        float u = layer.u(), v = layer.v();
+        return out.fma((1 - u) * (1 - v), shifts[a]).fma(u * (1 - v), shifts[b])
+                .fma((1 - u) * v, shifts[a + width]).fma(u * v, shifts[b + width]);
     }
 
     java.util.List<String> panels() {
-        return skin.panels();
+        return parts;
     }
 
     /** Same vertex consumer and material as the original pass, including outline and camera capture. */

@@ -2,7 +2,7 @@
 
 English · [简体中文](DEPENDENCIES.md)
 
-This document records the **1.11.0-rc.3 build baseline** and distinguishes the mods players install from the JARs maintainers compile against. Download from the upstream release pages; files may be renamed when placed in `libs/`, but their contents must not be modified. Version ranges come from this project's `mods.toml`; they do not mean every release in a range has been tested in game.
+This document records the **1.11.0-rc.4 build baseline** and distinguishes the mods players install from the JARs maintainers compile against. Download from the upstream release pages; files may be renamed when placed in `libs/`, but their contents must not be modified. Version ranges come from this project's `mods.toml`; they do not mean every release in a range has been tested in game.
 
 ## Runtime
 

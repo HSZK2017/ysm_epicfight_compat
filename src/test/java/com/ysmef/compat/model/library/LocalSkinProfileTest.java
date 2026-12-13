@@ -67,6 +67,47 @@ class LocalSkinProfileTest {
     }
 
     @Test
+    void overlayMustCoverExactlyTheDeclaredPartWithoutOverwritingWeights() throws Exception {
+        JsonObject parts = mesh.getAsJsonObject("parts");
+        for (int i = 0; i < 4; i++) {
+            String name = "y/" + "ABCD".charAt(i);
+            int start = i * 4;
+            JsonObject part = new JsonObject();
+            var indices = new com.google.gson.JsonArray();
+            for (int offset : new int[]{0,1,2,2,3,0}) {
+                indices.add(start + offset);
+                indices.add(0);
+                indices.add(0);
+            }
+            part.add("array", indices);
+            parts.add(name, part);
+        }
+        var joints = new com.google.gson.JsonArray();
+        for (int i = 0; i < 16; i++) { joints.add(i >= 12 ? 4 : 7); joints.add(0); }
+        mesh.getAsJsonObject("vindices").add("array", joints);
+        JsonObject before = mesh.deepCopy();
+        String source = """
+                {"version":2,"meshSha256":"%s","cloth":{"columns":3,"panels":["A","B","C"],"swing":0.5,
+                "overlays":{"D":[[12,2,0,0],[13,2,1,0],[14,2,1,1],[15,2,0,1]]}},
+                "vertices":[[0,0,{"Torso":1}],[1,1,{"Torso":1}],[2,4,{"Torso":1}],[3,3,{"Torso":1}],
+                [4,1,{"Torso":1}],[5,2,{"Torso":1}],[6,5,{"Torso":1}],[7,4,{"Torso":1}],
+                [8,2,{"Torso":1}],[9,0,{"Torso":1}],[10,3,{"Torso":1}],[11,5,{"Torso":1}]]}
+                """.formatted(LocalSkinProfile.meshHash(mesh));
+        for (String invalid : new String[]{source.replace("\"D\"", "\"Z\""), source.replace(",[15,2,0,1]", ""),
+                source.replace("[15,2", "[16,2"), source.replace("[15,2", "[0,2"),
+                source.replace("[15,2", "[15,3"), source.replace("[15,2,0,1]", "[15,2,0,1.1]")}) {
+            new LocalSkinProfile("test", invalid.getBytes(StandardCharsets.UTF_8)).apply("fixture", mesh, runtime);
+            assertEquals(before, mesh);
+            assertFalse(runtime.has("skin"));
+        }
+        new LocalSkinProfile("test", source.getBytes(StandardCharsets.UTF_8)).apply("fixture", mesh, runtime);
+        var skin = SkinProfile.parse(runtime.getAsJsonObject("skin"));
+        assertEquals(4, skin.overlays().size());
+        assertEquals(12, skin.vertices().size());
+        assertEquals(4, mesh.getAsJsonObject("vindices").getAsJsonArray("array").get(30).getAsInt());
+    }
+
+    @Test
     void missingClothCornerRejectsTheWholeGrid() throws Exception {
         JsonObject before = mesh.deepCopy();
         apply(LocalSkinProfile.meshHash(mesh), """

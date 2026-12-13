@@ -2,6 +2,12 @@
 
 [首页](README.md) · [English](README.en.md) · [稳定版下载 / Latest stable](https://github.com/HSZK2017/ysm_epicfight_compat/releases/latest) · [发布流程 / Release checklist](docs/RELEASING.md)
 
+## 1.11.0-rc.4 · 候选版本 / Release candidate
+
+**尚未发布。** 本地配置版本 2 可将围裙等外层的顶点绑定到下方裙片。原版本 1 配置保持可用。高抬腿时仍可能发生层间穿透。[安装与实机记录](docs/releases/1.11.0-rc.4.md)
+
+**Unreleased.** Version 2 profiles can attach additional fabric layers to the connected grid. Version 1 remains supported. High leg lifts can still cause clipping.
+
 ## 1.11.0-rc.3 · 候选版本 / Release candidate
 
 **尚未发布。** 修复玩家重生后战斗模式可能一直沿用旧模型的问题。闭环裙摆增加有位移上限的长边碰撞修正。实机跑跳仍可能局部穿模。[复现与验证](docs/releases/1.11.0-rc.3.md)

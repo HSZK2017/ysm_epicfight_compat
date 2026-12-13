@@ -12,7 +12,19 @@ import java.util.ArrayList;
 
 /** Local, mesh-specific paint. Grid columns wrap. Row zero stays attached to the waist. */
 public record SkinProfile(Map<Integer, Vector3f> pivots, Map<Integer, Paint> vertices,
-                          int columns, List<String> panels, float swing) {
+                          int columns, List<String> panels, float swing, Map<Integer, Overlay> overlays) {
+    public SkinProfile(Map<Integer, Vector3f> pivots, Map<Integer, Paint> vertices,
+                       int columns, List<String> panels, float swing) {
+        this(pivots, vertices, columns, panels, swing, Map.of());
+    }
+
+    /** A second fabric layer follows a point on a grid cell, without pulling on the solver. */
+    public record Overlay(String part, int cell, float u, float v) {}
+
+    public List<String> overlayParts() {
+        return overlays.values().stream().map(Overlay::part).distinct().sorted().toList();
+    }
+
     public record Paint(int node, int[] joints, float[] weights) {}
 
     public int rows() {
@@ -20,7 +32,8 @@ public record SkinProfile(Map<Integer, Vector3f> pivots, Map<Integer, Paint> ver
     }
 
     public static SkinProfile parse(JsonObject json) {
-        require(integer(json.get("version")) == 1, "unknown version");
+        int version = integer(json.get("version"));
+        require(version == 1 || version == 2, "unknown version");
         Map<Integer, Vector3f> pivots = new HashMap<>();
         if (json.has("pivots")) {
             for (var entry : json.getAsJsonObject("pivots").entrySet()) {
@@ -70,8 +83,29 @@ public record SkinProfile(Map<Integer, Vector3f> pivots, Map<Integer, Paint> ver
             for (i = 0; i < weights.length; i++) weights[i] /= sum;
             require(paint.put(index, new Paint(node, joints, weights)) == null, "duplicate vertex");
         }
+        Map<Integer, Overlay> overlays = new HashMap<>();
+        if (json.has("cloth") && json.getAsJsonObject("cloth").has("overlays")) {
+            require(version == 2, "cloth overlays require version 2");
+            var layers = json.getAsJsonObject("cloth").getAsJsonObject("overlays");
+            require(layers.size() > 0 && layers.size() + panels.size() <= 512, "invalid overlay count");
+            for (var layer : layers.entrySet()) {
+                String name = layer.getKey();
+                JsonArray bindings = layer.getValue().getAsJsonArray();
+                require(!name.isBlank() && !panels.contains(name) && bindings.size() > 0, "invalid overlay part");
+                for (JsonElement element : bindings) {
+                    JsonArray row = element.getAsJsonArray();
+                    require(row.size() == 4 && paint.size() + overlays.size() < 32768, "invalid overlay vertex");
+                    int index = integer(row.get(0)), cell = integer(row.get(1));
+                    float u = number(row.get(2)), v = number(row.get(3));
+                    require(index >= 0 && !paint.containsKey(index) && cell >= 0 && cell < panels.size()
+                            && u >= 0 && u <= 1 && v >= 0 && v <= 1, "invalid overlay binding");
+                    require(overlays.put(index, new Overlay(name, cell, u, v)) == null, "duplicate overlay vertex");
+                }
+            }
+        }
+        require(version == 1 || !overlays.isEmpty(), "version 2 requires cloth overlays");
         require(!paint.isEmpty() || !pivots.isEmpty(), "empty profile");
-        return new SkinProfile(Map.copyOf(pivots), Map.copyOf(paint), columns, List.copyOf(panels), swing);
+        return new SkinProfile(Map.copyOf(pivots), Map.copyOf(paint), columns, List.copyOf(panels), swing, Map.copyOf(overlays));
     }
 
     private static float number(JsonElement e) {

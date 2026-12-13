@@ -80,8 +80,8 @@ record LocalSkinProfile(String signature, byte[] bytes) {
             validate(mesh, skin);
             replaceWeights(mesh, skin);
             runtime.add("skin", json);
-            YSMEpicFightCompat.LOGGER.info("[skin] {} applied {} vertices, {} pivots, {} panels",
-                    id, skin.vertices().size(), skin.pivots().size(), skin.panels().size());
+            YSMEpicFightCompat.LOGGER.info("[skin] {} applied {} vertices, {} pivots, {} panels, {} overlay vertices",
+                    id, skin.vertices().size(), skin.pivots().size(), skin.panels().size(), skin.overlays().size());
         } catch (RuntimeException | StackOverflowError e) {
             YSMEpicFightCompat.LOGGER.warn("[skin] {} rejected, using original bindings: {}", id, e.toString());
         }
@@ -91,14 +91,26 @@ record LocalSkinProfile(String signature, byte[] bytes) {
         int columns = skin.columns();
         Map<Integer, String> owner = new HashMap<>();
         Set<Integer> found = new HashSet<>();
+        Set<String> layers = new HashSet<>(skin.overlayParts());
+        Set<Integer> attached = new HashSet<>();
         for (var entry : mesh.getAsJsonObject("parts").entrySet()) {
             String name = entry.getKey();
-            int cell = name.startsWith(YSMMesh.BONE_PART_PREFIX)
-                    ? skin.panels().indexOf(name.substring(YSMMesh.BONE_PART_PREFIX.length())) : -1;
+            String part = name.startsWith(YSMMesh.BONE_PART_PREFIX)
+                    ? name.substring(YSMMesh.BONE_PART_PREFIX.length()) : "";
+            int cell = skin.panels().indexOf(part);
+            boolean layer = layers.contains(part);
             JsonArray indices = entry.getValue().getAsJsonObject().getAsJsonArray("array");
             Set<Integer> corners = new HashSet<>();
             for (int i = 0; i < indices.size(); i += 3) {
                 int v = indices.get(i).getAsInt();
+                SkinProfile.Overlay binding = skin.overlays().get(v);
+                if (layer || binding != null) {
+                    if (binding == null || !binding.part().equals(part)) {
+                        throw new IllegalArgumentException("incomplete or shared overlay " + name);
+                    }
+                    attached.add(v);
+                    continue;
+                }
                 SkinProfile.Paint paint = skin.vertices().get(v);
                 if (paint != null) {
                     String previous = owner.put(v, name);
@@ -117,6 +129,7 @@ record LocalSkinProfile(String signature, byte[] bytes) {
                 found.add(cell);
             }
         }
+        if (attached.size() != skin.overlays().size()) throw new IllegalArgumentException("unknown overlay vertex");
         if (found.size() != skin.panels().size() || owner.size() != skin.vertices().size()) {
             throw new IllegalArgumentException("unknown panel or vertex");
         }

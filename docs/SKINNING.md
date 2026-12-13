@@ -12,6 +12,12 @@
 4. 分别检查站立、行走、转向、跑跳、下落、多人同模、光影和相机捕获。重点观察腰部是否固定、末列能否带动首列、同一实体的不同渲染阶段是否重复积分。
 5. 移走配置并重启即可恢复默认绑定。增删改配置会在下次模型缓存检查时触发转换。无须删除整个缓存。
 
+## 围裙和其他外层布料
+
+没有外层时沿用版本 1。需要围裙跟随裙身时，把配置的 `version` 改为 `2`，并在 `cloth` 中添加 `overlays`。它以模型的部件名为键，值为该部件所有顶点的绑定数组。每一行是 `[顶点索引, 裙片序号, u, v]`。序号从 0 开始，对应 `panels`。u 从当前列指向下一列，末列绕回首列。v 从腰侧指向下摆。两者均取 0 到 1，与贴图坐标无关。
+
+外层只跟随四角位移，不给主裙摆额外施力。保留原始厚度和绑定间距，仍可能发生层间穿透。外层不能同时属于主裙片或列入 `vertices`。部件缺角、重复、跨部件共用顶点、越界均会拒绝整个配置并记录原因。核对日志 `[skin]` 的外层顶点数和 `[cloth]` 的外层部件数。旧客户端需要配套的版本 1 文件。
+
 ## Profile format
 
 The local file lives at `config/ysm_epicfight_compat/skinning/<model ID>.json`. Each client needs its own matching copy. Restart after changes. The model and textures stay in YSM. The following example illustrates two painted vertices without a connected garment. Replace the hash and indices with values from the original generated mesh.
@@ -46,3 +52,9 @@ The model worker prepares distance, shear, bend and panel edge constraints. Each
 When active, the cloth solver works on CPU and emits the solved triangles through the current pass's vertex consumer. The original panels are excluded from that draw after emission and their visibility is restored in cleanup. Other parts keep the regular renderer. The direct desktop GL and GLES shaders accept one to four influences. A missing or held segment disables the connected pass for the entire grid and logs a warning. The setting for secondary motion controls simulation, while the weights and calibrated pivots remain in effect.
 
 For testing, verify `[skin]` on conversion and `[cloth]` when battle physics starts. Test with and without the profile. Move the JSON out and restart to restore the original mapping.
+
+### Optional fabric layers
+
+Use version 1 for the original grid. Version 2 requires a nonempty `cloth.overlays` object. Map each additional part name to rows of `[positionIndex, panelIndex, u, v]`. Supply every position of that part exactly once. Use zero-based indices into the generated mesh and the panel list. The two coordinates are fractions in [0, 1] along the ring and down the garment, independent of texture coordinates. The last column wraps to the first.
+
+Overlay parts follow bilinearly interpolated corner displacements without loading the solver with another layer of mass. They retain their original offset at rest. This provides one-way coupling with no inter-layer collision guarantee. The combined limit is 512 parts and 32,768 bound positions. Keep overlay positions separate from the painted `vertices` array. Mismatched part ownership, missing positions and invalid coordinates reject the profile before any weights are changed.
