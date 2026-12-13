@@ -180,9 +180,23 @@ final class ConnectedCloth {
         return margins;
     }
 
+    // If a moving thigh passes through a long edge, nearest-point projection can push
+    // the edge farther inside the skirt. Keep the midpoint on its original side of the
+    // thigh. Bound the push so that a fast leg cannot stretch both neighbouring panels
+    // by the full penetration depth in a single iteration.
+    static float edgeContact(float lateral, float depth, float projected, float radius, float scale) {
+        if (Math.abs(lateral) >= radius || Math.abs(depth) <= 0.5f * radius) return 0;
+        float sign = Math.signum(depth);
+        float clearance = scale * Math.min(Math.abs(depth), radius + 0.012f);
+        float penetration = clearance - sign * projected;
+        if (penetration <= 0) return 0;
+        return sign * Math.min(0.33f * penetration, scale * radius * 0.20f);
+    }
+
     private void constrain(Pattern grid, Vector3f[] p, float scale, YsmBodyColliders body) {
         int width = grid.skin.columns();
-        for (int pass = 0; pass < 8; pass++) {
+        final int passes = 8;
+        for (int pass = 0; pass < passes; pass++) {
             for (int k = 0; k < grid.links.length; k++) {
                 Link link = grid.links[(pass & 1) == 0 ? k : grid.links.length - 1 - k];
                 Vector3f a = p[link.a], b = p[link.b];
@@ -246,8 +260,21 @@ final class ConnectedCloth {
                     }
                     body.resolveCloth(p[i], velocity.zero(), j, contact[j][i * 2] * scale);
                     // Long hems can cross a thigh with both end points outside it.
-                    Vector3f next = p[neighbour(i, 1, width)];
+                    int neighbour = neighbour(i, 1, width);
+                    Vector3f next = p[neighbour];
                     p[i].lerp(next, 0.5f, point);
+                    // Leave two passes for length constraints and ordinary capsule contact.
+                    if (thigh && pass < passes - 2) {
+                        Vector3f a = grid.rest[i], b = grid.rest[neighbour];
+                        float push = edgeContact((a.x + b.x) * 0.5f - volume.x(),
+                                (a.z + b.z) * 0.5f - volume.z(), point.sub(centre, scratch).dot(front),
+                                volume.radius(), scale);
+                        if (push != 0) {
+                            p[i].fma(push, front);
+                            next.fma(push, front);
+                            p[i].lerp(next, 0.5f, point);
+                        }
+                    }
                     scratch.set(point);
                     if (body.resolveCloth(point, velocity.zero(), j, contact[j][i * 2 + 1] * scale)) {
                         point.sub(scratch);

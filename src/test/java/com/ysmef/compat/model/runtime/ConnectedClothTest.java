@@ -57,6 +57,20 @@ class ConnectedClothTest {
     }
 
     @Test
+    void crossingTheThighAxisKeepsTheOriginalSideWithoutAnUnboundedKick() {
+        // A front and back edge have each travelled through the thigh to the other side.
+        float push = ConnectedCloth.edgeContact(0, .15f, -.2f, .1f, 1);
+        assertEquals(.02f, push, 1e-6f);
+        assertEquals(-push, ConnectedCloth.edgeContact(0, -.15f, .2f, .1f, 1), 1e-6f);
+        assertEquals(2 * push, ConnectedCloth.edgeContact(0, .15f, -.4f, .1f, 2), 1e-6f);
+        // At rest there may already be less space than the capsule radius.
+        assertEquals(0, ConnectedCloth.edgeContact(0, .07f, .07f, .1f, 1));
+        assertEquals(0, ConnectedCloth.edgeContact(0, -.15f, -.2f, .1f, 1));
+        assertEquals(0, ConnectedCloth.edgeContact(.2f, .15f, -.2f, .1f, 1));
+        assertEquals(0, ConnectedCloth.edgeContact(0, .01f, -.2f, .1f, 1));
+    }
+
+    @Test
     void anImpulseReachesBothNeighboursAcrossTheWrapAndTheNextRow() {
         var cloth = new ConnectedCloth(pattern());
         deltas[0].translation(.3f, 0, .4f);

@@ -2,6 +2,12 @@
 
 [首页](README.md) · [English](README.en.md) · [稳定版下载 / Latest stable](https://github.com/HSZK2017/ysm_epicfight_compat/releases/latest) · [发布流程 / Release checklist](docs/RELEASING.md)
 
+## 1.11.0-rc.3 · 候选版本 / Release candidate
+
+**尚未发布。** 修复玩家重生后战斗模式可能一直沿用旧模型的问题。闭环裙摆增加有位移上限的长边碰撞修正。实机跑跳仍可能局部穿模。[复现与验证](docs/releases/1.11.0-rc.3.md)
+
+**Unreleased.** On rejoining a level, the server replays the current model selection to an already connected player. Skirt edges receive a bounded contact correction. Some clipping remains during movement.
+
 ## 1.11.0-rc.2 · 候选版本 / Release candidate
 
 **尚未发布。** 支持按模型加载本地权重、校准绑定转轴和闭环裙摆物理。直接 GPU 路径支持每个顶点最多四个关节。新增真实动作回放、接缝和失效检测。[候选版说明](docs/releases/1.11.0-rc.2.md)
