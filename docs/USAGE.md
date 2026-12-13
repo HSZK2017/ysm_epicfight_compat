@@ -62,7 +62,7 @@ ModernYSM 下，本模组 GPU 路径跟随其 `UseGpuRenderer` / `UseCompatibili
 | 升级依赖后重复渲染或换装失效 | 检查 YSM 分支和 Mixin 目标签名；方法未匹配时可能没有日志 |
 | GPU 不可用 | 自动选择可用回退路径；GPU 直连需桌面 GL 4.3+ / GLES 3.1+，本模组 CPU 路径需 GL 3.3+ / GLES 3.0+ |
 | 使用 Iris / Oculus 光影包 | GPU / CPU 直连让位光影计算路径；优化 Iris 路径默认开启，异常时可加 `-Dysm_ef_compat.disable_iris_compute_path=true` 回退 |
-| 奔跑或下落时裙摆穿入腿部 | 转换器每个顶点只绑定一个关节。先检查裙片关节归属、绑定间距和跨步姿势。单模型物理覆盖可以限制摆动，不能改变顶点权重。 |
+| 奔跑或下落时裙摆穿入腿部 | 默认使用单关节绑定。若模型作者提供了[本地权重和闭环配置](SKINNING.md)，核对模型版本及 `[skin]`、`[cloth]` 日志。物理覆盖只调整摆动。 |
 | 头顶发片或尾巴脱离 | 1.10.0 增加贴头几何固定和连续尾巴关节归属修复；若特定模型仍异常，可用模型专属 `physics_overrides` 限制对应骨骼 |
 | YSM 与 EF 同时加载时的旧版兼容性警告 | 本模组只拦截这条针对 Epic Fight 的提示；YSM 的其他加载警告仍正常显示 |
 | WebP / AVIF 贴图不显示 | 依赖 YSM 的反射解码支持；相应实现缺失时跳过并告警。支持 PNG / JPEG，不支持 BMP |

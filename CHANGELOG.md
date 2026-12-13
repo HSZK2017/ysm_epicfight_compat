@@ -2,6 +2,12 @@
 
 [首页](README.md) · [English](README.en.md) · [稳定版下载 / Latest stable](https://github.com/HSZK2017/ysm_epicfight_compat/releases/latest) · [发布流程 / Release checklist](docs/RELEASING.md)
 
+## 1.11.0-rc.2 · 候选版本 / Release candidate
+
+**尚未发布。** 支持按模型加载本地权重、校准绑定转轴和闭环裙摆物理。直接 GPU 路径支持每个顶点最多四个关节。新增真实动作回放、接缝和失效检测。[候选版说明](docs/releases/1.11.0-rc.2.md)
+
+**Unreleased.** Local profiles can supply up to four influences, calibrated pivots and a connected skirt. The direct GPU path accepts painted vertices. New tests cover clip sampling, seam propagation and failed publication.
+
 ## 1.11.0-rc.1 · 候选版本 / Release candidate
 
 **尚未发布。** 本次包括战斗模式自定义、武器图层、残影显隐、二次运动、渲染状态、资源回收和模型传输改进。部分模型的裙摆仍可能穿模。具体范围见[候选版说明](docs/releases/1.11.0-rc.1.md)和[修复审计](review/repair-effect-audit-2026-12-12.md)。

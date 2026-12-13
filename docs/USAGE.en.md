@@ -62,7 +62,7 @@ If a part of a particular model is still treated as swinging when it should rema
 | Duplicate rendering or broken part selection after a dependency update | Check the YSM fork and Mixin target signatures; a missing optional method hook may produce no log message |
 | GPU rendering is unavailable | The mod selects an available fallback. Direct GPU needs desktop GL 4.3+ / GLES 3.1+; this mod's CPU path needs GL 3.3+ / GLES 3.0+ |
 | Iris / Oculus shader packs | Direct GPU / CPU drawing yields to a shader compatible path. The optimized Iris path is enabled by default; use `-Dysm_ef_compat.disable_iris_compute_path=true` to fall back if it misbehaves |
-| Skirt intersects legs when sprinting or falling | The converter binds each vertex to one joint. Long strides can expose a mismatch between torso-bound panels and leg motion. Inspect joint assignment and bind clearance before tuning physics. A per-model override changes movement only. |
+| Skirt intersects legs when sprinting or falling | Bindings are rigid by default. For [local paint and connected skirts](SKINNING.md), match the profile to the model revision and check the `[skin]` and `[cloth]` logs. Physics overrides only adjust motion. |
 | Hair on top of the head or tail sections detach | Version 1.10.0 adds geometric head contact and consistent joint binding along tails. A remaining model specific issue can be constrained with `physics_overrides` |
 | Old YSM / Epic Fight compatibility warning appears | This mod intercepts only that Epic Fight warning in supported YSM builds; other YSM loading warnings are retained |
 | WebP / AVIF textures do not appear | Decoding depends on YSM's reflective support. If unavailable, the texture is skipped with a warning. PNG and JPEG are supported; BMP is not |

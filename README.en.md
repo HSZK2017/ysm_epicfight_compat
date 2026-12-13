@@ -22,9 +22,9 @@ Use **Minecraft 1.20.1 · Forge 47.x · Java 17**. Install [Epic Fight](https://
 
 ## Development version
 
-**1.11.0-rc.1** is a release candidate with changes to afterimage visibility, collision coordinates, render state restoration and resource management. See the [candidate notes](docs/releases/1.11.0-rc.1.md) for coverage and limitations. Use the stable download above for regular play.
+**1.11.0-rc.2** is an unreleased candidate. It adds local per-model joint weights, pivot calibration and closed skirt simulation. [Setup and checks](docs/releases/1.11.0-rc.2.md) · [Profile format](docs/SKINNING.md)
 
-**Known limit** — skirts can still clip during long strides. Each converted vertex currently binds to one joint. The role of skirt weights and leg poses needs further testing.
+**Known limits**　Connected skirts require a matching local profile. Other models keep their existing binding and physics. High kicks and falls may still cause clipping or stretching. Use the stable release above for regular play.
 
 ## Documentation
 

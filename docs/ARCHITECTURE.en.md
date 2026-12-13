@@ -2,7 +2,7 @@
 
 English · [简体中文](ARCHITECTURE.md)
 
-> Target environment for 1.11.0-rc.1 includes Minecraft 1.20.1, Forge 47, Epic Fight 20.14.17 and one of official YSM 2.6.5, OpenYSM or ModernYSM. This guide covers the implementation and design constraints. Items marked “planned” are still pending. [Installation](../README.en.md) · [Settings](USAGE.en.md)
+> Target environment for 1.11.0-rc.2 includes Minecraft 1.20.1, Forge 47, Epic Fight 20.14.17 and one of official YSM 2.6.5, OpenYSM or ModernYSM. This guide covers the implementation and design constraints. Items marked “planned” are still pending. [Installation](../README.en.md) · [Settings](USAGE.en.md)
 
 ## 1. Behavior to preserve
 
@@ -148,6 +148,7 @@ Rules:
 
 - `YsmPhysicsParts` builds parts from model bones and meshes; `YsmHeadContactConstraint` decides whether geometry touching the head stays rigid, with the contact measurements supplied by the separate `YsmContactGeometry`, which must not depend back on `YsmPhysicsParts` or the per-frame solver; `YsmPhysicsTopology` only computes chain size and neighboring panels; `YsmPhysicsMotionLimits` provides the whole-chain budget and drag limits by part type. Rules are based on geometry and type, not branches on individual model IDs.
 - The same `YSMMesh` is drawn by many entities. Model geometry, chain topology, and the bind shape of colliders can be shared; integrator state, frame time, current collider positions, and output matrices must belong to each entity. Physics caches must not be keyed by mesh or UUID alone: the same UUID can appear in different saves, and even if an entity reuses its object, its state must be rebuilt when the world object changes.
+- [Local skinning](SKINNING.md) validates paint against the generated mesh hash. Conversion supplies weights and pivots. The physics worker prepares a closed lattice shared across per-entity simulations. Each pass submits the solved panels to its triangle buffer, restores visibility and leaves other parts on the selected backend.
 - `YsmDynamicBoneSolver` integrates a single pendulum and handles the center of mass and body collisions; `YsmPhysicsCoupling` propagates swing between neighboring panels relative to each panel's rest pose, not by averaging absolute orientations, which would erase the skirt's original flare; `YsmMeshSecondaryMotion` orchestrates EF poses, collisions, coupling, limits, and the final mesh transforms. After coupling or limits change a direction, the solver state, logged angles, and drawn quaternions must all point to the same result; body collisions must be rechecked after coupling.
 - A garment chain must not simply add up per-joint maximum angles, or a three-segment short skirt chain could fold to 120°. A leg capsule must not be skipped entirely just because the skirt root lies inside the leg; only collisions that cannot be satisfied, because the rest center of mass is already inside the capsule, are skipped. New physics rules must verify at least these two invariants with real models and running input.
 

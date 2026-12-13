@@ -45,7 +45,7 @@ Collision probes verify mesh geometry at query time separately from the publishe
 
 ### Runtime effects and negative controls
 
-With JDK 17, run `./gradlew.bat -I scripts/audit/controls.init.gradle verifyRepairControls`. The 16 controls run first. Isolated class loaders then break one implementation at a time. Only an assertion failure in the specified test counts as a detection. The audit leaves the compiled classes and the full suite's XML intact.
+With JDK 17, run `./gradlew.bat -I scripts/audit/controls.init.gradle verifyRepairControls`. The 20 controls run first. Isolated class loaders then break one implementation at a time. Only an assertion failure in the specified test counts as a detection. The audit leaves the compiled classes and the full suite's XML intact.
 
 For development, copy the real OpenYSM JAR to `build/smoke-dependencies/ysm-smoke-open.jar` and run `./gradlew.bat runClient '-Pysmef.smoke=true' '-Pysmef.smoke.effects=true' '-Pysmef.smoke.ysmVersion=open'`. Compilation uses official YSM and the selected fork replaces it at runtime. Production mappings need a separate check.
 
