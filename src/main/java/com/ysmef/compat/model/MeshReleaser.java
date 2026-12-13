@@ -2,7 +2,7 @@ package com.ysmef.compat.model;
 
 /**
  * Render-path resource releaser, implemented by the GPU / CPU skinning
- * packages and registered through {@link YSMMeshLibrary#registerMeshReleaser}.
+ * packages and registered through {@link com.ysmef.compat.model.library.YSMMeshLibrary#registerMeshReleaser}.
  *
  * Inverts the old model -> gpu/cpu dependency: the mesh library and the
  * texture store release resources through this interface instead of calling

@@ -2,8 +2,6 @@ package com.ysmef.compat.network;
 
 import com.ysmef.compat.YSMEpicFightCompat;
 import com.ysmef.compat.config.YSMCompatConfig;
-import com.ysmef.compat.network.message.C2SModelDownloadPacket;
-import com.ysmef.compat.network.message.C2SModelQueryPacket;
 import com.ysmef.compat.ysm.ModelBlob;
 import com.ysmef.compat.ysm.ServerModelOverlay;
 import com.ysmef.compat.ysm.YsmModelPackage;
@@ -25,6 +23,8 @@ import java.util.concurrent.ConcurrentLinkedQueue;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.atomic.AtomicInteger;
+import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.TimeUnit;
 import java.util.stream.Stream;
 
 /**
@@ -51,7 +51,7 @@ public final class ModelTransferClient {
         void availabilityChanged(String modelId, boolean sourceReplaced);
     }
 
-    private enum Phase { QUERIED, CHECKING, DOWNLOADING, LOCAL, SERVER_COPY, UNAVAILABLE }
+    private enum Phase { QUERIED, WAITING, CHECKING, DOWNLOADING, LOCAL, SERVER_COPY, UNAVAILABLE }
 
     private record State(Phase phase, String detail, long sinceMillis) {
         static State of(Phase phase, String detail) {
@@ -75,6 +75,14 @@ public final class ModelTransferClient {
     private static final Map<String, State> MODELS = new ConcurrentHashMap<>();
     private static final Queue<Runnable> MAIN = new ConcurrentLinkedQueue<>();
     private static final AtomicInteger SESSION = new AtomicInteger();
+    private static final ChunkReceiveWindow RECEIVE = new ChunkReceiveWindow(16L * 1024 * 1024);
+    private record Offer(String sha256, long size, Path overlayRoot, long maxBytes) {}
+    private static final ModelDownloadQueue<Offer> DOWNLOADS = new ModelDownloadQueue<>();
+    private static final AtomicBoolean SWEEP_PENDING = new AtomicBoolean();
+    private static final long SWEEP_INTERVAL_NANOS = TimeUnit.SECONDS.toNanos(1);
+    private static long lastSweepNanos = System.nanoTime(); // client thread only
+    private static final long FIRST_CHUNK_TIMEOUT_NANOS = TimeUnit.MINUTES.toNanos(2);
+    private static final long CHUNK_IDLE_TIMEOUT_NANOS = TimeUnit.MINUTES.toNanos(1);
     private static volatile Listener listener = (modelId, replaced) -> {};
     /** Whether the connected server answers model queries; false until its handshake says so. */
     private static volatile boolean serverSupportsTransfer;
@@ -91,6 +99,7 @@ public final class ModelTransferClient {
         final OutputStream out;
         long total = -1L;
         long received;
+        long lastProgressNanos = System.nanoTime();
 
         Incoming(String modelId, String sha256, long maxBlobBytes, Path overlayRoot, Path spool, OutputStream out) {
             this.modelId = modelId;
@@ -146,12 +155,18 @@ public final class ModelTransferClient {
             return;
         }
         if (current.phase() == Phase.DOWNLOADING) {
-            // A fresh answer mid-download means the server dropped that transfer (its file changed).
+            // A new offer or rejection ends the old receive stream before a possible retry.
             IO.execute(() -> abort(modelId));
         }
-        int session = SESSION.get();
         switch (status) {
             case SAME_FILES -> useLocal(modelId);
+            case BUSY -> {
+                if (DOWNLOADS.busy(modelId, System.nanoTime()) == ModelDownloadQueue.Retry.QUEUED) {
+                    MODELS.put(modelId, State.of(Phase.WAITING, "waiting to retry a busy server"));
+                } else {
+                    settleUnavailable(modelId, status.description());
+                }
+            }
             case AVAILABLE -> {
                 long maxBytes = maxDownloadBytes();
                 if (!ServerModelOverlay.isValidServerId(serverId) || !ModelBlob.isSha256Hex(sha256) || size < 0) {
@@ -160,9 +175,9 @@ public final class ModelTransferClient {
                     settleUnavailable(modelId, "it is " + (size >> 20) + " MiB, over this client's limit "
                             + "(maxDownloadedModelSizeMiB)");
                 } else {
-                    MODELS.put(modelId, State.of(Phase.CHECKING, ""));
+                    MODELS.put(modelId, State.of(Phase.WAITING, ""));
                     Path overlayRoot = CACHE_ROOT.resolve(serverId).toAbsolutePath().normalize();
-                    IO.execute(() -> check(session, modelId, sha256, size, overlayRoot, maxBytes));
+                    DOWNLOADS.offer(modelId, new Offer(sha256, size, overlayRoot, maxBytes));
                 }
             }
             default -> {
@@ -177,7 +192,18 @@ public final class ModelTransferClient {
     /** Network thread: one slice of a requested package. */
     public static void onChunk(String modelId, long offset, long total, byte[] data) {
         int session = SESSION.get();
-        IO.execute(() -> append(session, modelId, offset, total, data));
+        ChunkReceiveWindow.Admission admission = RECEIVE.accept(session, modelId, offset, total, data.length);
+        if (admission.abort()) {
+            IO.execute(() -> {
+                if (session != SESSION.get()) return;
+                Incoming incoming = INCOMING.get(modelId);
+                if (incoming != null) fail(session, incoming, "invalid slice or receive window exceeded");
+            });
+        } else if (admission.lease() != null) {
+            IO.execute(() -> {
+                try (var lease = admission.lease()) { append(session, modelId, offset, total, data); }
+            });
+        }
     }
 
     /** Main thread (client tick): apply results the background thread produced. */
@@ -190,13 +216,37 @@ public final class ModelTransferClient {
                 YSMEpicFightCompat.LOGGER.warn("YSM-EF Compat: model transfer update failed", t);
             }
         }
+        int session = SESSION.get();
+        long now = System.nanoTime();
+        ModelDownloadQueue.Work<Offer> next = DOWNLOADS.poll(now);
+        if (next != null) {
+            Offer offer = next.offer();
+            MODELS.put(next.modelId(), State.of(Phase.CHECKING, ""));
+            IO.execute(() -> check(session, next.modelId(), offer.sha256(), offer.size(),
+                    offer.overlayRoot(), offer.maxBytes()));
+        }
+        String active = DOWNLOADS.activeModelId();
+        State state = active == null ? null : MODELS.get(active);
+        if (state != null && state.phase() == Phase.DOWNLOADING
+                && now - lastSweepNanos >= SWEEP_INTERVAL_NANOS
+                && SWEEP_PENDING.compareAndSet(false, true)) {
+            lastSweepNanos = now;
+            IO.execute(() -> {
+                try {
+                    expireIncoming(session, System.nanoTime());
+                } finally {
+                    SWEEP_PENDING.set(false);
+                }
+            });
+        }
     }
 
     /** Main thread: the connection ended. Server copies stop standing in for local models. */
     public static void clear() {
-        SESSION.incrementAndGet();
+        RECEIVE.reset(SESSION.incrementAndGet());
         serverSupportsTransfer = false;
         MODELS.clear();
+        DOWNLOADS.clear();
         MAIN.clear();
         IO.execute(() -> {
             for (String modelId : java.util.List.copyOf(INCOMING.keySet())) {
@@ -216,7 +266,7 @@ public final class ModelTransferClient {
             return false;
         }
         return switch (state.phase()) {
-            case DOWNLOADING -> true;
+            case WAITING, DOWNLOADING -> true;
             case QUERIED, CHECKING -> System.currentTimeMillis() - state.sinceMillis() < ANSWER_TIMEOUT_MILLIS;
             default -> false;
         };
@@ -233,17 +283,20 @@ public final class ModelTransferClient {
     // ------------------------------------------------------------------
 
     private static void useLocal(String modelId) {
+        DOWNLOADS.finish(modelId);
         MODELS.put(modelId, State.of(Phase.LOCAL, ""));
         listener.availabilityChanged(modelId, ServerModelOverlay.deactivate(modelId));
     }
 
     private static void useServerCopy(String modelId, Path overlayRoot) {
+        DOWNLOADS.finish(modelId);
         MODELS.put(modelId, State.of(Phase.SERVER_COPY, ""));
         ServerModelOverlay.activate(modelId, overlayRoot);
         listener.availabilityChanged(modelId, true);
     }
 
     private static void settleUnavailable(String modelId, String reason) {
+        DOWNLOADS.finish(modelId);
         MODELS.put(modelId, State.of(Phase.UNAVAILABLE, reason));
         listener.availabilityChanged(modelId, false);
     }
@@ -259,6 +312,16 @@ public final class ModelTransferClient {
     // ------------------------------------------------------------------
     // IO thread
     // ------------------------------------------------------------------
+
+    private static void expireIncoming(int session, long now) {
+        if (session != SESSION.get()) return;
+        for (Incoming incoming : java.util.List.copyOf(INCOMING.values())) {
+            long timeout = incoming.received == 0 ? FIRST_CHUNK_TIMEOUT_NANOS : CHUNK_IDLE_TIMEOUT_NANOS;
+            if (now - incoming.lastProgressNanos >= timeout) {
+                fail(session, incoming, "timed out waiting for model data");
+            }
+        }
+    }
 
     private static void check(int session, String modelId, String sha256, long size, Path overlayRoot, long maxBytes) {
         if (session != SESSION.get()) {
@@ -291,6 +354,7 @@ public final class ModelTransferClient {
                         "YSM-EF Compat: {} model '{}' from the server ({} KiB)",
                         local == null ? "downloading missing" : "downloading the server's version of",
                         modelId, (size + 1023) / 1024);
+                RECEIVE.begin(session, modelId, maxBytes + BLOB_OVERHEAD_BYTES);
                 NetworkHandler.sendToServer(new C2SModelDownloadPacket(modelId, sha256));
             });
         } catch (Exception e) {
@@ -321,6 +385,7 @@ public final class ModelTransferClient {
         try {
             incoming.out.write(data);
             incoming.received += data.length;
+            incoming.lastProgressNanos = System.nanoTime();
             if (incoming.received == incoming.total) {
                 complete(session, incoming);
             }
@@ -330,6 +395,7 @@ public final class ModelTransferClient {
     }
 
     private static void complete(int session, Incoming incoming) throws IOException {
+        RECEIVE.finish(session, incoming.modelId);
         incoming.out.close();
         INCOMING.remove(incoming.modelId);
         Path staging = null;
@@ -357,7 +423,10 @@ public final class ModelTransferClient {
                         incoming.modelId, kib);
                 useServerCopy(incoming.modelId, incoming.overlayRoot);
             });
-        } catch (IOException e) {
+        } catch (Exception e) {
+            // Exception, not IOException: model ids arrive from the server, and a
+            // filesystem-level rejection of one (InvalidPathException on Windows) must
+            // fail this download, not escape the client's IO thread.
             String reason = e.getMessage() == null ? e.toString() : e.getMessage();
             YSMEpicFightCompat.LOGGER.warn("YSM-EF Compat: could not store model '{}' from the server: {}",
                     incoming.modelId, reason);
@@ -380,6 +449,7 @@ public final class ModelTransferClient {
     }
 
     private static void abort(String modelId) {
+        RECEIVE.finish(SESSION.get(), modelId);
         Incoming incoming = INCOMING.remove(modelId);
         if (incoming == null) {
             return;

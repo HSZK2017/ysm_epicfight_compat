@@ -1,13 +1,15 @@
 package com.ysmef.compat.renderer;
 
+import com.ysmef.compat.access.YSMBattleMode;
 import com.ysmef.compat.model.YSMMesh;
-import com.ysmef.compat.model.YSMMeshLibrary;
-import com.ysmef.compat.mixin.LivingEntityRendererLayersMixin;
+import com.ysmef.compat.model.library.YSMMeshLibrary;
+import com.ysmef.compat.mixin.accessor.LivingEntityRendererLayersMixin;
 import com.ysmef.compat.renderer.layer.YsmConditionalArmorLayer;
 import com.ysmef.compat.renderer.layer.YsmConditionalElytraLayer;
 import com.ysmef.compat.renderer.layer.YsmConditionalHeadLayer;
 import com.ysmef.compat.renderer.layer.YsmAnchoredItemLayer;
-import com.ysmef.compat.renderer.layer.YsmWeaponPoseBridge;
+import com.ysmef.compat.renderer.layer.YsmItemLayers;
+import com.ysmef.compat.model.YsmWeaponPoseBridge;
 import com.mojang.blaze3d.vertex.PoseStack;
 import net.minecraft.client.model.PlayerModel;
 import net.minecraft.client.player.AbstractClientPlayer;
@@ -20,7 +22,6 @@ import net.minecraft.client.renderer.entity.layers.CapeLayer;
 import net.minecraft.client.renderer.entity.layers.CustomHeadLayer;
 import net.minecraft.client.renderer.entity.layers.ElytraLayer;
 import net.minecraft.client.renderer.entity.layers.HumanoidArmorLayer;
-import net.minecraft.client.renderer.entity.layers.ItemInHandLayer;
 import net.minecraft.client.renderer.entity.layers.PlayerItemInHandLayer;
 import net.minecraft.client.renderer.entity.layers.RenderLayer;
 import net.minecraft.resources.ResourceLocation;
@@ -36,6 +37,8 @@ import yesman.epicfight.client.renderer.patched.entity.PatchedEntityRenderer;
 import yesman.epicfight.client.renderer.patched.layer.PatchedArrowLayer;
 import yesman.epicfight.client.renderer.patched.layer.PatchedBeeStingerLayer;
 import yesman.epicfight.client.renderer.patched.layer.PatchedCapeLayer;
+import yesman.epicfight.client.renderer.patched.layer.PatchedItemInHandLayer;
+import yesman.epicfight.client.renderer.patched.layer.PatchedLayer;
 import yesman.epicfight.client.world.capabilites.entitypatch.player.AbstractClientPlayerPatch;
 import yesman.epicfight.api.utils.math.OpenMatrix4f;
 
@@ -69,8 +72,12 @@ public class YSMPlayerRenderer extends PHumanoidRenderer<AbstractClientPlayer, A
      */
     private final PatchedEntityRenderer<AbstractClientPlayer, AbstractClientPlayerPatch<AbstractClientPlayer>, ?, ?> displaced;
 
-    private final YsmAnchoredItemLayer<AbstractClientPlayer, AbstractClientPlayerPatch<AbstractClientPlayer>,
-            PlayerModel<AbstractClientPlayer>> anchoredItemLayer = new YsmAnchoredItemLayer<>();
+    /** One wrapper per wrapped held-item layer (see YsmItemLayers). */
+    @SuppressWarnings("rawtypes")
+    private final java.util.Map<PatchedLayer, YsmAnchoredItemLayer> itemLayerWrappers = YsmItemLayers.newWrapperCache();
+    /** The Epic Fight held-item layer used for a vanilla held-item layer nobody patched. */
+    private PatchedItemInHandLayer<AbstractClientPlayer, AbstractClientPlayerPatch<AbstractClientPlayer>,
+            PlayerModel<AbstractClientPlayer>> defaultItemLayer;
 
     /** Renderers that threw once, so the log says it once and the fallback sticks. */
     private static final java.util.Set<String> DISPLACED_FAILED = java.util.concurrent.ConcurrentHashMap.newKeySet();
@@ -89,10 +96,9 @@ public class YSMPlayerRenderer extends PHumanoidRenderer<AbstractClientPlayer, A
         this.addPatchedLayer(CapeLayer.class, new PatchedCapeLayer());
         // EF dispatches layers by their concrete class. Its base humanoid renderer
         // already registers ItemInHandLayer, while the player renderer normally
-        // has PlayerItemInHandLayer. Cover both and replace any resource-pack
-        // mapping installed before this constructor runs.
-        this.addPatchedLayerAlways(ItemInHandLayer.class, this.anchoredItemLayer);
-        this.addPatchedLayerAlways(PlayerItemInHandLayer.class, this.anchoredItemLayer);
+        // has PlayerItemInHandLayer. Both keep whatever layer is registered for
+        // them; renderLayer wraps it so it draws with the YSM hand poses.
+        this.addPatchedLayer(PlayerItemInHandLayer.class, defaultItemLayer());
         // Replace Epic Fight's vanilla-shaped armor with a conditional layer that
         // stays hidden while a YSM mesh is in use (armor models do not fit it).
         this.addPatchedLayerAlways(HumanoidArmorLayer.class,
@@ -101,6 +107,14 @@ public class YSMPlayerRenderer extends PHumanoidRenderer<AbstractClientPlayer, A
         // shaped for the vanilla biped and would overlay a YSM mesh in battle mode.
         this.addPatchedLayerAlways(CustomHeadLayer.class, new YsmConditionalHeadLayer<>());
         this.addPatchedLayerAlways(ElytraLayer.class, new YsmConditionalElytraLayer<>());
+    }
+
+    private PatchedItemInHandLayer<AbstractClientPlayer, AbstractClientPlayerPatch<AbstractClientPlayer>,
+            PlayerModel<AbstractClientPlayer>> defaultItemLayer() {
+        if (this.defaultItemLayer == null) {
+            this.defaultItemLayer = new PatchedItemInHandLayer<>();
+        }
+        return this.defaultItemLayer;
     }
 
     private static int meshProviderDiagCount = 0;
@@ -122,7 +136,8 @@ public class YSMPlayerRenderer extends PHumanoidRenderer<AbstractClientPlayer, A
 
     /** Whether the periodic slot check has already given up. */
     private static boolean slotCheckGaveUp = false;
-    private static int lastSlotCheckTick = Integer.MIN_VALUE;
+    private static int lastSlotCheckTick;
+    private static boolean slotCheckStarted;
 
     public static void rememberContext(EntityRendererProvider.Context rendererContext) {
         context = rendererContext;
@@ -181,9 +196,10 @@ public class YSMPlayerRenderer extends PHumanoidRenderer<AbstractClientPlayer, A
      * settles the slot once.
      */
     public static void ensureInFront(int tick) {
-        if (slotCheckGaveUp || context == null || tick - lastSlotCheckTick < 100) {
+        if (slotCheckGaveUp || context == null || (slotCheckStarted && tick - lastSlotCheckTick < 100)) {
             return;
         }
+        slotCheckStarted = true;
         lastSlotCheckTick = tick;
         try {
             Object engine = yesman.epicfight.client.ClientEngine.getInstance().renderEngine;
@@ -261,31 +277,33 @@ public class YSMPlayerRenderer extends PHumanoidRenderer<AbstractClientPlayer, A
     public void render(AbstractClientPlayer entity, AbstractClientPlayerPatch<AbstractClientPlayer> entitypatch,
                        LivingEntityRenderer<AbstractClientPlayer, PlayerModel<AbstractClientPlayer>> renderer,
                        MultiBufferSource buffer, PoseStack poseStack, int packedLight, float partialTicks) {
-        YsmWeaponPoseBridge.begin(entity, entitypatch);
-        try {
-            if (this.displaced != null && !handles(entity)) {
-                try {
-                    // The displaced renderer's own type arguments are whatever it
-                    // declared (Epic Fight's base declares four, and another addon's
-                    // mesh and armature types are not knowable here), so this one call
-                    // is made through the raw type rather than inventing type arguments
-                    // that would be wrong for every renderer but one.
-                    ((PatchedEntityRenderer) this.displaced).render(
-                            entity, entitypatch, renderer, buffer, poseStack, packedLight, partialTicks);
-                    return;
-                } catch (Throwable t) {
-                    if (DISPLACED_FAILED.add(this.displaced.getClass().getName())) {
-                        com.ysmef.compat.YSMEpicFightCompat.LOGGER.warn(
-                                "YSM-EF Compat: the player renderer this mod displaced ({}) threw; this mod's own path is used for the rest of the session",
-                                this.displaced.getClass().getName(), t);
+        com.ysmef.compat.model.runtime.YSMRuntimeBridge.withEntity(entity, () -> {
+            YsmWeaponPoseBridge.begin(entity, entitypatch);
+            try {
+                if (this.displaced != null && !DISPLACED_FAILED.contains(this.displaced.getClass().getName()) && !handles(entity)) {
+                    try {
+                        // The displaced renderer's own type arguments are whatever it
+                        // declared (Epic Fight's base declares four, and another addon's
+                        // mesh and armature types are not knowable here), so this one call
+                        // is made through the raw type rather than inventing type arguments
+                        // that would be wrong for every renderer but one.
+                        ((PatchedEntityRenderer) this.displaced).render(
+                                entity, entitypatch, renderer, buffer, poseStack, packedLight, partialTicks);
+                        return;
+                    } catch (Throwable t) {
+                        if (DISPLACED_FAILED.add(this.displaced.getClass().getName())) {
+                            com.ysmef.compat.YSMEpicFightCompat.LOGGER.warn(
+                                    "YSM-EF Compat: the player renderer this mod displaced ({}) threw; this mod's own path is used for the rest of the session",
+                                    this.displaced.getClass().getName(), t);
+                        }
+                        // Fall through to this renderer's own path.
                     }
-                    // Fall through to this renderer's own path.
                 }
+                super.render(entity, entitypatch, renderer, buffer, poseStack, packedLight, partialTicks);
+            } finally {
+                YsmWeaponPoseBridge.end();
             }
-            super.render(entity, entitypatch, renderer, buffer, poseStack, packedLight, partialTicks);
-        } finally {
-            YsmWeaponPoseBridge.end();
-        }
+        });
     }
 
     @Override
@@ -293,21 +311,27 @@ public class YSMPlayerRenderer extends PHumanoidRenderer<AbstractClientPlayer, A
                                AbstractClientPlayerPatch<AbstractClientPlayer> patch, AbstractClientPlayer entity,
                                OpenMatrix4f[] poses, MultiBufferSource buffer, PoseStack poseStack,
                                int packedLight, float partialTicks) {
-        // A player renderer supplied by another mod can use a subclass of the
-        // usual held-item layer. EF's map lookup does not walk superclasses, so
-        // register the exact key before it traverses this renderer's layers.
+        // Other mods may register or replace layers at any time (and a player renderer
+        // of theirs may use a held-item layer subclass EF's exact-class lookup misses),
+        // so the held-item layers are wrapped right before EF walks them.
+        java.util.List<Class<?>> vanillaLayers = new java.util.ArrayList<>();
         for (RenderLayer<?, ?> layer : ((LivingEntityRendererLayersMixin) renderer).ysmef$getLayers()) {
-            if (layer instanceof ItemInHandLayer<?, ?>) {
-                Class<?> key = layer.getClass();
-                if (key.isAnonymousClass()) {
-                    key = key.getSuperclass();
-                }
-                if (this.patchedLayers.get(key) != this.anchoredItemLayer) {
-                    this.addPatchedLayerAlways(key, this.anchoredItemLayer);
-                }
-            }
+            vanillaLayers.add(layer.getClass());
         }
-        super.renderLayer(renderer, patch, entity, poses, buffer, poseStack, packedLight, partialTicks);
+        YsmItemLayers.wrapAll(this.patchedLayers, this.customLayers, vanillaLayers,
+                this::defaultItemLayer, this.itemLayerWrappers);
+        // Meshes attached to the body outside the held-item layers - a scabbard on the back,
+        // weapons worn at the waist - re-pose this player's armature and read it again: Avalon
+        // draws its animation items (Nightfall's 楔丸 sheath) after the layers from a mixin into
+        // this very method, and DMC's TorsoMountLayer is a custom layer. Inside the anchored
+        // scope those reads land on the YSM model's joints; the pose arrays handed to layers
+        // are left alone.
+        boolean bodyScope = YsmWeaponPoseBridge.beginItemLayer(entity, patch, patch.getArmature());
+        try {
+            super.renderLayer(renderer, patch, entity, poses, buffer, poseStack, packedLight, partialTicks);
+        } finally {
+            YsmWeaponPoseBridge.endItemLayer(bodyScope);
+        }
     }
 
     @Override

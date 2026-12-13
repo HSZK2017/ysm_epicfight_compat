@@ -4,17 +4,18 @@ import com.google.gson.JsonArray;
 import com.google.gson.JsonElement;
 import com.google.gson.JsonObject;
 import com.google.gson.JsonParser;
-import com.ysmef.compat.model.YSMGeoModel;
 
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
+import java.nio.file.InvalidPathException;
 import java.nio.file.Path;
 import java.nio.file.Paths;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.stream.Stream;
 
@@ -71,8 +72,19 @@ public final class YsmModelPackage {
     /**
      * Convert an untrusted YSM model id into a safe, strictly relative path under
      * the YSM config roots, or null when it is not a usable relative path.
-     * Rejects absolute paths, drive/UNC forms, ':' (Windows drive-relative
-     * oddities), '..' segments and any path that normalizes above the root.
+     *
+     * <p>The id is a <i>name</i>, not a path expression, and it arrives from server
+     * sync and player NBT. Rejects absolute paths, drive/UNC forms, ':' (Windows
+     * drive-relative oddities), '..' segments, any path that normalizes above the
+     * root, and - independently of the OS - the forms Windows cannot put in a path
+     * name (characters {@code ? * < > | "}, control characters, a trailing dot or
+     * space, the reserved device names). Rejecting those on every platform is
+     * deliberate: a model a Linux server legitimately holds as {@code a?b.ysm} would
+     * otherwise crash every Windows client that syncs it, because
+     * {@link Paths#get(String)} throws {@link InvalidPathException} on Windows for a
+     * string that is a perfectly valid path on the server. This method therefore
+     * never throws {@link InvalidPathException}: an unusable id is answered with
+     * null, the same answer {@code "../evil"} gets.
      */
     static Path relativeModelPath(String modelId) {
         if (modelId == null || modelId.isEmpty()) {
@@ -85,12 +97,29 @@ public final class YsmModelPackage {
         if (forward.startsWith("/")) {
             return null;
         }
+        for (int i = 0; i < forward.length(); i++) {
+            char c = forward.charAt(i);
+            if (c < 0x20 || c == 0x7F || WINDOWS_FORBIDDEN_CHARS.indexOf(c) >= 0) {
+                return null;
+            }
+        }
         for (String segment : forward.split("/")) {
             if (segment.equals("..")) {
                 return null;
             }
+            if (isWindowsUnsuitableSegment(segment)) {
+                return null;
+            }
         }
-        Path path = Paths.get(forward);
+        Path path;
+        try {
+            path = Paths.get(forward);
+        } catch (InvalidPathException e) {
+            // Windows rejects more than the character list above (for example a
+            // segment ending in '.' or an empty path); a string that is not a legal
+            // path there is not a legal model id here either.
+            return null;
+        }
         if (path.isAbsolute()) {
             return null;
         }
@@ -103,6 +132,43 @@ public final class YsmModelPackage {
             return null;
         }
         return normalized;
+    }
+
+    /** Characters Windows forbids anywhere in a file name; see {@link #relativeModelPath}. */
+    private static final String WINDOWS_FORBIDDEN_CHARS = "?*<>|\"";
+
+    /**
+     * Whether one id segment is impossible as a Windows file/directory name: a
+     * trailing dot or space, or a reserved DOS device name ({@code CON}, {@code NUL},
+     * {@code COM1}.., {@code LPT9}..). Empty segments (from {@code a//b}) are fine.
+     */
+    private static boolean isWindowsUnsuitableSegment(String segment) {
+        if (segment.isEmpty() || segment.equals(".")) {
+            // Empty segments (a//b) and '.' segments (a/./b) are normalized away; they
+            // are not names, so the Windows name rules do not apply to them.
+            return false;
+        }
+        char last = segment.charAt(segment.length() - 1);
+        if (last == '.' || last == ' ') {
+            return true;
+        }
+        int dot = segment.indexOf('.');
+        return isReservedDeviceName(dot < 0 ? segment : segment.substring(0, dot));
+    }
+
+    /** The DOS device names Windows reserves in every directory, with or without an extension. */
+    private static boolean isReservedDeviceName(String name) {
+        String upper = name.toUpperCase(Locale.ROOT);
+        switch (upper) {
+            case "CON", "PRN", "AUX", "NUL":
+                return true;
+            default:
+                if (upper.length() == 4 && (upper.startsWith("COM") || upper.startsWith("LPT"))) {
+                    char digit = upper.charAt(3);
+                    return digit >= '1' && digit <= '9';
+                }
+                return false;
+        }
     }
 
     /**
@@ -160,6 +226,11 @@ public final class YsmModelPackage {
     private static List<SearchRoot> searchRoots(String modelId) {
         Path overlay = ServerModelOverlay.rootFor(modelId);
         return overlay == null ? LOCAL_ROOTS : List.of(new SearchRoot(ServerModelOverlay.ROOT_NAME, overlay));
+    }
+
+    /** Whether a package found under this root name was downloaded from the connected server. */
+    private static boolean isDownloaded(String rootName) {
+        return ServerModelOverlay.ROOT_NAME.equals(rootName);
     }
 
     /**
@@ -279,9 +350,15 @@ public final class YsmModelPackage {
      * (the bundled default controller plays {@code Hair_Physics} from
      * {@code player.pre_parallel_0}), which is how the physics-driven bones are found
      * without guessing from their names - see
-     * {@link com.ysmef.compat.model.runtime.YsmPhysicsBinding}.
+     * {@link YsmPhysicsBinding}.
      */
     public final Map<String, List<String>> animationControllers;
+    /**
+     * The same controllers as state machines (states, played animations, transition
+     * conditions). Battle mode settles the ones that switch on model variables - a
+     * variant such as a transformation the user toggles - without YSM's controller runtime.
+     */
+    public final List<com.ysmef.compat.ysm.script.ScriptController> controllers;
     /**
      * Wheel-selectable extra animations declared by the model properties:
      * animation name -> description (often empty). Entries whose key starts
@@ -297,7 +374,7 @@ public final class YsmModelPackage {
     private YsmModelPackage(String modelId, YSMGeoModel geometry, Map<String, byte[]> textures,
                             Map<String, int[]> textureInfo, float widthScale, float heightScale, String defaultTexture) {
         this(modelId, geometry, textures, textureInfo, java.util.Collections.emptyMap(), java.util.Collections.emptyMap(),
-                java.util.Collections.emptyMap(), java.util.Collections.emptyMap(),
+                java.util.Collections.emptyMap(), java.util.Collections.emptyMap(), java.util.Collections.emptyList(),
                 widthScale, heightScale, defaultTexture, -1L);
     }
 
@@ -305,7 +382,8 @@ public final class YsmModelPackage {
                             Map<String, int[]> textureInfo, Map<String, com.ysmef.compat.ysm.script.ScriptAnim> scriptAnims,
                             float widthScale, float heightScale, String defaultTexture) {
         this(modelId, geometry, textures, textureInfo, scriptAnims, scriptAnims, java.util.Collections.emptyMap(),
-                java.util.Collections.emptyMap(), widthScale, heightScale, defaultTexture, -1L);
+                java.util.Collections.emptyMap(), java.util.Collections.emptyList(),
+                widthScale, heightScale, defaultTexture, -1L);
     }
 
     private YsmModelPackage(String modelId, YSMGeoModel geometry, Map<String, byte[]> textures,
@@ -313,6 +391,7 @@ public final class YsmModelPackage {
                             Map<String, com.ysmef.compat.ysm.script.ScriptAnim> allScriptAnims,
                             Map<String, String> extraAnimations,
                             Map<String, List<String>> animationControllers,
+                            List<com.ysmef.compat.ysm.script.ScriptController> controllers,
                             float widthScale, float heightScale, String defaultTexture, long contentFingerprint) {
         this.modelId = modelId;
         this.geometry = geometry;
@@ -322,6 +401,7 @@ public final class YsmModelPackage {
         this.allScriptAnims = allScriptAnims;
         this.extraAnimations = extraAnimations;
         this.animationControllers = animationControllers;
+        this.controllers = controllers;
         this.widthScale = widthScale;
         this.heightScale = heightScale;
         this.defaultTexture = defaultTexture;
@@ -414,6 +494,7 @@ public final class YsmModelPackage {
             Map<String, byte[]> textures = new LinkedHashMap<>();
             Map<String, com.ysmef.compat.ysm.script.ScriptAnim> allScriptAnims = new LinkedHashMap<>();
             Map<String, List<String>> animationControllers = new LinkedHashMap<>();
+            List<com.ysmef.compat.ysm.script.ScriptController> controllers = new ArrayList<>();
             if (json.has("files")) {
                 JsonObject files = json.getAsJsonObject("files");
                 if (files.has("player")) {
@@ -460,17 +541,17 @@ public final class YsmModelPackage {
                         }
                     }
                     if (player.has("animation_controllers")) {
-                        JsonElement controllers = player.get("animation_controllers");
-                        Iterable<JsonElement> controllerFiles = controllers.isJsonArray()
-                                ? controllers.getAsJsonArray()
-                                : java.util.Collections.singletonList(controllers);
+                        JsonElement declared = player.get("animation_controllers");
+                        Iterable<JsonElement> controllerFiles = declared.isJsonArray()
+                                ? declared.getAsJsonArray()
+                                : java.util.Collections.singletonList(declared);
                         for (JsonElement elem : controllerFiles) {
                             if (!elem.isJsonPrimitive()) {
                                 continue;
                             }
                             Path controllerPath = resolveInside(modelDir, elem.getAsString());
                             if (controllerPath != null && isRegularFileInside(controllerPath, modelDir)) {
-                                loadAnimationControllers(controllerPath, animationControllers);
+                                loadAnimationControllers(controllerPath, animationControllers, controllers);
                             }
                         }
                     }
@@ -479,7 +560,8 @@ public final class YsmModelPackage {
 
             if (geometry != null) {
                 return assemble(modelId, geometry, textures, java.util.Collections.emptyMap(), allScriptAnims,
-                        extraAnimations, animationControllers, widthScale, heightScale, defaultTexture, -1L);
+                        extraAnimations, animationControllers, controllers,
+                        widthScale, heightScale, defaultTexture, -1L);
             }
         }
         return null;
@@ -508,16 +590,17 @@ public final class YsmModelPackage {
                                             Map<String, com.ysmef.compat.ysm.script.ScriptAnim> allScriptAnims,
                                             Map<String, String> extraAnimations,
                                             Map<String, List<String>> animationControllers,
+                                            List<com.ysmef.compat.ysm.script.ScriptController> controllers,
                                             float widthScale, float heightScale, String defaultTexture,
                                             long contentFingerprint) {
         Map<String, com.ysmef.compat.ysm.script.ScriptAnim> scriptAnims = new LinkedHashMap<>();
         BuiltinControllers builtin = builtinControllers();
-        com.ysmef.compat.model.runtime.YsmPhysicsBinding.Selection physics =
-                com.ysmef.compat.model.runtime.YsmPhysicsBinding.select(
-                        com.ysmef.compat.model.runtime.YsmPhysicsBinding.Sources.of(
+        YsmPhysicsBinding.Selection physics =
+                YsmPhysicsBinding.select(
+                        YsmPhysicsBinding.Sources.of(
                                 animationControllers, allScriptAnims,
                                 builtin.controllers(), builtin.animations(),
-                                com.ysmef.compat.model.EFMeshJsonWriter.simulatableBoneNames(geometry)));
+                                YSMGeoModel.simulatableBoneNames(geometry)));
         String physicsAnimation = physics.animation();
         // A physics animation inherited from the built-in set is not among this package's
         // own files, and the runtime still has to evaluate it: carry the definition along.
@@ -534,7 +617,7 @@ public final class YsmModelPackage {
             }
         }
         return new YsmModelPackage(modelId, geometry, textures, textureInfo, scriptAnims,
-                allScriptAnims, extraAnimations, animationControllers,
+                allScriptAnims, extraAnimations, animationControllers, controllers,
                 widthScale, heightScale, defaultTexture, contentFingerprint);
     }
 
@@ -600,9 +683,14 @@ public final class YsmModelPackage {
      * ({@code "animations": ["Hair_Physics", ...]}), and the object form is what the same
      * file uses everywhere else.
      */
-    private static void loadAnimationControllers(Path controllerPath, Map<String, List<String>> out) {
+    private static void loadAnimationControllers(Path controllerPath, Map<String, List<String>> out,
+                                                 List<com.ysmef.compat.ysm.script.ScriptController> machines) {
         try {
-            controllerAnimationsOf(JsonParser.parseString(readStringBounded(controllerPath)).getAsJsonObject(), out);
+            JsonObject root = JsonParser.parseString(readStringBounded(controllerPath)).getAsJsonObject();
+            controllerAnimationsOf(root, out);
+            if (machines != null) {
+                machines.addAll(com.ysmef.compat.ysm.script.ScriptController.fromBedrockFile(root));
+            }
         } catch (Exception e) {
             // One broken controller file must not abort the package: the mesh still has to
             // convert. The physics classification then simply falls back to bone names.
@@ -786,7 +874,7 @@ public final class YsmModelPackage {
                     }
                     Path controllerPath = resolveInside(dir, elem.getAsString());
                     if (controllerPath != null && isRegularFileInside(controllerPath, dir)) {
-                        loadAnimationControllers(controllerPath, controllers);
+                        loadAnimationControllers(controllerPath, controllers, null);
                     }
                 }
             }
@@ -866,6 +954,11 @@ public final class YsmModelPackage {
                 continue;
             }
             byte[] raw = readAllBytesBounded(ysmFile);
+            // A package under the server-copy root was downloaded from the connected
+            // server, not supplied by this machine's user: its decompression budget is
+            // additionally bounded by its own compressed size (see YsmFileCrypto), so a
+            // tiny hostile package cannot ask for a heap-sized allocation.
+            boolean downloaded = isDownloaded(root);
             // Two container generations answer to the ".ysm" extension and they hold two different
             // model representations: version 3 is a binary model package, versions 1 and 2 are a
             // folder package in a file (main.json + arm.json + flat textures + animation files).
@@ -874,9 +967,12 @@ public final class YsmModelPackage {
             // generation can ever load.
             int container = YsmFileCrypto.containerVersion(raw);
             if (container == YsmFileCrypto.CONTAINER_LEGACY_I || container == YsmFileCrypto.CONTAINER_LEGACY_II) {
-                return loadLegacyContainer(modelId, root, YsmFileCrypto.decryptLegacyYsmFile(raw));
+                return loadLegacyContainer(modelId, root, YsmFileCrypto.decryptLegacyYsmFile(raw, downloaded));
             }
-            byte[] decrypted = YsmFileCrypto.decryptYsmFile(raw);
+            // In place: the loader owns this array and never reads it again, so the decode can
+            // overwrite the encrypted payload instead of copying it out (the peak-memory item of
+            // the performance audit).
+            byte[] decrypted = YsmFileCrypto.decryptYsmFileInPlace(raw, downloaded);
             YsmBinaryReader.BinaryModel binary = YsmBinaryReader.read(decrypted);
             YSMGeoModel geometry = YSMGeoModel.fromBinary(binary);
             // Compute the content fingerprint here while the decrypted payload
@@ -884,7 +980,7 @@ public final class YsmModelPackage {
             // and would otherwise decrypt the whole package a second time.
             long contentFingerprint = contentFingerprintOfBinary(root, modelId, decrypted);
             return new YsmModelPackage(modelId, geometry, binary.textures, binary.textureInfo, binary.animations,
-                    binary.allAnimations, binary.extraAnimations, binary.animationControllers,
+                    binary.allAnimations, binary.extraAnimations, binary.animationControllers, binary.controllers,
                     binary.widthScale, binary.heightScale, binary.defaultTexture, contentFingerprint);
         }
         return null;
@@ -964,7 +1060,7 @@ public final class YsmModelPackage {
         }
 
         return assemble(modelId, geometry, textures, java.util.Collections.emptyMap(), allScriptAnims,
-                legacyExtraAnimations(files, mainData), java.util.Collections.emptyMap(),
+                legacyExtraAnimations(files, mainData), java.util.Collections.emptyMap(), java.util.Collections.emptyList(),
                 0.7f, 0.7f, textures.keySet().iterator().next(),
                 contentFingerprintOfLegacy(root, modelId, files));
     }
@@ -1195,13 +1291,15 @@ public final class YsmModelPackage {
                 if (modelId.endsWith(".ysm")) {
                     if (isRegularFileInside(base, rootPath)) {
                         byte[] raw = readAllBytesBounded(base);
+                        boolean downloaded = isDownloaded(root);
                         int container = YsmFileCrypto.containerVersion(raw);
                         if (container == YsmFileCrypto.CONTAINER_LEGACY_I
                                 || container == YsmFileCrypto.CONTAINER_LEGACY_II) {
                             return contentFingerprintOfLegacy(root, modelId,
-                                    YsmFileCrypto.decryptLegacyYsmFile(raw));
+                                    YsmFileCrypto.decryptLegacyYsmFile(raw, downloaded));
                         }
-                        return contentFingerprintOfBinary(root, modelId, YsmFileCrypto.decryptYsmFile(raw));
+                        return contentFingerprintOfBinary(root, modelId,
+                                YsmFileCrypto.decryptYsmFileInPlace(raw, downloaded));
                     }
                     continue;
                 }

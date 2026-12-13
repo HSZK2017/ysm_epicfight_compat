@@ -1,7 +1,7 @@
 package com.ysmef.compat.mixin;
 
+import com.ysmef.compat.model.YsmWeaponPoseBridge;
 import com.ysmef.compat.model.runtime.YsmBindArmature;
-import com.ysmef.compat.renderer.layer.YsmWeaponPoseBridge;
 import org.spongepowered.asm.mixin.Mixin;
 import org.spongepowered.asm.mixin.injection.At;
 import org.spongepowered.asm.mixin.injection.Inject;

@@ -21,7 +21,7 @@ public final class YsmBoneSkinShader {
     private static final String VSH_ES_PATH = "/ysm_epicfight_compat/shaders/bone_skin_es.vsh";
     private static final String FSH_ES_PATH = "/ysm_epicfight_compat/shaders/bone_skin_es.fsh";
 
-    private static int program = 0;
+    private static volatile int program = 0;
     private static int locProj = -1;
     private static int locMv = -1;
     private static int locIvr = -1;
@@ -36,11 +36,30 @@ public final class YsmBoneSkinShader {
     private static int locAlphaMode = -1;
     private static int locPartOffset = -1;
     private static int locPackedLight = -1;
-    private static boolean failed = false;
+    private static volatile boolean failed = false;
 
     private YsmBoneSkinShader() {}
 
-    public static synchronized boolean ensureCompiled() {
+    /**
+     * Ensure the skinning program is linked. Called once per YSM mesh draw, so
+     * the common case (already compiled) must not enter the class monitor:
+     * {@code program} is volatile and the fast return only reads it. The slow
+     * path stays synchronized and re-checks under the lock, so a concurrent
+     * first draw still compiles exactly once. {@code program} is written after
+     * every uniform location, and its volatile write publishes them to the
+     * fast-path readers.
+     */
+    public static boolean ensureCompiled() {
+        if (program != 0) {
+            return true;
+        }
+        if (failed) {
+            return false;
+        }
+        return compileSlow();
+    }
+
+    private static synchronized boolean compileSlow() {
         if (program != 0) {
             return true;
         }

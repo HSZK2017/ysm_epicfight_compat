@@ -11,7 +11,7 @@ import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.Items;
 import net.minecraftforge.registries.ForgeRegistries;
 
-/** Frame values captured on the render thread; item stacks are copied for async evaluation. */
+/** Frame values captured on the render thread; workers receive item identities, never ItemStacks. */
 final class AnimatorEvalInputs {
     private static final float MIN_SPEED = 0.05F;
 
@@ -29,10 +29,10 @@ final class AnimatorEvalInputs {
     final Pose pose;
     final ResourceLocation vehicleId;
     final InteractionHand usedItemHand;
-    final ItemStack mainHand, offHand, useItem;
+    final ItemQuery mainHand, offHand, useItem;
 
     private AnimatorEvalInputs(LivingEntity entity, float partialTick, Minecraft mc,
-                               double cameraDistance, boolean copyItems) {
+                               double cameraDistance) {
         this.cameraDistance = cameraDistance;
         this.frameTime = mc.getFrameTime();
         this.firstPerson = mc.options.getCameraType() == CameraType.FIRST_PERSON;
@@ -58,11 +58,11 @@ final class AnimatorEvalInputs {
         ItemStack main = entity.getItemInHand(InteractionHand.MAIN_HAND);
         ItemStack off = entity.getItemInHand(InteractionHand.OFF_HAND);
         ItemStack used = entity.getUseItem();
-        this.mainHand = copyItems ? main.copy() : main;
-        this.offHand = copyItems ? off.copy() : off;
-        this.useItem = copyItems ? used.copy() : used;
-        this.useItemDuration = useItem.getUseDuration();
-        this.eating = useItem.getUseAnimation() == net.minecraft.world.item.UseAnim.EAT;
+        this.mainHand = itemQuery(main);
+        this.offHand = itemQuery(off);
+        this.useItem = itemQuery(used);
+        this.useItemDuration = used.getUseDuration();
+        this.eating = used.getUseAnimation() == net.minecraft.world.item.UseAnim.EAT;
         this.direction = entity.getDirection().get3DDataValue();
         this.dayTime = entity.level().getDayTime();
         this.moonPhase = entity.level().getMoonPhase();
@@ -99,12 +99,19 @@ final class AnimatorEvalInputs {
         this.moving = Math.abs(entity.walkAnimation.speed(frameTime)) > MIN_SPEED;
     }
 
-    static AnimatorEvalInputs capture(LivingEntity entity, float partialTick, boolean copyItems) {
+    private static ItemQuery itemQuery(ItemStack stack) {
+        if (stack.isEmpty()) return ItemQuery.EMPTY;
+        ResourceLocation id = ForgeRegistries.ITEMS.getKey(stack.getItem());
+        return id == null ? new ItemQuery(null, "", "", false)
+                : new ItemQuery(id.toString(), id.getNamespace(), id.getPath(), false);
+    }
+
+    static AnimatorEvalInputs capture(LivingEntity entity, float partialTick) {
         Minecraft mc = Minecraft.getInstance();
         double cameraDistance = -1.0;
         if (mc.gameRenderer != null && mc.gameRenderer.getMainCamera() != null) {
             cameraDistance = mc.gameRenderer.getMainCamera().getPosition().distanceTo(entity.position());
         }
-        return new AnimatorEvalInputs(entity, partialTick, mc, cameraDistance, copyItems);
+        return new AnimatorEvalInputs(entity, partialTick, mc, cameraDistance);
     }
 }

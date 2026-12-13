@@ -4,14 +4,15 @@ import com.google.gson.JsonArray;
 import com.google.gson.JsonElement;
 import com.google.gson.JsonObject;
 import com.google.gson.JsonParser;
-import com.ysmef.compat.model.EFMeshJsonWriter;
 import com.ysmef.compat.model.JointTable;
-import com.ysmef.compat.model.YSMGeoModel;
 import com.ysmef.compat.model.YSMJointMapper;
+import com.ysmef.compat.model.YSMMesh;
+import com.ysmef.compat.ysm.YSMGeoModel;
 import com.ysmef.compat.ysm.YsmModelPackage;
 import org.joml.Matrix4f;
 import org.joml.Quaternionf;
 import org.joml.Vector3f;
+import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 import yesman.epicfight.api.animation.Joint;
 import yesman.epicfight.api.utils.math.OpenMatrix4f;
@@ -68,6 +69,7 @@ import static org.junit.jupiter.api.Assumptions.assumeTrue;
  * per-bone physics binding table, which this model's converted artefact does not carry (its
  * {@code physics} key is absent) - and production falls back to exactly the same defaults when it is.
  */
+@Tag("probe")
 class YsmLegSkirtCollisionProbeTest {
 
     /** The reported model, by its converted runtime's own id. */
@@ -1038,10 +1040,10 @@ class YsmLegSkirtCollisionProbeTest {
             for (Map.Entry<String, JsonElement> entry : verticesJson.getAsJsonObject("parts").entrySet()) {
                 String partName = entry.getKey();
                 int thisOrdinal = ordinal++;
-                if (!partName.startsWith(EFMeshJsonWriter.BONE_PART_PREFIX)) {
+                if (!partName.startsWith(YSMMesh.BONE_PART_PREFIX)) {
                     continue;
                 }
-                Integer bone = indexOf.get(partName.substring(EFMeshJsonWriter.BONE_PART_PREFIX.length()));
+                Integer bone = indexOf.get(partName.substring(YSMMesh.BONE_PART_PREFIX.length()));
                 if (bone == null || hidden.contains(bones[bone].name)) {
                     continue;
                 }
@@ -2340,10 +2342,10 @@ class YsmLegSkirtCollisionProbeTest {
         List<YsmBindArmature.BoneGeometry> parts = new ArrayList<>();
         for (Map.Entry<String, JsonElement> entry : vertices.getAsJsonObject("parts").entrySet()) {
             String partName = entry.getKey();
-            if (!partName.startsWith(EFMeshJsonWriter.BONE_PART_PREFIX)) {
+            if (!partName.startsWith(YSMMesh.BONE_PART_PREFIX)) {
                 continue;
             }
-            Integer bone = indexOf.get(partName.substring(EFMeshJsonWriter.BONE_PART_PREFIX.length()));
+            Integer bone = indexOf.get(partName.substring(YSMMesh.BONE_PART_PREFIX.length()));
             if (bone == null || hidden.contains(names[bone])) {
                 continue;
             }

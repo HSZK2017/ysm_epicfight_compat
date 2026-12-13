@@ -6,15 +6,17 @@ import com.ysmef.compat.ysm.script.ScriptAnim;
 import org.joml.Matrix4f;
 import yesman.epicfight.api.utils.math.OpenMatrix4f;
 
+import java.util.HashMap;
 import java.util.Map;
 import java.util.List;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.regex.Pattern;
 
 /**
- * Static parallel position/rotation channels used for customization in battle mode.
+ * Static parallel position/rotation/scale channels used for customization in battle mode,
+ * plus the resting pose of the variant controllers' settled states.
  * Epic Fight supplies the pose of mapped body bones; these transforms only move
- * auxiliary geometry, such as expression plates on a face.
+ * auxiliary geometry, such as expression plates on a face or a resized head ornament.
  */
 final class YsmStaticCustomizationTransforms {
     private static final Pattern MODEL_VARIABLE = Pattern.compile(
@@ -32,21 +34,33 @@ final class YsmStaticCustomizationTransforms {
             ScriptAnim authored = model.authoredAnims.get(anim.name);
             if (authored == null) continue;
             for (ScriptAnim.BoneChannels channels : authored.bones.values()) {
-                found |= usesModelVariable(channels.position) || usesModelVariable(channels.rotation);
+                found |= usesModelVariable(channels.position) || usesModelVariable(channels.rotation)
+                        || usesModelVariable(channels.scale);
             }
         }
-        enabled = found;
+        enabled = found || !model.variantControllers.isEmpty();
     }
 
     void apply(YSMMesh mesh, Map<String, Float> values, boolean[] hidden,
                List<String> partNames, int[] partBones) {
-        if (!enabled) return;
-        long fingerprint = fingerprint(values);
-        OpenMatrix4f[] transforms = cache.get(fingerprint);
-        if (transforms == null) {
-            transforms = evaluate(values);
-            if (cache.size() >= CACHE_MAX) cache.clear();
-            cache.put(fingerprint, transforms);
+        apply(mesh, values, hidden, partNames, partBones, null);
+    }
+
+    /** @param wheel the playing wheel animation's props, or null; changes every frame, so uncached */
+    void apply(YSMMesh mesh, Map<String, Float> values, boolean[] hidden,
+               List<String> partNames, int[] partBones, YSMRuntimeModel.WheelSample wheel) {
+        if (!enabled && wheel == null) return;
+        OpenMatrix4f[] transforms;
+        if (wheel != null) {
+            transforms = evaluate(values, wheel);
+        } else {
+            long fingerprint = fingerprint(values);
+            transforms = cache.get(fingerprint);
+            if (transforms == null) {
+                transforms = evaluate(values);
+                if (cache.size() >= CACHE_MAX) cache.clear();
+                cache.put(fingerprint, transforms);
+            }
         }
         for (int i = 0; i < partBones.length; i++) {
             int bone = partBones[i];
@@ -58,13 +72,16 @@ final class YsmStaticCustomizationTransforms {
 
     /** Package-visible for a focused test of the resulting bind-space delta. */
     OpenMatrix4f[] evaluate(Map<String, Float> values) {
+        return evaluate(values, null);
+    }
+
+    OpenMatrix4f[] evaluate(Map<String, Float> values, YSMRuntimeModel.WheelSample wheel) {
         int count = model.bones.length;
         float[][] positions = new float[count][];
         float[][] rotations = new float[count][];
-        Molang.Env env = YSMRuntimeModel.newDefaultEnv();
-        for (Map.Entry<String, Float> value : values.entrySet()) {
-            env.setVar(value.getKey(), value.getValue());
-        }
+        float[][] scales = new float[count][];
+        Map<Integer, Double> queries = new HashMap<>();
+        Molang.Env env = YSMRuntimeModel.newStaticEnv(values, queries);
         for (YSMRuntimeModel.CompiledAnim anim : model.parallels) {
             ScriptAnim authored = model.authoredAnims.get(anim.name);
             for (YSMRuntimeModel.CompiledTimeline timeline : anim.timelines) {
@@ -88,18 +105,45 @@ final class YsmStaticCustomizationTransforms {
                     rotations[bone] = usesModelVariable(source.rotation)
                             ? YSMRuntimeModel.evalChannelAtZero(channels.rot, env) : null;
                 }
+                if (channels.scale != null) {
+                    scales[bone] = usesModelVariable(source.scale)
+                            ? YSMRuntimeModel.evalChannelAtZero(channels.scale, env) : null;
+                }
             }
+        }
+        // A settled variant state is selected by a model variable as a whole, so every
+        // channel of its animations applies, not only the ones that name a variable.
+        for (YSMRuntimeModel.SettledAnim settled : model.settleVariantControllers(env, queries)) {
+            for (Map.Entry<Integer, YSMRuntimeModel.CompiledChannels> entry : settled.anim().bones.entrySet()) {
+                int bone = entry.getKey();
+                YSMRuntimeModel.CompiledChannels channels = entry.getValue();
+                if (channels.pos != null) {
+                    positions[bone] = YSMRuntimeModel.evalChannelAt(channels.pos, settled.time(), env);
+                }
+                if (channels.rot != null) {
+                    rotations[bone] = YSMRuntimeModel.evalChannelAt(channels.rot, settled.time(), env);
+                }
+                if (channels.scale != null) {
+                    scales[bone] = YSMRuntimeModel.evalChannelAt(channels.scale, settled.time(), env);
+                }
+            }
+        }
+        if (wheel != null) {
+            // The wheel animation plays over the static form; its accessory channels win.
+            overlay(positions, wheel.positions);
+            overlay(rotations, wheel.rotations);
+            overlay(scales, wheel.scales);
         }
         Matrix4f[] chains = new Matrix4f[count];
         OpenMatrix4f[] result = new OpenMatrix4f[count];
         for (int i = 0; i < count; i++) {
-            Matrix4f chain = compose(i, positions, rotations, chains, 0);
+            Matrix4f chain = compose(i, positions, rotations, scales, chains, 0);
             if (!isIdentity(chain)) result[i] = toOpenMatrix(chain);
         }
         return result;
     }
 
-    private Matrix4f compose(int index, float[][] positions, float[][] rotations,
+    private Matrix4f compose(int index, float[][] positions, float[][] rotations, float[][] scales,
                              Matrix4f[] chains, int depth) {
         if (depth > model.bones.length || depth > 256) {
             throw new IllegalStateException("cyclic YSM customization bone hierarchy");
@@ -109,11 +153,12 @@ final class YsmStaticCustomizationTransforms {
         // Never transfer an auxiliary parent's static motion to an EF-owned joint.
         if (bone.mapped) return chains[index] = new Matrix4f();
         Matrix4f chain = bone.parent >= 0
-                ? new Matrix4f(compose(bone.parent, positions, rotations, chains, depth + 1))
+                ? new Matrix4f(compose(bone.parent, positions, rotations, scales, chains, depth + 1))
                 : new Matrix4f();
         float[] pos = positions[index];
         float[] rot = rotations[index];
-        if (pos != null || rot != null) {
+        float[] scale = scales[index];
+        if (pos != null || rot != null || scale != null) {
             float x = pos != null ? -pos[0] / 16.0f : 0.0f;
             float y = pos != null ? pos[1] / 16.0f : 0.0f;
             float z = pos != null ? pos[2] / 16.0f : 0.0f;
@@ -121,13 +166,22 @@ final class YsmStaticCustomizationTransforms {
             float ry = bone.ry + (rot != null ? (float) Math.toRadians(-rot[1]) : 0.0f);
             float rz = bone.rz + (rot != null ? (float) Math.toRadians(rot[2]) : 0.0f);
             Matrix4f local = new Matrix4f().translation(bone.px + x, bone.py + y, bone.pz + z)
-                    .rotateZ(rz).rotateY(ry).rotateX(rx)
-                    .translate(-bone.px, -bone.py, -bone.pz);
+                    .rotateZ(rz).rotateY(ry).rotateX(rx);
+            if (scale != null) {
+                local.scale(scale[0], scale[1], scale[2]);
+            }
+            local.translate(-bone.px, -bone.py, -bone.pz);
             Matrix4f delta = new Matrix4f(bone.bindWorld)
                     .mul(local.mul(bone.bindLocalInv)).mul(bone.bindWorldInv);
             chain.mul(delta);
         }
         return chains[index] = chain;
+    }
+
+    private static void overlay(float[][] target, float[][] source) {
+        for (int i = 0; i < target.length && i < source.length; i++) {
+            if (source[i] != null) target[i] = source[i];
+        }
     }
 
     private static boolean usesModelVariable(ScriptAnim.Channel channel) {

@@ -1,10 +1,7 @@
 package com.ysmef.compat.model.runtime;
 
-import com.ysmef.compat.model.EFMeshJsonWriter;
 import com.ysmef.compat.model.YSMMesh;
 import org.joml.Vector3f;
-import yesman.epicfight.api.client.model.MeshPart;
-import yesman.epicfight.api.client.model.VertexBuilder;
 import yesman.epicfight.api.model.Armature;
 import yesman.epicfight.api.utils.math.OpenMatrix4f;
 
@@ -188,23 +185,22 @@ public final class YsmBodyColliders implements YsmDynamicBoneSolver.Colliders {
      *         (in which case the caller simulates without collision rather than not at all)
      */
     public static YsmBodyColliders build(YSMMesh mesh, YSMRuntimeModel model) {
-        if (mesh == null || model == null || model.bones == null) {
+        return buildFromGeometry(YsmPhysicsGeometry.capture(mesh), model);
+    }
+
+    static YsmBodyColliders buildFromGeometry(YsmPhysicsGeometry mesh, YSMRuntimeModel model) {
+        if (model == null || model.bones == null) {
             return null;
         }
-        float[] positions = mesh.positions();
-        if (positions == null || positions.length < 9) {
+        if (mesh.positions().length < 9) {
             return null;
         }
         // Gather the geometry bound to each body joint, per bone so that a bone's own
         // centre can be used rather than a lumped centroid.
         Map<Integer, List<Vector3f>> byJoint = new java.util.HashMap<>();
         java.util.Set<String> hidden = model.defaultHiddenBoneNames();
-        for (Map.Entry<String, MeshPart> entry : mesh.getPartEntrySetSafe()) {
-            String partName = entry.getKey();
-            if (!partName.startsWith(EFMeshJsonWriter.BONE_PART_PREFIX)) {
-                continue;
-            }
-            Integer boneIndex = model.boneIndex.get(partName.substring(EFMeshJsonWriter.BONE_PART_PREFIX.length()));
+        for (YsmPhysicsGeometry.Part part : mesh.parts()) {
+            Integer boneIndex = model.boneIndex.get(part.name().substring(YSMMesh.BONE_PART_PREFIX.length()));
             if (boneIndex == null || boneIndex < 0 || boneIndex >= model.bones.length) {
                 continue;
             }
@@ -224,20 +220,7 @@ public final class YsmBodyColliders implements YsmDynamicBoneSolver.Colliders {
             if (hidden.contains(bone.name)) {
                 continue;
             }
-            MeshPart part = entry.getValue();
-            if (part == null || part.getVertices() == null) {
-                continue;
-            }
-            List<Vector3f> vertices = new ArrayList<>();
-            for (VertexBuilder builder : part.getVertices()) {
-                int position = builder.position * 3;
-                if (position + 2 < positions.length) {
-                    vertices.add(new Vector3f(positions[position], positions[position + 1], positions[position + 2]));
-                }
-            }
-            if (!vertices.isEmpty()) {
-                byJoint.computeIfAbsent(bone.joint, key -> new ArrayList<>()).addAll(vertices);
-            }
+            mesh.appendVertices(part, byJoint.computeIfAbsent(bone.joint, key -> new ArrayList<>()));
         }
         return fromGeometry(byJoint);
     }

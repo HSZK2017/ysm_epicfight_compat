@@ -1,0 +1,21 @@
+// Opt in with ./gradlew -I scripts/audit/controls.init.gradle verifyRepairControls
+// Keep the audit code off both the test and release classpaths.
+gradle.projectsEvaluated {
+    def project = gradle.rootProject
+    def cp = project.sourceSets.test.runtimeClasspath
+    def compiler = project.tasks.register('compileRepairControls', JavaCompile) {
+        dependsOn project.tasks.named('testClasses')
+        source project.file('scripts/audit/RepairControls.java')
+        destinationDirectory = project.layout.buildDirectory.dir('repair-controls/classes')
+        classpath = cp
+        options.compilerArgs.add('-proc:none')
+    }
+    project.tasks.register('verifyRepairControls', JavaExec) {
+        group = 'verification'
+        description = 'Checks that specific assertions reject isolated, intentionally broken implementations.'
+        dependsOn compiler
+        classpath = project.files(compiler.flatMap { it.destinationDirectory }) + cp
+        mainClass = 'RepairControls'
+        maxHeapSize = '1g'
+    }
+}

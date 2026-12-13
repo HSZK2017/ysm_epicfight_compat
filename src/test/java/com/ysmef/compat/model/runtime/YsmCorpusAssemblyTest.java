@@ -1,6 +1,6 @@
 package com.ysmef.compat.model.runtime;
 
-import com.ysmef.compat.model.YSMGeoModel;
+import com.ysmef.compat.ysm.YSMGeoModel;
 import com.ysmef.compat.ysm.YsmBinaryReader;
 import com.ysmef.compat.ysm.YsmFileCrypto;
 import org.junit.jupiter.api.Test;
@@ -98,19 +98,15 @@ class YsmCorpusAssemblyTest {
                 model = YSMGeoModel.fromBinary(binary);
                 scaleW = binary.widthScale;
                 scaleH = binary.heightScale;
-            } catch (Throwable t) {
+            } catch (Exception t) {
                 // A package this sweep cannot read is the legacy-container question, which is not
                 // this test's: it is counted by the corpus gate's own `failed` tally.
                 continue;
             }
             parsed++;
             String stem = file.getFileName().toString();
-            YsmLegSkirtCollisionProbeTest.Rig rig;
-            try {
-                rig = YsmLegSkirtCollisionProbeTest.fromRawModel(model, scaleW, scaleH, stem);
-            } catch (Throwable t) {
-                continue;
-            }
+            YsmLegSkirtCollisionProbeTest.Rig rig =
+                    YsmLegSkirtCollisionProbeTest.fromRawModel(model, scaleW, scaleH, stem);
             int volumes = rig.colliders() == null ? 0 : rig.colliders().count();
             // Whether this model has anything that hangs at all, asked of the classification with the
             // geometry requirement lifted: a model that fails even that has no garment for the

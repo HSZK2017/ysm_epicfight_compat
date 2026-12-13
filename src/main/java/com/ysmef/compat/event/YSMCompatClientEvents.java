@@ -1,8 +1,8 @@
 package com.ysmef.compat.event;
 
 import com.ysmef.compat.YSMEpicFightCompat;
-import com.ysmef.compat.model.YSMMeshLibrary;
-import com.ysmef.compat.renderer.YSMModelAccess;
+import com.ysmef.compat.access.YSMModelAccess;
+import com.ysmef.compat.model.library.YSMMeshLibrary;
 import com.ysmef.compat.renderer.YSMPlayerRenderer;
 import net.minecraft.network.chat.Component;
 import net.minecraft.server.packs.PackType;
@@ -136,10 +136,17 @@ public class YSMCompatClientEvents {
         // enqueueWork puts this on the client/main thread, which is the render thread, and after
         // setup, so the paths are live before the first frame that can draw a converted mesh.
         event.enqueueWork(com.ysmef.compat.env.EnvironmentCheck::reportGlContext);
+        // The mesh draw reaches the runtime (bind-armature rebind, script/physics evaluation, the
+        // entity being drawn) only through this hook, so it must be live before that first frame too.
+        event.enqueueWork(com.ysmef.compat.model.runtime.YSMRuntimeBridge::registerMeshRuntime);
         event.enqueueWork(YSMCompatClientEvents::registerRenderPaths);
         // Let other mods' appearance takeovers claim a player; this mod steps aside
         // for as long as they do (see LookOwners).
         com.ysmef.compat.compat.LookOwners.registerBuiltIn();
+        // The mesh draw and the runtime compile reach RealCamera only through these hooks. Enqueued
+        // like initApiFunction, so the bridge still loads on the main thread after setup, before
+        // any model can be drawn or compiled.
+        event.enqueueWork(com.ysmef.compat.realcamera.YsmRealCameraBridge::registerModelHooks);
         event.enqueueWork(com.ysmef.compat.realcamera.YsmRealCameraBridge::initApiFunction);
     }
 

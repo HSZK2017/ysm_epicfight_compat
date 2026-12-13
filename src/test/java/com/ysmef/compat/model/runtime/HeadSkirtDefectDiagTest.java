@@ -5,13 +5,15 @@ import com.google.gson.JsonElement;
 import com.google.gson.JsonObject;
 import com.google.gson.JsonParser;
 import com.ysmef.compat.model.BoneAlternateForms;
-import com.ysmef.compat.model.EFMeshJsonWriter;
+import com.ysmef.compat.model.library.EFMeshJsonWriter;
 import com.ysmef.compat.model.JointTable;
-import com.ysmef.compat.model.YSMGeoModel;
 import com.ysmef.compat.model.YSMJointMapper;
+import com.ysmef.compat.model.YSMMesh;
+import com.ysmef.compat.ysm.YSMGeoModel;
 import com.ysmef.compat.ysm.YsmModelPackage;
 import org.joml.Matrix4f;
 import org.joml.Vector3f;
+import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 
 import java.io.IOException;
@@ -55,6 +57,7 @@ import static org.junit.jupiter.api.Assumptions.assumeTrue;
  *
  * <p>Opt-in: skipped unless the YSM config root is given. Writes {@code build/reports/ysm-head-skirt-*.md}.
  */
+@Tag("probe")
 class HeadSkirtDefectDiagTest {
 
     private static final List<String> MODELS = List.of(
@@ -123,8 +126,8 @@ class HeadSkirtDefectDiagTest {
         // ---- per-bone rows, geometry in model space ----
         List<Bone> rows = new ArrayList<>();
         for (YSMGeoModel.Bone bone : geo.bonesByName.values()) {
-            float[] bounds = mesh.bounds(mesh.parts.get(EFMeshJsonWriter.BONE_PART_PREFIX + bone.name));
-            int[] own = mesh.parts.get(EFMeshJsonWriter.BONE_PART_PREFIX + bone.name);
+            float[] bounds = mesh.bounds(mesh.parts.get(YSMMesh.BONE_PART_PREFIX + bone.name));
+            int[] own = mesh.parts.get(YSMMesh.BONE_PART_PREFIX + bone.name);
             Set<Integer> bakeJoints = mesh.jointsOf(own);
             Integer joint = runtimeJoint.get(bone.name);
             rows.add(new Bone(bone, bounds, own == null ? 0 : own.length,
@@ -159,10 +162,10 @@ class HeadSkirtDefectDiagTest {
         }
         List<YsmBindArmature.BoneGeometry> parts = new ArrayList<>();
         for (Map.Entry<String, int[]> e : mesh.parts.entrySet()) {
-            if (!e.getKey().startsWith(EFMeshJsonWriter.BONE_PART_PREFIX)) {
+            if (!e.getKey().startsWith(YSMMesh.BONE_PART_PREFIX)) {
                 continue;
             }
-            Integer idx = boneIndex.get(e.getKey().substring(EFMeshJsonWriter.BONE_PART_PREFIX.length()));
+            Integer idx = boneIndex.get(e.getKey().substring(YSMMesh.BONE_PART_PREFIX.length()));
             if (idx == null) {
                 continue;
             }
@@ -359,7 +362,7 @@ class HeadSkirtDefectDiagTest {
                         boneName));
                 continue;
             }
-            int[] part = mesh.parts.get(EFMeshJsonWriter.BONE_PART_PREFIX + boneName);
+            int[] part = mesh.parts.get(YSMMesh.BONE_PART_PREFIX + boneName);
             Vector3f pivot = new Vector3f(px[i], py[i], pz[i]);
             world[i].transformPosition(pivot);
             pivot.mul(scaleX, scaleY, scaleX);
@@ -393,10 +396,10 @@ class HeadSkirtDefectDiagTest {
         Vector3f hip = null;
         int shown = 0;
         for (Map.Entry<String, int[]> e : mesh.parts.entrySet()) {
-            if (!e.getKey().startsWith(EFMeshJsonWriter.BONE_PART_PREFIX)) {
+            if (!e.getKey().startsWith(YSMMesh.BONE_PART_PREFIX)) {
                 continue;
             }
-            String boneName = e.getKey().substring(EFMeshJsonWriter.BONE_PART_PREFIX.length());
+            String boneName = e.getKey().substring(YSMMesh.BONE_PART_PREFIX.length());
             if (physicsBones.contains(boneName)) {
                 continue;
             }
@@ -668,10 +671,10 @@ class HeadSkirtDefectDiagTest {
         }
         List<YsmBindArmature.BoneGeometry> parts = new ArrayList<>();
         for (Map.Entry<String, int[]> e : mesh.parts.entrySet()) {
-            if (!e.getKey().startsWith(EFMeshJsonWriter.BONE_PART_PREFIX)) {
+            if (!e.getKey().startsWith(YSMMesh.BONE_PART_PREFIX)) {
                 continue;
             }
-            Integer idx = index.get(e.getKey().substring(EFMeshJsonWriter.BONE_PART_PREFIX.length()));
+            Integer idx = index.get(e.getKey().substring(YSMMesh.BONE_PART_PREFIX.length()));
             if (idx == null) {
                 continue;
             }

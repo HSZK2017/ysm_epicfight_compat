@@ -4,8 +4,9 @@ import com.google.gson.JsonArray;
 import com.google.gson.JsonElement;
 import com.google.gson.JsonObject;
 import com.google.gson.JsonParser;
-import com.ysmef.compat.model.EFMeshJsonWriter;
 import com.ysmef.compat.model.JointTable;
+import com.ysmef.compat.model.YSMMesh;
+import com.ysmef.compat.model.library.EFMeshJsonWriter;
 import com.ysmef.compat.ysm.YsmModelPackage;
 import org.joml.Vector3f;
 import org.junit.jupiter.api.Test;
@@ -154,10 +155,10 @@ class YsmHeadContactConstraintTest {
         Map<Integer, List<Vector3f>> vertices = new HashMap<>();
         for (Map.Entry<String, JsonElement> entry : mesh.getAsJsonObject("parts").entrySet()) {
             String part = entry.getKey();
-            if (!part.startsWith(EFMeshJsonWriter.BONE_PART_PREFIX)) {
+            if (!part.startsWith(YSMMesh.BONE_PART_PREFIX)) {
                 continue;
             }
-            Integer bone = index.get(part.substring(EFMeshJsonWriter.BONE_PART_PREFIX.length()));
+            Integer bone = index.get(part.substring(YSMMesh.BONE_PART_PREFIX.length()));
             if (bone == null) {
                 continue;
             }

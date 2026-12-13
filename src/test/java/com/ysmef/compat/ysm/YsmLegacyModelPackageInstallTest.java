@@ -86,7 +86,7 @@ class YsmLegacyModelPackageInstallTest {
                 if (!pkg.extraAnimations.isEmpty()) {
                     withWheelAnimations++;
                 }
-            } catch (Throwable t) {
+            } catch (Exception t) {
                 failures.add(modelId + ": " + t);
             }
         }

@@ -4,7 +4,8 @@ import com.google.gson.JsonArray;
 import com.google.gson.JsonElement;
 import com.google.gson.JsonObject;
 import com.google.gson.JsonParser;
-import com.ysmef.compat.model.EFMeshJsonWriter;
+import com.ysmef.compat.model.YSMMesh;
+import com.ysmef.compat.model.library.EFMeshJsonWriter;
 import com.ysmef.compat.ysm.YsmModelPackage;
 import org.joml.Matrix4f;
 import org.joml.Vector3f;
@@ -330,7 +331,7 @@ class YsmPhysicsWrapRuleTest {
         }
 
         Judgement judge(String boneName) {
-            int[] indices = parts.get(EFMeshJsonWriter.BONE_PART_PREFIX + boneName);
+            int[] indices = parts.get(YSMMesh.BONE_PART_PREFIX + boneName);
             float[] bone = raw.get(boneName);
             if (indices == null || indices.length == 0 || bone == null) {
                 return null;
@@ -364,7 +365,7 @@ class YsmPhysicsWrapRuleTest {
          * the fixture's frame was never what moved this rule's verdict.
          */
         Judgement judgeInTheAuthoredFrame(String boneName) {
-            int[] part = parts.get(EFMeshJsonWriter.BONE_PART_PREFIX + boneName);
+            int[] part = parts.get(YSMMesh.BONE_PART_PREFIX + boneName);
             float[] bone = raw.get(boneName);
             if (part == null || part.length == 0 || bone == null) {
                 return null;
@@ -396,7 +397,7 @@ class YsmPhysicsWrapRuleTest {
          * between them is why the fixture's frame had to be pinned rather than left implicit.
          */
         Judgement judgeWithPivotInTheOtherFrame(String boneName) {
-            int[] part = parts.get(EFMeshJsonWriter.BONE_PART_PREFIX + boneName);
+            int[] part = parts.get(YSMMesh.BONE_PART_PREFIX + boneName);
             float[] bone = raw.get(boneName);
             if (part == null || part.length == 0 || bone == null) {
                 return null;

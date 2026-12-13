@@ -2,12 +2,13 @@ package com.ysmef.compat.model.runtime;
 
 import com.ysmef.compat.model.BoneAlternateForms;
 import com.ysmef.compat.model.JointTable;
-import com.ysmef.compat.model.YSMGeoModel;
 import com.ysmef.compat.model.YSMJointMapper;
+import com.ysmef.compat.ysm.YSMGeoModel;
 import com.ysmef.compat.ysm.YsmBinaryReader;
 import com.ysmef.compat.ysm.YsmFileCrypto;
 import org.joml.Matrix4f;
 import org.joml.Vector3f;
+import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 
 import java.nio.charset.StandardCharsets;
@@ -54,6 +55,7 @@ import static org.junit.jupiter.api.Assumptions.assumeTrue;
  * parallel animations, which this offline read does not do), so tier 3 is populated only by the
  * accessory/held-item names here. Stated because it is the one input the sweep cannot reproduce.
  */
+@Tag("probe")
 class PivotRuleCorpusSweepTest {
 
     /** Joint pairs that must mirror each other on any biped rig. */
@@ -105,7 +107,7 @@ class PivotRuleCorpusSweepTest {
                 model = YSMGeoModel.fromBinary(binary);
                 widthScale = binary.widthScale;
                 heightScale = binary.heightScale;
-            } catch (Throwable t) {
+            } catch (Exception t) {
                 failed++;
                 continue;
             }
@@ -211,7 +213,7 @@ class PivotRuleCorpusSweepTest {
                 model = YSMGeoModel.fromBinary(binary);
                 sw = binary.widthScale;
                 sh = binary.heightScale;
-            } catch (Throwable t) {
+            } catch (Exception t) {
                 continue;
             }
             parsed++;
@@ -355,7 +357,7 @@ class PivotRuleCorpusSweepTest {
                 model = YSMGeoModel.fromBinary(binary);
                 sw = binary.widthScale;
                 sh = binary.heightScale;
-            } catch (Throwable t) {
+            } catch (Exception t) {
                 continue;
             }
             parsed++;
@@ -536,7 +538,7 @@ class PivotRuleCorpusSweepTest {
                 model = YSMGeoModel.fromBinary(binary);
                 sw = binary.widthScale;
                 sh = binary.heightScale;
-            } catch (Throwable t) {
+            } catch (Exception t) {
                 continue;
             }
             parsed++;

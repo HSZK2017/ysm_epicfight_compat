@@ -4,11 +4,13 @@ English · [简体中文](TESTING.md)
 
 ## Limits of the automated tests
 
-After `./gradlew.bat clean build`, `./scripts/summarize-tests.ps1` lists the number of tests actually executed and the skip count for each test class. CI also shows these numbers in the build summary. Without local models, a game installation, or fork sources, the related cases are skipped conditionally; do not add third-party models to the repository just to reduce the skip count.
+After `./gradlew.bat clean build`, `./scripts/summarize-tests.ps1` lists the number of tests actually executed and the skip count for each test class, and fails when more than 25% of the run was skipped (`-MaxSkipRatio` changes that). CI also shows these numbers in the build summary. Without local models, a game installation, or fork sources, the related cases are skipped conditionally; do not add third-party models to the repository just to reduce the skip count.
+
+The default `test` includes diagnostic and corpus-measurement cases. `@Tag("probe")` only selects the focused `./gradlew.bat testProbes` subset (summarize it with `summarize-tests.ps1 -TaskName testProbes`); it does not exclude correctness assertions from the normal gate. Missing private fixtures are reported as skips, which do not establish acceptance of that feature. The summary script also fails on test failures and executor errors.
 
 Cache regression tests use temporary meshes, runtime files, and texture bytes, and cover manifest generation, per-entry validation, same-length corruption, missing files, and cleanup of stale files. Deferred release tests cover release when due, requeueing, and immediate release on reload. `PivotRuleCorpusSweepTest`, `NeckRuleCorpusSweepTest`, and `ShoeLegStaticAuditTest` are measurement tools for a private sample library; the candidate rule differences in their reports are not predefined pass thresholds. Geometric invariants are verified by separate assertion tests.
 
-When updating OpenYSM or ModernYSM, provide the corresponding source locally and run the `MixinTargetSignatureTest` command from the README. Target checks for the official YSM JAR run in the default build.
+When updating OpenYSM or ModernYSM, supply both source trees and both JARs as described in [release checks](#architecture-release-checks). Target checks for the official YSM JAR run in the default build; `everyConfiguredMixinIsCoveredBySomeContract` asserts that every mixin named in the two mixin configurations is covered by at least one check (official JAR, fork source/jar, or a class-literal target verified at compile time), so a new fork mixin that is not classified fails instead of being filtered out silently.
 
 ## In-game acceptance matrix
 
@@ -29,3 +31,26 @@ The items below depend on actual rendering, external mods, or private models. Af
 | YSM forks and warnings | Start with official YSM, OpenYSM, and ModernYSM in turn and enter combat mode | Rendering and input work on the compatible fork; the old YSM×EF compatibility warning no longer appears, while other warnings remain visible |
 
 Model assets are for local acceptance only. The repository and CI do not store `.ysm` files, model textures, conversion output, or samples extracted from these assets.
+
+## Architecture release checks
+
+Run `./gradlew.bat clean build` for the full regression suite. Run `scripts/verify-compatibility.ps1` with `-OpenSource`, `-ModernSource`, `-OpenJar` and `-ModernJar` (or the corresponding `YSM_OPEN_SOURCE`, `YSM_MODERN_SOURCE`, `YSM_OPEN_JAR`, `YSM_MODERN_JAR` environment variables). All four inputs are required. Its separate `testForkContracts` task preserves regression reports; skipped required source/JAR checks fail. `build/compatibility-results` binds the Mixin/build inputs, both fork JAR hashes and the packaged release hash. Follow with `scripts/verify-release.ps1 -RequireForkContracts`; stale evidence fails verification.
+
+`./gradlew.bat runClient '-Pysmef.smoke=true'` adds only the `src/smoke` harness, uses an isolated `build/architecture-smoke` game directory, loads no world or optional maid compatibility mods, checks the actual Forge/Mixin renderer dispatch scope and material-pass accessor, writes `architecture-smoke-result.json` after 20 render frames and exits. Require `passed: true` in the result file. For a fresh-install check, use `-Pysmef.smoke.directory=build/architecture-smoke-cold` with a previously unused directory; the harness also checks generated-pack metadata. Release verification rejects smoke classes in the artifact. This startup smoke does not replace the model/shader/camera visual matrix above.
+
+
+A local repair audit supplies `YSMEF_YSM_CORPUS_ROOT`, `YSMEF_YSM_CONFIG_ROOT`, `-Dysmef.localModelFixtures=<private fixtures>` and `-Dysmef.golden.ysm=<binary v3 package>`. Legacy JSON containers are covered separately. A skipped fixture or missing historical installation log is not acceptance evidence.
+
+Collision probes verify mesh geometry at query time separately from the published post-response geometry. Contact intentionally moves a queried point. The no-response control must coincide; the contact arm checks both instants against independent mesh transforms. Assertions still run every frame; only duplicate logs and retained history are bounded.
+
+### Runtime effects and negative controls
+
+With JDK 17, run `./gradlew.bat -I scripts/audit/controls.init.gradle verifyRepairControls`. The 16 controls run first. Isolated class loaders then break one implementation at a time. Only an assertion failure in the specified test counts as a detection. The audit leaves the compiled classes and the full suite's XML intact.
+
+For development, copy the real OpenYSM JAR to `build/smoke-dependencies/ysm-smoke-open.jar` and run `./gradlew.bat runClient '-Pysmef.smoke=true' '-Pysmef.smoke.effects=true' '-Pysmef.smoke.ysmVersion=open'`. Compilation uses official YSM and the selected fork replaces it at runtime. Production mappings need a separate check.
+
+1. Build the standalone harness with `./gradlew.bat reobfEffectProbeJar '-Pysmef.smoke=true'`. Use a fresh Forge game directory for each fork. Install only `build/libs/effect-probe.jar`, the verified `*-all.jar`, Epic Fight, Architectury and one YSM JAR.
+2. Set JVM flags `-Dysmef.smoke.effects=true` and `-Dysmef.smoke.expectedFork=OPEN_YSM`. Use `LEGACY_YSM` for official YSM or `MODERN_YSM` for ModernYSM. Keep the harness out of normal installations because it exits the client automatically.
+3. Require a clean exit and fresh `architecture-smoke-result.json` and `repair-effect-result.json` files with `"passed": true`. Verify the fork, transformed targets, snapshot hook, warning filter, options, capability, linked shaders and GL flag and blend-factor restoration. Check the two-pixel PNG readback in `textureReadbackFrame` and a later `textureReleasedFrame`. Normal events drive upload and release. Only boolean true confirms the GPU shader check. An unsupported context leaves it untested.
+
+These checks load no world. Visual afterimages, animations, cameras, shader packs, multiplayer and native-library failures on affected systems need separate validation. See the [audit report in Chinese](../review/repair-effect-audit-2026-12-12.md).

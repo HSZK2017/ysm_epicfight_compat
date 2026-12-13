@@ -7,6 +7,7 @@ import com.mojang.blaze3d.vertex.PoseStack;
 import com.mojang.blaze3d.vertex.VertexFormat;
 import com.ysmef.compat.YSMEpicFightCompat;
 import com.ysmef.compat.model.YSMMesh;
+import com.ysmef.compat.model.DrawPass;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.renderer.MultiBufferSource;
 import net.minecraft.client.renderer.OutlineBufferSource;
@@ -69,7 +70,7 @@ public final class YsmIrisComputePath {
     // draw dispatch through RenderBridgeRegistry, so the model package never
     // imports this class (the model <-> gpu/cpu package cycle is broken).
     static {
-        com.ysmef.compat.model.YSMMeshLibrary.registerMeshReleaser(new com.ysmef.compat.model.MeshReleaser() {
+        com.ysmef.compat.model.library.YSMMeshLibrary.registerMeshReleaser(new com.ysmef.compat.model.MeshReleaser() {
             @Override
             public void disposeMesh(YSMMesh mesh) {
                 YsmIrisComputePath.disposeMesh(mesh);
@@ -85,7 +86,7 @@ public final class YsmIrisComputePath {
             public boolean tryRender(YSMMesh mesh, ComputeShaderSetup setup, PoseStack poseStack,
                                      MultiBufferSource bufferSources, RenderType renderType, int packedLight,
                                      float r, float g, float b, float a, int overlay,
-                                     Armature armature, OpenMatrix4f[] poses) {
+                                     Armature armature, OpenMatrix4f[] poses, DrawPass pass) {
                 return YsmIrisComputePath.tryRender(mesh, setup, poseStack, bufferSources,
                         renderType, packedLight, r, g, b, a, overlay, armature, poses);
             }
@@ -218,12 +219,30 @@ public final class YsmIrisComputePath {
         }
     }
 
+    /**
+     * Whether the active Iris config says shaders are enabled. This runs once
+     * per optimized-path draw, and the flag changes with a shader-pack
+     * (de)activation - a screen-level event, not a per-frame one - so the
+     * reflective call is TTL-cached with the same 250 ms window as
+     * {@code YsmGpuRenderPath.shaderPackInUse()} / {@code isYsmPreviewMode()}.
+     * The stale window is bounded to 250 ms around a pack switch, when the
+     * client is reloading its resource packs anyway.
+     */
+    private static long shadersEnabledCheckedAtNanos = 0L;
+    private static boolean shadersEnabledCache = false;
+
     private static boolean areShadersEnabled() {
-        try {
-            return Boolean.TRUE.equals(ARE_SHADERS_ENABLED.invoke(IRIS_CONFIG));
-        } catch (Throwable t) {
-            return false;
+        long now = System.nanoTime();
+        if (now - shadersEnabledCheckedAtNanos < 250_000_000L) {
+            return shadersEnabledCache;
         }
+        shadersEnabledCheckedAtNanos = now;
+        try {
+            shadersEnabledCache = Boolean.TRUE.equals(ARE_SHADERS_ENABLED.invoke(IRIS_CONFIG));
+        } catch (Throwable t) {
+            shadersEnabledCache = false;
+        }
+        return shadersEnabledCache;
     }
 
     private static int capturedInt(Method method) {
@@ -265,6 +284,11 @@ public final class YsmIrisComputePath {
     // Per-mesh resources
     // ------------------------------------------------------------------
 
+    // Render-thread only, deliberately unsynchronized (F11): tryRender runs on
+    // the render thread and every mutator (disposeMesh/disposeAll) is reached
+    // through the MeshReleaser contract, which YSMMeshLibrary invokes from the
+    // client tick / reload listener - the same thread. An IdentityHashMap is
+    // kept because the key is the mesh instance, not a model id.
     private static final Map<YSMMesh, YsmIrisMesh> IRIS_MESHES = new IdentityHashMap<>();
     private static final Set<YSMMesh> UNSUPPORTED = ConcurrentHashMap.newKeySet();
     private static final Set<YSMMesh> ACTIVE_LOGGED = ConcurrentHashMap.newKeySet();
@@ -272,11 +296,9 @@ public final class YsmIrisComputePath {
 
     @Nullable
     private static YsmIrisMesh getOrBuild(YSMMesh mesh, int jointCount) {
-        synchronized (IRIS_MESHES) {
-            YsmIrisMesh gpu = IRIS_MESHES.get(mesh);
-            if (gpu != null) {
-                return gpu;
-            }
+        YsmIrisMesh existing = IRIS_MESHES.get(mesh);
+        if (existing != null) {
+            return existing;
         }
         YsmIrisMesh built;
         try {
@@ -287,19 +309,9 @@ public final class YsmIrisComputePath {
                     mesh.getRuntimeModelId(), t);
             built = null;
         }
-        synchronized (IRIS_MESHES) {
-            YsmIrisMesh gpu = IRIS_MESHES.get(mesh);
-            if (gpu != null) {
-                if (built != null) {
-                    built.dispose();
-                }
-                return gpu;
-            }
-            if (built != null) {
-                IRIS_MESHES.put(mesh, built);
-            }
-        }
-        if (built == null) {
+        if (built != null) {
+            IRIS_MESHES.put(mesh, built);
+        } else {
             UNSUPPORTED.add(mesh);
         }
         return built;
@@ -307,10 +319,7 @@ public final class YsmIrisComputePath {
 
     /** Free the GL resources of one mesh (eviction / reload). Must run on the render thread. */
     public static void disposeMesh(YSMMesh mesh) {
-        YsmIrisMesh gpu;
-        synchronized (IRIS_MESHES) {
-            gpu = IRIS_MESHES.remove(mesh);
-        }
+        YsmIrisMesh gpu = IRIS_MESHES.remove(mesh);
         if (gpu != null) {
             gpu.dispose();
         }
@@ -320,15 +329,13 @@ public final class YsmIrisComputePath {
 
     /** Free every mesh resource (resource reload). Must run on the render thread. */
     public static void disposeAll() {
-        synchronized (IRIS_MESHES) {
-            for (YsmIrisMesh gpu : IRIS_MESHES.values()) {
-                try {
-                    gpu.dispose();
-                } catch (Throwable ignored) {
-                }
+        for (YsmIrisMesh gpu : IRIS_MESHES.values()) {
+            try {
+                gpu.dispose();
+            } catch (Throwable ignored) {
             }
-            IRIS_MESHES.clear();
         }
+        IRIS_MESHES.clear();
         UNSUPPORTED.clear();
         ACTIVE_LOGGED.clear();
     }

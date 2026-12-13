@@ -1,9 +1,9 @@
 package com.ysmef.compat.event;
 
 import com.ysmef.compat.YSMEpicFightCompat;
-import com.ysmef.compat.model.YSMMeshLibrary;
+import com.ysmef.compat.access.YSMModelAccess;
+import com.ysmef.compat.model.library.YSMMeshLibrary;
 import com.ysmef.compat.network.ModelSyncClient;
-import com.ysmef.compat.renderer.YSMModelAccess;
 import net.minecraft.client.Minecraft;
 import net.minecraftforge.api.distmarker.Dist;
 import net.minecraftforge.client.event.ClientPlayerNetworkEvent;
@@ -56,7 +56,7 @@ public class YSMReloadTrigger {
         com.ysmef.compat.network.ModelTransferClient.clear();
         YsmWheelPlayback.clear();
         com.ysmef.compat.renderer.YSMMeshSelector.clear();
-        com.ysmef.compat.renderer.YsmWheelAnimationState.invalidate();
+        com.ysmef.compat.access.YsmWheelAnimationState.invalidate();
         // Per-player look ownership and hidden episodes belong to the connection
         // that is ending; a stale "someone else owns this look" would silently
         // suppress this mod for that player in the next world.
@@ -64,11 +64,13 @@ public class YSMReloadTrigger {
         // The active secondary-motion solver carries velocities across frames. Drop them
         // with the connection, even when the same converted mesh stays in the cache.
         com.ysmef.compat.model.runtime.YsmMeshSecondaryMotion.clear();
+        // Per-player animators are keyed by UUID and keep the animation phases of the
+        // session that is ending. The next world restarts the entity's tick counter at 0,
+        // so they must not outlive the connection either; the runtime's own sweep is a
+        // memory safety net, not the owner of this lifecycle.
+        com.ysmef.compat.model.runtime.YSMRuntimeModel.clearAnimators();
         com.ysmef.compat.ysm.YsmClasses.invalidate();
-        // The runtime bridge holds the last entity a mesh was prepared for in a ThreadLocal, and
-        // through it that entity's ClientLevel and chunks. Each draw clears it, but the last draw of
-        // a session is the one that never finished when the world is left mid-frame - so clear it
-        // here as well, or the old level is retained until the next mesh is drawn.
+        // Revoke open render scopes as well, so an unwind cannot restore a departed world.
         com.ysmef.compat.model.runtime.YSMRuntimeBridge.resetCurrentEntities();
     }
 
@@ -89,6 +91,14 @@ public class YSMReloadTrigger {
     }
 
     @SubscribeEvent
+    public static void onRenderTick(TickEvent.RenderTickEvent event) {
+        if (event.phase == TickEvent.Phase.START) {
+            com.ysmef.compat.model.runtime.YSMRuntimeBridge.beginFrame();
+            YSMMeshLibrary.processPendingTextureUploads();
+        }
+    }
+
+    @SubscribeEvent
     public static void onClientTick(TickEvent.ClientTickEvent event) {
         if (event.phase != TickEvent.Phase.END) {
             return;
@@ -102,6 +112,7 @@ public class YSMReloadTrigger {
         // Instantiate freshly registered meshes with a small per-tick budget so
         // the first draw of a model does not pay the mesh-build hitch.
         YSMMeshLibrary.prewarmMeshes();
+        if (Minecraft.getInstance().level != null) YSMMeshLibrary.maintainDiskCache();
         int pending = pendingRegenerateTicks;
         if (pending < 0) {
             return;

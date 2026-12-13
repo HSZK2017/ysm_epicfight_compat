@@ -4,11 +4,18 @@
 
 ## 自动测试的边界
 
-运行 `./gradlew.bat clean build` 后，`./scripts/summarize-tests.ps1` 会列出实际执行数和各测试类的跳过数。CI 也在构建摘要中显示这些数字。没有本地模型、游戏安装或分支源码时，相关用例按条件跳过；不要为了减少跳过数而把第三方模型加入仓库。
+运行 `./gradlew.bat clean build` 后，`./scripts/summarize-tests.ps1` 会列出实际执行数和各测试类的跳过数，并在跳过率超过 25% 时失败（`-MaxSkipRatio` 可调）。CI 也在构建摘要中显示这些数字。没有本地模型、游戏安装或分支源码时，相关用例按条件跳过；不要为了减少跳过数而把第三方模型加入仓库。
+
+默认 `test` 包含诊断与语料测量用例。`@Tag("probe")` 只用于通过 `./gradlew.bat testProbes` 单独运行这一子集（汇总时传 `summarize-tests.ps1 -TaskName testProbes`），不能排除其中的正确性断言。缺少私有素材时会明确报告跳过；跳过不代表该功能已经验收。汇总脚本遇到用例失败或测试执行器错误也会失败。
+
+本地完整复核应同时提供 `YSMEF_YSM_CORPUS_ROOT`（模型语料目录）、`YSMEF_YSM_CONFIG_ROOT`（游戏的 `config/yes_steve_model`）、`-Dysmef.localModelFixtures=<私有测试素材目录>` 和 `-Dysmef.golden.ysm=<二进制 v3 .ysm>`。旧 JSON 容器不能充当 v3 解密链的黄金输入；两种格式另有各自的测试。按报告检查缺失素材和历史安装日志造成的跳过，不能只看构建退出码。
+
+碰撞探针分别检查查询当刻的几何位置和响应后的发布网格。碰撞本身会移动查询点，因此报告中的“最后查询点到响应后位置”不能直接视为坐标错误。无碰撞响应的对照必须重合；有响应时，两端各自与独立网格变换核对。每帧断言持续运行，只限制重复日志和保留的历史记录。
+
 
 缓存回归测试使用临时网格、运行时文件和纹理字节，覆盖清单生成、逐项校验、同长度损坏、文件缺失及过期文件清理。延迟释放测试覆盖到期释放、重新排队与重载时立即释放。`PivotRuleCorpusSweepTest`、`NeckRuleCorpusSweepTest` 和 `ShoeLegStaticAuditTest` 是对私有样本库的测量工具，报告中的候选规则差异不是预设的通过阈值；几何不变量由独立的断言测试验证。
 
-升级 OpenYSM 或 ModernYSM 时，在本机提供相应源码，运行 README 中的 `MixinTargetSignatureTest` 命令。官方 YSM JAR 的目标检查在默认构建中执行。
+升级 OpenYSM 或 ModernYSM 时，按下方[分支检查步骤](#架构修复的发行检查)同时提供源码和发行包。官方 YSM JAR 的目标检查在默认构建中执行；`everyConfiguredMixinIsCoveredBySomeContract` 断言两个 mixin 配置里的每个类都至少被一条检查路径覆盖（官方 JAR、分支源码/JAR、或编译期类字面量目标），新增分支 mixin 若未归类会直接失败而不是被静默过滤。
 
 ## 游戏内验收矩阵
 
@@ -29,3 +36,29 @@
 | YSM 分支与警告 | 分别使用官方 YSM、OpenYSM、ModernYSM 启动并进入战斗模式 | 兼容分支的渲染和输入正常；旧的 YSM×EF 兼容警告不再出现，其他警告仍可见 |
 
 模型素材只用于本地验收。仓库和 CI 不保存 `.ysm`、模型贴图、转换产物或从这些素材摘录的样本。
+
+## 架构修复的发行检查
+
+完整回归仍运行 `./gradlew.bat clean build`。分支检查使用独立的 `testForkContracts` 任务，不覆盖 `test` 的完整回归报告：
+
+```powershell
+./scripts/verify-compatibility.ps1 -OpenSource <OpenYSM源码目录> -ModernSource <ModernYSM源码目录> -OpenJar <OpenYSM发行包> -ModernJar <ModernYSM发行包> -Offline
+./scripts/verify-release.ps1 -RequireForkContracts
+```
+
+也可用 `YSM_OPEN_SOURCE`、`YSM_MODERN_SOURCE`、`YSM_OPEN_JAR`、`YSM_MODERN_JAR` 提供路径。四项输入必需；要求执行的用例跳过也算失败。签名检查同时读取源码与实际 JAR，支持同一个注入的命名/SRG 方法备选，避免仅检查数组第一个方法。报告保存在 `build/compatibility-results`，记录输入清单、两个 fork 的 JAR SHA-256 与本次打包的发行包 SHA-256。Mixin/构建输入或发行包变化后，旧报告不能通过严格发行检查。
+
+客户端启动烟测使用 `./gradlew.bat runClient '-Pysmef.smoke=true'`。它只在该属性下加入 `src/smoke` 测试模组，使用 `build/architecture-smoke` 独立游戏目录，不加载世界。核心烟测只加载必需依赖，可选女仆兼容模组仍需按游戏内矩阵验收。测试在真实 Forge/Mixin 环境中检查完整 renderer dispatch 的作用域和材质 pass 访问器，在 20 个渲染帧后写 `architecture-smoke-result.json` 并退出；成功必须以结果文件的 `passed: true` 为准。重复验证首次启动时可用 `-Pysmef.smoke.directory=build/architecture-smoke-cold` 指定尚不存在的目录；烟测也检查生成资源包的元数据。发行包校验会拒绝混入烟测类。该烟测不代替上面的模型、光影和相机画面验收。
+
+
+### 运行效果与反向对照
+
+用 JDK 17 运行 `./gradlew.bat -I scripts/audit/controls.init.gradle verifyRepairControls`。先执行 16 组正常对照，再在独立类加载器中逐项改坏实现。每组都必须执行指定用例，且只有对应的断言失败才能算检出。脚本不覆盖编译产物和完整回归的 XML。
+
+开发环境可运行 `./gradlew.bat runClient '-Pysmef.smoke=true' '-Pysmef.smoke.effects=true' '-Pysmef.smoke.ysmVersion=open'`。先将 OpenYSM JAR 复制到 `build/smoke-dependencies/ysm-smoke-open.jar`。编译使用官方 YSM，运行时替换成指定分支。开发环境与正式游戏的命名映射不同，需另做正式客户端验证。
+
+1. 用 `./gradlew.bat reobfEffectProbeJar '-Pysmef.smoke=true'` 单独生成 `build/libs/effect-probe.jar`。使用与发行核验一致的 `*-all.jar`，各分支分别创建空白 Forge 游戏目录。每套只装测试模组、待验发行包、Epic Fight、Architectury 和对应的一份 YSM。
+2. 为正式客户端设置 JVM 参数 `-Dysmef.smoke.effects=true` 和 `-Dysmef.smoke.expectedFork=OPEN_YSM`。官方版改用 `LEGACY_YSM`，ModernYSM 改用 `MODERN_YSM`。测试会自行退出，勿把探针放入日常游戏目录。
+3. 要求进程正常退出，且本次生成的 `architecture-smoke-result.json` 和 `repair-effect-result.json` 均有 `"passed": true`。核对分支、渲染目标、残影构造钩子、警告过滤、设置界面、capability、着色器编译链接、GL 开关及混合因子恢复。检查两像素 PNG 的 `textureReadbackFrame` 和稍后的 `textureReleasedFrame`。上传和释放由正常事件驱动。GPU 项只有布尔值 true 才代表实际验证，缺少能力的字符串提示应单独列为未测。
+
+这些检查不加载世界。仍需另验残影实际画面、模型动作、相机、光影、真实联机及故障机的原生库加载。分支证据与限制见[修复效果审计](../review/repair-effect-audit-2026-12-12.md)。

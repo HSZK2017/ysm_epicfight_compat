@@ -1,9 +1,10 @@
 package com.ysmef.compat.renderer;
 
 import com.ysmef.compat.YSMEpicFightCompat;
+import com.ysmef.compat.access.YSMBattleMode;
+import com.ysmef.compat.access.YSMModelAccess;
 import com.ysmef.compat.model.YSMMesh;
-import com.ysmef.compat.model.YSMMeshLibrary;
-import com.ysmef.compat.model.runtime.YSMRuntimeBridge;
+import com.ysmef.compat.model.library.YSMMeshLibrary;
 import net.minecraft.client.player.AbstractClientPlayer;
 import net.minecraft.resources.ResourceLocation;
 import net.minecraft.world.entity.LivingEntity;
@@ -74,7 +75,23 @@ public final class YSMMeshSelector {
         YSMModelAccess.YSMModelRef modelRef = YSMModelAccess.getCurrentModel(player);
         return modelRef != null
                 && !YSMModelAccess.isVanillaPlayerModelId(modelRef.modelId())
-                && YSMMeshLibrary.findMesh(modelRef.modelId()) != null;
+                && findMeshSafely(modelRef.modelId()) != null;
+    }
+
+    /**
+     * {@link YSMMeshLibrary#findMesh} for the render thread: a model id that is not a
+     * legal path must not take the whole frame (and the client) down with it. The id
+     * is validated where it enters the mod, so a throw here means a bug or a path the
+     * validation does not know; the documented fallback is the Epic Fight biped, i.e.
+     * null.
+     */
+    private static Meshes.MeshAccessor<YSMMesh> findMeshSafely(String modelId) {
+        try {
+            return YSMMeshLibrary.findMesh(modelId);
+        } catch (RuntimeException e) {
+            logMeshUnusableOnce(modelId, e);
+            return null;
+        }
     }
 
     /** Once per player: another mod owns the look, so this mod abstains. */
@@ -133,17 +150,24 @@ public final class YSMMeshSelector {
         if (entity == null || modelId == null || modelId.isEmpty()) {
             return null;
         }
-        Meshes.MeshAccessor<YSMMesh> accessor = YSMMeshLibrary.findMesh(modelId);
+        Meshes.MeshAccessor<YSMMesh> accessor = findMeshSafely(modelId);
         if (accessor == null) {
             logMeshMissingOnce(entity, modelId, textureName, displayName);
             return null;
         }
-        ResourceLocation texture = YSMMeshLibrary.findTexture(modelId, textureName);
+        ResourceLocation texture;
+        try {
+            texture = YSMMeshLibrary.findTexture(modelId, textureName);
+        } catch (RuntimeException e) {
+            // Same render-thread contract as findMeshSafely: fall back, never crash.
+            logMeshUnusableOnce(modelId, e);
+            return null;
+        }
         return selectResolvedMesh(entity, accessor, modelId, texture, textureName, displayName);
     }
 
     /**
-     * Shared core: apply the runtime model id, current entity and texture
+     * Shared core: apply the runtime model id and texture
      * override to a resolved mesh accessor and return it for the Epic Fight
      * render pipeline.
      */
@@ -163,7 +187,6 @@ public final class YSMMeshSelector {
             }
             mesh.setTextureOverride(texture);
             logMeshUsedOnce(entity, modelId, textureName, texture, displayName);
-            YSMRuntimeBridge.setCurrentEntity(entity);
         } catch (Throwable t) {
             YSMEpicFightCompat.LOGGER.warn(
                     "YSM-EF Compat: failed to load generated mesh for '{}', falling back to Epic Fight default mesh",
@@ -204,6 +227,24 @@ public final class YSMMeshSelector {
                 modelId, displayName, textureName);
     }
 
+    /** Once per distinct malformed id: a model id that cannot be resolved to a path; the frame is kept alive. */
+    private static void logMeshUnusableOnce(String modelId, RuntimeException failure) {
+        String tag = modelId + "|" + failure.getClass().getName();
+        if (tag.equals(lastUnusableLog)) {
+            return;
+        }
+        lastUnusableLog = tag;
+        YSMEpicFightCompat.LOGGER.warn(
+                "YSM-EF Compat: model id '{}' is not usable as a path ({}); falling back to Epic Fight default mesh",
+                modelId, failure.getClass().getSimpleName());
+    }
+
+    /**
+     * The last malformed id reported. One volatile string instead of a map, so a
+     * server broadcasting endless different bad ids cannot grow render-thread state.
+     */
+    private static volatile String lastUnusableLog;
+
     /** Forget per-player diagnostic state (world leave). */
     public static void clear() {
         LOGGED_MESH_USE.clear();
@@ -211,5 +252,6 @@ public final class YSMMeshSelector {
         LOGGED_VANILLA_FALLBACK.clear();
         LOGGED_LOOK_OWNER.clear();
         DIAG_NO_MODEL.clear();
+        lastUnusableLog = null;
     }
 }

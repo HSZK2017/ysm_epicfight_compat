@@ -2,7 +2,7 @@
 
 [English](technical-reference.en.md) · 简体中文 · [返回 README](../README.md)
 
-本文保留模型解析、类职责、性能机制、调试参数及已知限制，供开发与排障查阅。安装、构建准备和主流程请先阅读 README。
+本文保留模型解析、类职责、性能机制、调试参数及已知限制，供开发与排障查阅。安装见[首页](../README.md)，构建和执行流程见[开发指南](DEVELOPMENT.md)。
 
 本文的性能数字与游戏内验证记录来自原 README，不代表对当前环境重新测量的结果。类数量和测试数量也可能随源码更新变化。
 
@@ -29,6 +29,7 @@
 |---|---|
 | `YsmModelPackage` | 统一入口：按 modelId 加载目录包或二进制包，返回几何 + 贴图 + 属性 + 脚本动画 (`ScriptAnim`)；modelId 与包内路径均有穿越/符号链接防护，源文件大小受上限保护 |
 | `YsmBinaryReader` | 二进制格式反序列化：`format` 版本链 (legacy V1/V15、modern 16+)，几何段、贴图表、动画；字节序 LE，VarInt LEB128 |
+| `YSMGeoModel` | Bedrock 几何解析：cube 8 顶点、6 面（box UV / per-face UV）、镜像、膨胀、cube 枢轴旋转；骨骼层级、绑定变换链 |
 | `YsmFileCrypto` | `.ysm` 解密管线：XChaCha20 解密 → MT19937 白化 → 魔改 zstd 块头洗牌 → 标准 zstd 解压 |
 | `ScriptJson` / `ScriptAnim` / `Molang` | 脚本动画解析与编译；Molang 求值器（查询/变量整数 ID 内联、零分配函数调用、常量折叠，见性能节） |
 
@@ -36,7 +37,6 @@
 
 | 类 | 职责 |
 |---|---|
-| `YSMGeoModel` | Bedrock 几何解析：cube 8 顶点、6 面（box UV / per-face UV）、镜像、膨胀、cube 枢轴旋转；骨骼层级、绑定变换链 |
 | `EFMeshJsonWriter` | 生成 EF animmodels JSON + 运行时 JSON。骨骼级部件 (`y/<boneName>`)、预三角化（每四边形 6 角点）匹配 EF 的三角绘制约定；顶点焊接、关节映射、宽高缩放 |
 | `YSMJointMapper` | YSM 骨骼名 → EF biped 关节 ID 映射 (Root=0..Elbow_L=19) |
 | `YSMMesh` | EF `HumanoidMesh` 子类：贴图替换、运行时模型 ID、按部件序号的运行时变换注入（O(1) 数组访问） |
@@ -93,14 +93,14 @@
 |---|---|
 | `YSMPlayerRenderer` | 补丁玩家渲染器 (`PHumanoidRenderer`)，LOWEST 优先级注册；条件盔甲/头/鞘翅层 |
 | `YSMMeshSelector` | 网格选择：`YSMModelAccess` 读当前模型 → `YSMMeshLibrary` 查找 → 设置运行时模型 ID + 当前玩家 |
-| `YSMModelAccess` | 模型选择解析：集成服务器 NBT → 模型同步通道 → 客户端 capability NBT（20 tick 缓存） |
-| `YSMBattleMode` | 战斗模式判定：`PlayerPatch.isEpicFightMode()` |
+| `YSMModelAccess`（`access` 包） | 模型选择解析：集成服务器 NBT → 模型同步通道 → 客户端 capability NBT（20 tick 缓存） |
+| `YSMBattleMode`（`access` 包） | 战斗模式判定：`PlayerPatch.isEpicFightMode()` |
 | `YSMRenderHook` | `RenderLivingEvent.Pre` HIGHEST：EF 接管时取消事件 + 用原版渲染器（含 `PatchedItemInHandLayer`）绘制臂架模型，恢复武器渲染 |
-| `YsmAnchoredItemLayer` / `YsmWeaponPoseBridge` | EF 武器图层收到原始 Patch 与姿势；在同一玩家渲染作用域中，用网格绘制时复制的 YSM 手部/工具关节姿势替换对应数组项。按关节名映射，双手适用；其他关节与武器专属修正仍由 EF 处理 |
+| `YsmItemLayers` / `YsmAnchoredItemLayer` / `YsmWeaponPoseBridge`（`model` 包） | 每次图层遍历前，`YsmItemLayers` 找出玩家渲染器中绘制手持物品的图层并**包装**（不替换）：注册在原版手持物品图层（含子类）下的图层、EF `PatchedItemInHandLayer` 及其子类、以及配置 `extraWeaponLayerClasses` 列出的类（含子类）；无人修补的手持物品图层子类补上 EF 默认图层。包装层 `YsmAnchoredItemLayer` 在同一玩家渲染作用域中，用网格绘制时复制的 YSM 手部/工具关节姿势替换对应数组项后，调用原图层绘制。按关节名映射，双手适用；其他关节与武器专属修正仍由原图层与 EF 处理 |
 
 ### 事件与 Mixin
 
-主配置 `ysm_epicfight_compat.mixins.json`（**32** 个客户端 mixin + 1 个 common）：`AnimationRegistryClientFilterMixin`（上报动画注册表前去掉生成模板，见下）、`ModernYsm*`（3）、`OpenYsm*`（4，含配置界面）、`YsmUnobf*`（4）、混淆版 `Ysm*`（8）、`PPlayerRendererMixin`、`RenderSystemAccessorMixin`（着色器光照方向）、`SkinnedMeshCpuRenderMixin`（EF drawPosed 回退拦截 → 本模组 CPU 蒙皮路径）、`EpicFightRenderLivingEventMixin`、`DiscreteInputActionTriggerMixin`、`MouseHandlerMixin`、`YsmRouletteConfigExpressionMixin`、`YsmAnimationTransitionGuardMixin`、`YsmLivingMovementPredicateMixin`、`YsmArmaturePoseMixin`、`YsmExtraPlayerOverlayMixin`（战斗模式抑制纸娃娃，见配置 `disableExtraPlayerInBattleMode`）；common 段为 `AnimationManagerValidationMixin`（服务端动画注册表校验豁免，见下）；可选配置 `ysm_epicfight_compat.eftlm.mixins.json`（TLM 女仆渲染挂钩，`required: false`，TLM 缺席时安全）。
+主配置 `ysm_epicfight_compat.mixins.json`（**36** 个客户端 mixin + 1 个 common；另有 TLM 可选配置 1 个）：按目标家族计 `ModernYsm*`（1）、`OpenYsm*`（5，含配置界面）、`YsmUnobf*`（5）、其余 `Ysm*` 家族（17）、非 YSM 专属目标的通用 mixin（14）。这些家族对应四种 YSM 发行形态的软注入（`require = 0`，目标缺失时跳过）；通用组里包括 `AnimationRegistryClientFilterMixin`（上报动画注册表前去掉生成模板，见下）、`PPlayerRendererMixin`、`RenderSystemAccessorMixin`（着色器光照方向）、`SkinnedMeshCpuRenderMixin`（EF drawPosed 回退拦截 → 本模组 CPU 蒙皮路径）、`EpicFightRenderLivingEventMixin`、`DiscreteInputActionTriggerMixin`、`MouseHandlerMixin`、`YsmAnimationTransitionGuardMixin`、`YsmLivingMovementPredicateMixin`、`YsmArmaturePoseMixin`、`YsmExtraPlayerOverlayMixin`（战斗模式抑制纸娃娃，见配置 `disableExtraPlayerInBattleMode`）等；common 段为 `AnimationManagerValidationMixin`（服务端动画注册表校验豁免，见下）；可选配置 `ysm_epicfight_compat.eftlm.mixins.json`（TLM 女仆渲染挂钩，`required: false`，TLM 缺席时安全）。
 
 ### 多人联机模型同步 (`com.ysmef.compat.network`)
 
@@ -136,10 +136,16 @@ YSM 自身同步给客户端的模型存放在 `config/yes_steve_model/cache/cli
 | **懒转换（无开机加载）** | 模型首次渲染时才转换（后台池，≤4 线程），期间回退 EF biped；命中验证缓存则免解密直接恢复 |
 | **LRU 模型缓存** | 超过 `lazyModelCacheSize`（默认 64）时淘汰最久未用模型：释放 GPU 缓冲、纹理与共享网格（均延迟 5 tick 释放，防同帧引用闪烁/use-after-free）、编译脚本与逐玩家动画器；下次使用从验证缓存瞬时恢复 |
 | **模板描述符降采样** | 轮盘动画相似度描述符每 8 帧存 1 帧 + 流式加载（旧全帧格式自动迁移），描述符文件从数百 MB 降至几十 MB 级 |
-| **并发转换信号量** | `Semaphore(2)` 限制同时转换的模型数（每个转换持有解密包 + 几何数组，大模型数百 MB），控制峰值内存 |
+| **并发转换信号量** | `Semaphore(2)` 限制同时转换的模型数；>32 MiB 的二进制包独占两个槽位（其解密/解压峰值显著更大，串行化后单次大转换不再与另一份叠加） |
+| **解密与转换内存峰值** | `.ysm` 二进制包原地解密：XChaCha20/MT19937/洗帧/zstd 解压全部写回同一载荷缓冲，不再同时持有 4 份整包数组；legacy 容器直接从调用方数组流式读取；mesh/runtime JSON 流式写入文件而非先拼 String+byte[]；解压仍有预算上限（见安全上限） |
 | **逐实体动画器清扫** | 每 15s 清除 60s 未使用的逐玩家动画器（大模型每个 ~300-400KB），玩家离开后不再残留 |
 | **运行时模型后台预编译** | 网格转换/缓存恢复后立即在后台编译 Molang 脚本（大模型 ~100ms 不再卡首帧）；渲染线程遇在途预编译先回退显示 |
-| **异步脚本求值** | 非本地玩家的 Molang 求值在后台单线程池（双缓冲发布），渲染线程只做网格推送；LOD 距离降频（40/64 格 → 30/10Hz） |
+| **异步脚本求值** | 非本地玩家的 Molang 求值在后台单线程池（双缓冲发布），渲染线程只做网格推送；距离 LOD 用截止时间门控（见下），与 `animationEvaluationRateLimitHz` 取更严者 |
+| **距离 LOD（真 Hz 门控）** | ≤40 格不限、40–64 格 30 Hz、>64 格 10 Hz；按单调时钟截止时间判定（首帧必算、本地玩家不限），实际频率不再随帧率放大（旧实现用 `tick % 2/6`，144 fps 下会变成 72/24 Hz） |
+| **二次运动距离 LOD** | ≤40 格每帧、40–64 格每 2 帧、>64 格冻结在最后一次姿态（不再逐帧积分/碰撞，恢复时 dt 由求解器钳位），每模型一条说明日志；`secondaryMotionMaxChains` 的 AUTO 另加 512 安全上限（约束服务端下发模型，真实模型 4–60 段不受影响） |
+| **每 draw 固定税** | GL 状态快照对象池化（4 次查询保留，无 accessor 无法去查询）；手持武器姿态只急切拷贝 4 个 grip、其余关节表惰性构建并复用矩阵；纹理表改 `ResourceLocation` 键 + 按模型二级索引（热路径无 `toString()`/无全表扫描）；shader 编译锁加无锁快速返回；三条渲染路径的网格/矩阵缓存按"渲染线程独占"去同步 |
+| **服务端模型选择差分** | 每 40 tick 一次的全量玩家 NBT 序列化改为按玩家相位摊到不同 tick：每 tick 约 `ceil(N/40)` 次（100 人 ≈ 3 次），每人仍 2 s 一次、延迟上界不变 |
+| **模型传输** | 同一模型的已打包字节由所有下载共享（按 modelId 的 LRU + 引用计数缓存，空闲 60 s 过期，条目数上限=并发上限）；分片发送直接写共享数组窗口，无每片 `copyOfRange`；`ModelBlob.pack` 精确预分配一次写入，无 BAOS 扩容+`toByteArray` 二次复制 |
 | **Molang 求值优化** | 查询/变量路径编译期内联为整数 ID（`double[]` 槽位替代 HashMap）；函数调用参数零分配（ThreadLocal 复用）；变量引用编译期预分类；纯数字表达式常量折叠；函数调用携带精确 `argCount`，不复用陈旧参数槽 |
 | **热路径探测缓存** | YSM 预览模式 250ms TTL；EF compute setup 按网格实例缓存；CPU GL 能力只探测一次；shader-pack 检测全项目单一实现 |
 | **轮盘映射 sidecar** | 每模型一个小 JSON 原子写（旧聚合文件兼容读取），转换期间负缓存避免每 tick 读盘；`exactHash` 复用单个 ByteBuffer，无逐 float 堆分配 |
@@ -159,6 +165,8 @@ YSM 自身同步给客户端的模型存放在 `config/yes_steve_model/cache/cli
 |---|---|---|
 | `enableGpuRender` | true | GPU 蒙皮路径开关。ModernYSM 加载时忽略本项（联动其 `UseGpuRenderer`）；OpenYSM/LegacyYSM 下生效，可在 YSM 模型选择界面勾选，GPU 路径不可用时自动置为 false（仿 ModernYSM） |
 | `lazyModelCacheSize` | 64 | LRU 模型缓存上限（8-512） |
+| `modelCacheMiB` | 512 | 模型驻留 RAM/VRAM 估算上限（64–8192 MiB）；与数量上限同时生效，允许保留单个超大活动模型 |
+| `texturePipelineMiB` | 256 | 解码与待上传图像的字节预算（16–2048 MiB）；单张超限纹理使用占位纹理 |
 | `scriptAsyncEval` | true | 非本地玩家脚本异步求值 |
 | `disableExtraPlayerInBattleMode` | true | 战斗模式下抑制 YSM 左上角"额外玩家渲染"（纸娃娃）：纸娃娃每帧经实体渲染分发器触发第二次完整 EF 补丁渲染管线（实测 100+ 帧 → 20-30 帧的元凶）；战斗模式中模型已可见于世界内，默认关闭纸娃娃 |
 
@@ -182,6 +190,8 @@ YSM 自身同步给客户端的模型存放在 `config/yes_steve_model/cache/cli
 | `-Dysm_ef_compat.max_package_bytes=...` | `.ysm` 包/模型源文件大小上限（默认 512 MiB，防御畸形大文件） |
 | `-Dysm_ef_compat.max_decompressed_bytes=...` | `.ysm` 解压后二进制载荷大小上限（默认 512 MiB，防御解压炸弹） |
 
+解压预算不是单一常数，取以下三者最小：`max_decompressed_bytes`、JVM 最大堆的 1/4、以及（仅对从服务器下载的包，见 `config/ysm_epicfight_compat/server_models/`）`max(32 MiB, 32 × 压缩包大小)` 与 256 MiB 的较小者。解压缓冲按预算分配并在每次写入前检查，峰值约为输出的 2 倍；因此一个极小的高压缩比下载包会在分配大缓冲之前被拒绝，而本地受信任大包在堆足够时仍可解析。堆较小（如 1 GiB）时 512 MiB 不再是有效上限。旧版与新版容器的解压上限走同一套规则。
+
 ---
 
 ## 测试
@@ -192,14 +202,18 @@ YSM 自身同步给客户端的模型存放在 `config/yes_steve_model/cache/cli
 .\gradlew.bat test
 # 含真实 .ysm 解密链黄金用例：
 .\gradlew.bat test "-Dysmef.golden.ysm=C:\path\to\model.ysm"
+# 单独运行默认 test 已包含的探针子集
+.\gradlew.bat testProbes
 ```
+
+默认 `test` 包含探针断言，`testProbes` 仅选取这个子集。缺少样本会产生跳过记录，汇总遇到失败或跳过率超过 25% 时会失败。样本路径和两种分支的独立签名检查见[测试指南](TESTING.md)。
 
 - **Molang 求值器**（12）：算术/变量/三元/比较/`??`/函数/语句序列/除零 sanitize/错误回退/常量折叠/函数参数计数
 - **CityHash 固定向量**（3）：自举向量 + 范围变体一致性（正确性由真实 .ysm 文件尾哈希端到端钉死）
 - **winefox 明文黄金用例**（4，本地私有样本）：195 骨骼几何、49 动画、pre/post 关键帧真值（`.local-test-fixtures/golden/winefox/`；未提供时跳过）
 - **二进制关键帧 pre/post**（3）：按序列化器磁盘布局编码，锁定 pre/post 语义修复
 - **`sanitize` 路径穿越**（5）+ **关节表**（3）
-- **`YsmModelPackageTraversalTest`**（4）：读路径模型 ID 的穿越/绝对路径/盘符/NUL 拒绝与合法相对 ID 接受
+- **`YsmModelPackageTraversalTest`**（6）：读路径模型 ID 的穿越/绝对路径/盘符/NUL/Windows 非法字符与保留名拒绝，合法相对 ID 接受
 - **真实 .ysm 解密链**（3，需 `-Dysmef.golden.ysm`）：CityHash 尾哈希校验、XChaCha20+MT19937+zstd、二进制解析
 
 ---
@@ -215,7 +229,7 @@ YSM 自身同步给客户端的模型存放在 `config/yes_steve_model/cache/cli
 7. **贴图格式**：PNG/JPEG 直读；WebP/AVIF 经 YSM ImageStream 反射解码（OpenYSM/ModernYSM 内置，官方 2.6.5 缺失时跳过并告警）；BMP 不支持
 8. **战斗模式默认可见性**：以冻结默认环境静态求值 parallel scale 通道决定变体可见性，个别条件化变体可能首帧可见后被运行时覆盖
 9. **缓存健壮性**：manifest 记录输出哈希，缓存恢复前逐文件校验；损坏只重转该模型；所有输出原子写
-10. **安全上限**：`.ysm` 源文件与解压后载荷默认各限 512 MiB（`-Dysm_ef_compat.max_package_bytes` / `-Dysm_ef_compat.max_decompressed_bytes` 可覆盖），超大但受信任的模型需显式调高；二进制解析对 bone/cube/face 等段落计数同样设上限
+10. **安全上限**：`.ysm` 源文件默认限 512 MiB（`-Dysm_ef_compat.max_package_bytes` 可覆盖）；解压载荷预算 = min(`max_decompressed_bytes`, JVM 堆/4)，服务器下载包再限 min(256 MiB, 32 × 压缩大小) 且不低于 32 MiB，解压缓冲不超过预算（峰值约 2 倍输出）；二进制解析的动画段计数统一上限 100000（geometry 段为 1000000），超限按解析失败处理
 11. **轮盘映射迁移**：v1.9.0 起新增每模型映射 sidecar（`config/ysm_epicfight_compat/extra_animation_mappings/`），旧聚合文件 `extra_animation_mappings.json` 仍会被兼容读取，但不再写入
 12. **EF 站姿与模型裙摆余量的冲突（剩余穿模）**：Epic Fight 的默认 idle 是"一前一后"的迈步站姿，行走/冲刺/坠落也带腿部摆幅；而 `wine_fox/01_taisho_maid` 按"双腿并拢直立"的 rest 姿态建模，裙摆与腿只有约 **0.10 格**余量。EF 接管腿部动画后，腿会进入裙摆。当前骨段碰撞能约束部分布片，但不能保证整片裙摆不穿模：修正后的逐帧探针在坠落片段记录到 **7/36** 片布与腿部碰撞体发生接触；把碰撞体扩大到 2.0× 时，由于布片从一开始就在体积内，现有求解器会跳过这类初始重叠，并没有改善余量。将布片重绑到最近的腿，在 EF 走/跑/坠/跳与合成步态下、混合比例 0.2–1.0 均未增加间隙。已验证的改进方向是增加模型的裙摆与腿部间隙，或调整 EF 腿部动作；若要靠模组进一步解决，需要按裙摆表面而非单个骨段求解，并处理初始相交。测量见 `build/reports/ysm-ef-skirt-round.md`、`build/reports/ysm-rebind-round.md`。
 13. **连续尾巴的关节归属**：当尾巴从髋部向上弯曲时，不能按每段几何高度独立选择 EF 身体关节；`wine_fox/01_taisho_maid` 的旧缓存把 `Tail`–`Tail4` 放在 `Torso`，把 `Tail5`–`Tail7` 放在 `Chest`，上身动作会在尾巴中段拉开两组网格。现在整条尾巴以最靠近身体且有几何的尾巴骨骼决定身体关节；转换器源码指纹变化会令旧缓存重新生成。
@@ -223,6 +237,7 @@ YSM 自身同步给客户端的模型存放在 `config/yes_steve_model/cache/cli
 15. **裙片联动的边界与坐标系**：`YsmPhysicsTopology` 只在同一物理类别的相邻骨段之间自动建立联动；模型的 `Tail` 根部虽靠近后裙片 `BM`，仍不能作为裙片邻居。父子骨段关系保留在子段一侧，但 `YsmPhysicsCoupling` 对布片子段使用父段的零相对弯曲作为联动目标：父段的摆动已在 `YsmMeshSecondaryMotion` 的矩阵合成中传给子段，再复制到子段自身摆动会重复旋转下摆。两处约束以真实女仆模型及小型骨架测试覆盖。EF 奔跑中的大幅前倾和腿部跨步仍会造成局部穿模；当前改动针对裙片散开，不承诺完全消除裙腿相交。
 16. **几何约束的准确性边界**：模型的骨架父子关系负责确定部件链，几何检查负责剔除不能可靠摆动的骨段并测量接触锚点；作者动画中的 `follows` 在驱动骨段存活时仍优先于骨架关系。几何检查剔除中间骨段后，父段必须继续沿骨架寻找最近的存活骨段。对 `ysm-model-repo` 的 906 个文件离线扫描中，当前读取器可解析 736 个、其中 642 个组装出 17,918 个物理段；旧父段查找会把 764 个有存活上层骨段的子段错当成根。接触锚点只在有空间上接近的支撑几何时替换原枢轴；同一批模型中，旧规则有 901 个移动后的锚点距支撑包围盒超过 0.1 格，修正后为 0。另有 370 个移动后的锚点仍在自身几何包围盒外超过 0.01 格，多由原始枢轴就在几何外且锚点位移被限制所致，不能只凭此距离断定模型错误。完整扫描数据见 `build/reports/ysm-physics-parent-geometry-corpus.md`。**自动选择哪些骨段参与物理以及物理类别仍有名称回退规则**（`YsmPhysicsChains`、`YsmPhysicsParts.categoryOf`）；几何检查不等于完全摆脱命名，无法解析的 170 个文件也尚未被这一扫描覆盖。
 17. **贴头几何的刚性约束**：`YsmHeadContactConstraint` 在建立物理段时读取骨架上的映射头关节与双方真实网格；只有头部附近的几何占比足够、接触距离足够近，且接触点横跨头部左右两侧，才将该骨段留在头部动画上。单侧发束、只有少数根部顶点碰到头的长发不满足组合条件；不根据 `BaseHair` 等名称直接判定。对已安装 `wine_fox` 的 18 款带 `BaseHair` 模型，转换后的网格全部通过固定判定，女仆款的刘海、长发与两侧发束仍参与物理。模型库 906 个文件中可解析 736 个；离线候选集原有 17,918 个物理段，新增规则将其中 487 个贴头部件判为刚性。审计结果见 `build/reports/ysm-head-contact-wine-fox.md` 与 `build/reports/ysm-head-contact-corpus.md`。这些是离线几何结果，游戏内所有模型的主观观感仍需抽样验证。
+18. **距离 LOD 的可见边界**：二次运动在 >64 格冻结在最后一次姿态（高渲染距离下远处模型的摆动会停止更新，靠近后恢复，dt 由求解器钳位，不会弹回 bind pose）；脚本求值在 40/64 格外降到 30/10 Hz。CPU 蒙皮路径在无计算着色器设备上仍没有顶点数上限（阈值 8192 以上每模型打一条 WARN），超大模型在该配置下的帧成本仍随可见实例线性增长。
 
 ## 参考实现
 

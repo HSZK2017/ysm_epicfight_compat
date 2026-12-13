@@ -1,7 +1,7 @@
 package com.ysmef.compat.mixin;
 
 import com.mojang.blaze3d.vertex.PoseStack;
-import com.ysmef.compat.renderer.YSMBattleMode;
+import com.ysmef.compat.access.YSMBattleMode;
 import net.minecraft.world.entity.Entity;
 import net.minecraft.world.entity.player.Player;
 import org.spongepowered.asm.mixin.Mixin;

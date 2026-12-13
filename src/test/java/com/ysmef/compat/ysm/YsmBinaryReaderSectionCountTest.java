@@ -9,27 +9,26 @@ import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
- * Locks the section-count guards of {@link YsmBinaryReader} - specifically the one
- * count that had none.
+ * Locks the section-count guards of {@link YsmBinaryReader}.
  *
- * <p>Every other attacker-supplied count in the reader is bounded before it is used
- * ({@code animationCount}, {@code textureCount}, {@code modelTotalCount},
- * {@code boneCount}, {@code cubeCount}, {@code faceCount} - all {@code 1_000_000}).
- * The per-timeline event count was the exception:
- * {@code String[] code = new String[timelineEventsCount]} allocated straight from a
- * varint read out of the stream, so a crafted package could ask for an array of
- * {@code Integer.MAX_VALUE} references (roughly 8-17 GB) from a payload a few dozen
- * bytes long. {@link YsmModelPackage#load} catches {@code Exception} and
- * {@code StackOverflowError}, not {@code OutOfMemoryError}, so that allocation would
- * escape as a fatal error rather than a rejected model.
+ * <p>Counts are read from package data the client may not control (a third-party
+ * {@code .ysm}, or one the connected server sent), so each one has to be refused
+ * <i>before</i> it drives a loop or an allocation. The per-timeline event count was the
+ * first hole found: {@code String[] code = new String[timelineEventsCount]} allocated
+ * straight from a varint read out of the stream, so a crafted package could ask for an
+ * array of {@code Integer.MAX_VALUE} references (roughly 8-17 GB) from a payload a few
+ * dozen bytes long. A later audit found the same defect in the rest of the modern
+ * animation section (keyframes, bones, controller states/transitions - measured at
+ * ~14.8x the payload as heap, a fatal OOM in a 48 MiB heap), which is why every count of
+ * that section now goes through {@code readCount} and why this file pins more than the
+ * original timeline case. {@link YsmModelPackage#load} catches {@code Exception} and
+ * {@code StackOverflowError}, not {@code OutOfMemoryError}, so an allocation like that
+ * escapes as a fatal error rather than a rejected model.
  *
- * <p>The payload below is a minimal well-formed modern-format prefix that reaches the
- * timeline section; it is deliberately not a complete model, and every test here
- * stops inside {@code readAnimations}. What is pinned is the guard itself: the reader
- * refuses an absurd declared count <i>by name</i>, and does not refuse a legitimate
- * one. The hostile count is 1_000_001 rather than {@code Integer.MAX_VALUE} so that
- * the behaviour this test was written against - an 8 MB allocation followed by an
- * unrelated parse error - reproduces inside the test JVM instead of risking it.
+ * <p>The payloads below are minimal well-formed modern-format prefixes; they are
+ * deliberately not complete models and every test stops inside the section under test.
+ * What is pinned is each guard: the reader refuses an absurd declared count <i>by
+ * name</i>, and does not refuse a legitimate one.
  */
 class YsmBinaryReaderSectionCountTest {
 
@@ -104,6 +103,45 @@ class YsmBinaryReaderSectionCountTest {
                 "the pre-existing animation-count cap must keep working; got: " + failure);
     }
 
+    /**
+     * The audit found the same unbounded-count defect in the rest of the modern animation
+     * section: a channel could declare a million keyframes and have the reader allocate a
+     * {@code Key} + {@code Value} for each one (measured: ~14.8x the payload as heap, a
+     * fatal OOM in a 48 MiB heap). The count is now refused before the first object.
+     */
+    @Test
+    void aCraftedKeyframeCountIsRefusedByName() {
+        Throwable failure = readExpectingFailure(modernPayloadWithKeyframes(100_001));
+
+        assertTrue(isCountRejection(failure, "keyframe count"),
+                "a channel declaring 100001 keyframes must be refused by name; got: " + failure);
+    }
+
+    @Test
+    void aLegitimateKeyframeCountIsNotRejected() {
+        Throwable failure = readExpectingFailure(modernPayloadWithKeyframes(1));
+
+        assertFalse(isCountRejection(failure, "keyframe count"),
+                "one keyframe per channel is legitimate; got: " + failure);
+    }
+
+    @Test
+    void aCraftedBoneCountIsRefusedByName() {
+        Throwable failure = readExpectingFailure(modernPayloadWithBoneCount(100_001));
+
+        assertTrue(isCountRejection(failure, "bone count"),
+                "an animation declaring 100001 bones must be refused by name; got: " + failure);
+    }
+
+    @Test
+    void aCraftedControllerCountIsRefusedByName() {
+        Throwable failure = readExpectingFailure(modernPayloadWithControllerCount(100_001));
+
+        assertTrue(isCountRejection(failure, "animation controller count"),
+                "an animation-controller section declaring 100001 controllers must be refused by name; got: "
+                        + failure);
+    }
+
     /** The failure of reading {@code payload}, or null when it parsed. */
     private static Throwable readExpectingFailure(byte[] payload) {
         try {
@@ -117,6 +155,82 @@ class YsmBinaryReaderSectionCountTest {
     private static boolean isTimelineCountRejection(Throwable failure) {
         return failure instanceof IllegalStateException
                 && String.valueOf(failure.getMessage()).contains("timeline event count");
+    }
+
+    /** Whether the reader refused the count of the named kind (the guards all share the wording). */
+    private static boolean isCountRejection(Throwable failure, String what) {
+        return failure instanceof IllegalStateException
+                && String.valueOf(failure.getMessage()).contains("unreasonable " + what);
+    }
+
+    /**
+     * A modern-format prefix that reaches the animation section (see {@link #modernPayload}):
+     * format 16, empty sound/function/language sections, no sub-entities, then the main
+     * animation count.
+     */
+    private static void writeModernPrefix(ByteArrayOutputStream out) {
+        writeDword(out, 16);                    // format -> readModern (format > 15)
+        writeVarInt(out, 0);                    // soundCount
+        writeVarInt(out, 0);                    // functionCount
+        writeVarInt(out, 0);                    // languageCount
+        writeVarInt(out, 0);                    // subEntityTotalCount (format < 26)
+        writeVarInt(out, 0);                    // the bare varint read after the sub entities
+        writeVarInt(out, 1);                    // unknownEntityFlag: must be 1
+    }
+
+    /** Prefix through the first animation's leading fields, ending at its bone count. */
+    private static void writeModernAnimationStart(ByteArrayOutputStream out, int boneCount) {
+        writeModernPrefix(out);
+        writeVarInt(out, 1);                    // main animationCount (one model animation)
+        writeVarInt(out, 0);                    // per animation: leading varint
+        writeString(out, "anim");               // per animation: name
+        writeVarInt(out, 1);                    // animations in this blob (readAnimations)
+        writeString(out, "a");                  // animation name
+        writeFloat(out, 20.0f);                 // length in ticks -> 1 s
+        writeVarInt(out, 0);                    // loop mode
+        writeVarInt(out, 0);                    // format > 9: bare varint
+        writeVarInt(out, 0);                    // format > 9: bare varint
+        writeVarInt(out, 0);                    // format > 9: blendWeightMolangCount
+        writeVarInt(out, 0);                    // format > 9: trailing varint
+        writeVarInt(out, boneCount);            // <-- per animation: bone count
+    }
+
+    private static byte[] modernPayloadWithBoneCount(int boneCount) {
+        ByteArrayOutputStream out = new ByteArrayOutputStream();
+        writeModernAnimationStart(out, boneCount);
+        return out.toByteArray();
+    }
+
+    /** The same prefix, ending at the first channel's keyframe count. */
+    private static byte[] modernPayloadWithKeyframes(int keyframeCount) {
+        ByteArrayOutputStream out = new ByteArrayOutputStream();
+        writeModernAnimationStart(out, 1);
+        writeString(out, "bone");               // the one bone's name
+        writeVarInt(out, keyframeCount);        // <-- rotation channel: keyframe count
+        if (keyframeCount == 1) {
+            // A minimal legitimate keyframe: time, lerp, three absent values, no pre-data.
+            writeFloat(out, 0.0f);
+            writeVarInt(out, 0);
+            writeVarInt(out, 0);
+            writeVarInt(out, 0);
+            writeVarInt(out, 0);
+            writeVarInt(out, 0);
+            writeVarInt(out, 0);                // position channel: no keyframes
+            writeVarInt(out, 0);                // scale channel: no keyframes
+            writeVarInt(out, 0);                // timelineEventGroupsCount
+            writeVarInt(out, 0);                // soundEffectsCount (format > 9)
+        }
+        return out.toByteArray();
+    }
+
+    /** The same prefix with a complete empty animation, ending at the controller count. */
+    private static byte[] modernPayloadWithControllerCount(int controllerCount) {
+        ByteArrayOutputStream out = new ByteArrayOutputStream();
+        writeModernAnimationStart(out, 0);
+        writeVarInt(out, 0);                    // timelineEventGroupsCount
+        writeVarInt(out, 0);                    // soundEffectsCount (format > 9)
+        writeVarInt(out, controllerCount);      // <-- animation controller count
+        return out.toByteArray();
     }
 
     private static void writeDword(ByteArrayOutputStream out, int value) {

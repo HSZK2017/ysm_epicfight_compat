@@ -490,6 +490,133 @@ class YsmSegmentDeltaTest {
                 "the frame is expected to run the one simulation seam, and this file no longer calls it");
     }
 
+    @Test
+    void aBoneLimitConstrictsTheActualDirectionAndTheDrawnTransformTogether() {
+        var model = new YsmPhysicsParts.Model(chain(), YsmPhysicsParts.Source.AUTHORED, 0);
+        var free = new YsmMeshSecondaryMotion.State(model, null, 1.047F);
+        var limited = new YsmMeshSecondaryMotion.State(model, null, 1.047F);
+        float ceiling = 0.05F;
+        limited.limit[0] = ceiling;
+        var pose = new LeaningPose(1.047F);
+        float largestFree = 0.0F;
+        for (int frame = 0; frame < 180; frame++) {
+            assertEquals(model.segments().length, YsmMeshSecondaryMotion.simulate(free, pose, FRAME,
+                    null, NO_TURN, YsmDynamicBoneSolver.NO_COLLIDERS));
+            assertEquals(model.segments().length, YsmMeshSecondaryMotion.simulate(limited, pose, FRAME,
+                    null, NO_TURN, YsmDynamicBoneSolver.NO_COLLIDERS));
+            largestFree = Math.max(largestFree, free.states[0].lastAngle);
+            assertTrue(limited.states[0].lastAngle <= ceiling + 1.0E-4F);
+            assertEquals(Math.toDegrees(limited.states[0].lastAngle), limited.lastDegrees[0], 1.0E-4);
+            // Inspect actual state and rendered geometry, so changing only the reported angle fails.
+            assertEquals(limited.states[0].lastAngle,
+                    limited.restDirections[0].angle(limited.states[0].direction), 1.0E-3F);
+            Vector3f drawn = YsmMeshSecondaryMotion.transformDirection(limited.deltas[0],
+                    model.segments()[0].bindRest(), new Vector3f());
+            assertTrue(drawn.angle(model.segments()[0].bindRest()) <= ceiling + 1.0E-3F);
+        }
+        assertTrue(largestFree > ceiling + 0.05F, "free motion must exercise the constrained range");
+    }
+
+    @Test
+    void collisionQuestionsFollowTheDrawnCentreWithOffsetHingesAndScaledParents() {
+        collisionOracle(1.7F, 1.7F, 1.7F, false);
+    }
+
+    @Test
+    void collisionQuestionsAlsoFollowNonUniformModelScaling() {
+        collisionOracle(1.6F, 0.7F, 1.2F, false);
+    }
+
+    @Test
+    void collisionQuestionsUseTheSameXyzReaderWhenAnEfPoseHasANoncanonicalFourthRow() {
+        collisionOracle(1.3F, 0.8F, 1.1F, true);
+    }
+
+    @Test
+    void collisionQueriesRespectTheFinalPoseLimitWhenGravityAndPoseFaceOppositeWays() {
+        collisionOracle(1.0F, 1.0F, 1.0F, false, 2.4F);
+    }
+
+    @Test
+    void aContactHingeAtTheCentreOfMassStaysFixedWithoutInventingACollisionQuery() {
+        Vector3f pivot = new Vector3f(0.0F, 1.0F, 0.0F);
+        Vector3f rest = new Vector3f(0.0F, -0.2F, 0.0F);
+        var piece = new YsmPhysicsParts.Segment(0, "Cloth", 7, pivot,
+                new Vector3f(pivot).add(rest), rest, rest.length(), 0.02F, 1.0F,
+                2.0F, 0.5F, 1.0F, -1, new int[]{0}, true, new int[0], YsmPhysicsParts.Category.CLOTH);
+        var state = new YsmMeshSecondaryMotion.State(new YsmPhysicsParts.Model(
+                new YsmPhysicsParts.Segment[]{piece}, YsmPhysicsParts.Source.AUTHORED, 0), null, 1.0F);
+        YsmDynamicBoneSolver.enableProbeForTests();
+        try {
+            for (int frame = 0; frame < 3; frame++) {
+                assertEquals(0, YsmMeshSecondaryMotion.simulate(state, new IdentityPose(), FRAME,
+                        new Vector3f(0, 0, -3), NO_TURN, YsmDynamicBoneSolver.NO_COLLIDERS));
+                assertTrue(!state.integrated[0]);
+                assertTrue(state.jomlDeltas[0].equals(new Matrix4f(), 1.0E-6F));
+                assertTrue(YsmDynamicBoneSolver.probeQuestionFor(0) == null);
+            }
+        } finally { YsmDynamicBoneSolver.resetProbe(); }
+    }
+
+    private static void collisionOracle(float scaleX, float scaleY, float scaleZ, boolean extraRow) {
+        collisionOracle(scaleX, scaleY, scaleZ, extraRow, 0.7F);
+    }
+
+    private static void collisionOracle(float scaleX, float scaleY, float scaleZ, boolean extraRow,
+                                        float pitch) {
+        var segments = new YsmPhysicsParts.Segment[2];
+        for (int i = 0; i < segments.length; i++) {
+            Vector3f pivot = new Vector3f(0.02F, 1.2F - i * 0.3F, 0.0F);
+            Vector3f anchor = new Vector3f(pivot).add(0.12F, 0.03F, -0.02F);
+            Vector3f rest = new Vector3f(0.2F - i * 0.05F, -0.3F, 0.1F + i * 0.02F);
+            segments[i] = new YsmPhysicsParts.Segment(i, "Hair" + i, 7, pivot, anchor, rest,
+                    rest.length(), 0.02F, 1.0F, 2.0F + i * 6.0F, 0.5F, 1.0F, i - 1,
+                    new int[]{i}, true, new int[0], YsmPhysicsParts.Category.HAIR);
+        }
+        var model = new YsmPhysicsParts.Model(segments, YsmPhysicsParts.Source.AUTHORED, 0);
+        var state = new YsmMeshSecondaryMotion.State(model, null, 1.0F);
+        OpenMatrix4f deformation = rigid(new Matrix4f()
+                .translate(0.4F, -0.2F, 0.3F).rotateX(pitch).rotateY(0.2F).scale(scaleX, scaleY, scaleZ));
+        if (extraRow) {
+            deformation.m03 = 0.3F; deformation.m13 = -0.1F;
+            deformation.m23 = 0.2F; deformation.m33 = 1.4F;
+        }
+        var pose = new YsmMeshSecondaryMotion.PoseSource() {
+            @Override public OpenMatrix4f toOriginOf(int joint) { return new OpenMatrix4f(); }
+            @Override public OpenMatrix4f poseOf(int joint) { return deformation; }
+        };
+        var probeVolumes = new YsmDynamicBoneSolver.Colliders() {
+            @Override public int count() { return 1; }
+            @Override public boolean resolve(Vector3f point, Vector3f velocity, float radius, int index) { return false; }
+        };
+        YsmDynamicBoneSolver.enableProbeForTests();
+        float largest = 0.0F;
+        try {
+            for (int frame = 0; frame < 90; frame++) {
+                assertEquals(segments.length, YsmMeshSecondaryMotion.simulate(state, pose, FRAME,
+                        new Vector3f(0, 0, -3), NO_TURN, probeVolumes));
+                assertEquals(frame + 1, YsmDynamicBoneSolver.probeFrame());
+                if (frame == 0) continue; // The first update establishes each pendulum's state.
+                int records = YsmDynamicBoneSolver.PROBE_QUESTIONS.size();
+                assertTrue(records >= segments.length && records <= segments.length * 2,
+                        "retain only this pass's solve and optional post-coupling projection");
+                for (int i = 0; i < segments.length; i++) {
+                    var question = YsmDynamicBoneSolver.probeQuestionFor(i);
+                    assertTrue(question != null && question.frame == YsmDynamicBoneSolver.probeFrame());
+                    // This uses the mesh pipeline directly: D * delta * (bindPivot + bindRest).
+                    // No solver radius, query pivot, or probe-composed matrix appears in the oracle.
+                    Vector3f centre = new Vector3f(segments[i].bindPivot()).add(segments[i].bindRest());
+                    YsmMeshSecondaryMotion.transformPoint(state.deltas[i], centre, centre);
+                    YsmMeshSecondaryMotion.transformPoint(deformation, centre, centre);
+                    assertEquals(0.0F, centre.distance(question.askedPoint), 1.0E-4F,
+                            "collision question differs from the drawn centre at frame " + frame + ", segment " + i);
+                    largest = Math.max(largest, state.states[i].lastAngle);
+                }
+            }
+            assertTrue(largest > 0.05F, "the oracle must exercise animated geometry");
+        } finally { YsmDynamicBoneSolver.resetProbe(); }
+    }
+
     /** The frame loop this file exercises, run for 61 frames: one to establish, sixty to swing. */
     private static YsmMeshSecondaryMotion.State run(YsmPhysicsParts.Model model) {
         YsmMeshSecondaryMotion.State state = new YsmMeshSecondaryMotion.State(model, null, 1.047F);

@@ -1,10 +1,11 @@
 package com.ysmef.compat.model.runtime;
 
-import com.ysmef.compat.model.YSMGeoModel;
+import com.ysmef.compat.ysm.YSMGeoModel;
 import com.ysmef.compat.ysm.YsmBinaryReader;
 import com.ysmef.compat.ysm.YsmFileCrypto;
 import org.joml.Matrix4f;
 import org.joml.Vector3f;
+import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 
 import java.nio.charset.StandardCharsets;
@@ -40,7 +41,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
  * the origin off the joint rather than found the right frame.
  *
  * <p>The frame the delta acts in is the frame {@code mesh.positions()} is in: the writer
- * ({@link com.ysmef.compat.model.EFMeshJsonWriter}) stores every corner as
+ * ({@link com.ysmef.compat.model.library.EFMeshJsonWriter}) stores every corner as
  * {@code (x, y, z) -> (x * sW, -z * sW, y * sH)}, and Epic Fight's loader reads those numbers back
  * with that map inverted, so the composition is the authored chain scaled once with no turn left in
  * it. {@link YsmPhysicsParts#pivotInMeshSpace} is the shipped pivot, and it is called here rather
@@ -61,6 +62,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
  * <p>Opt-in: {@code YSMEF_YSM_CORPUS_ROOT} (e.g. {@code E:\program\JAVA\ysm-model-repo}). Writes
  * {@code build/reports/ysm-physics-pivot-frame-corpus.md}.
  */
+@Tag("probe")
 class YsmPhysicsPivotFrameCorpusSweepTest {
 
     /** Bones whose pivot moves by more than this are counted as changed, blocks. */
@@ -106,7 +108,7 @@ class YsmPhysicsPivotFrameCorpusSweepTest {
                 model = YSMGeoModel.fromBinary(binary);
                 widthScale = binary.widthScale;
                 heightScale = binary.heightScale;
-            } catch (Throwable t) {
+            } catch (Exception t) {
                 failed++;
                 continue;
             }

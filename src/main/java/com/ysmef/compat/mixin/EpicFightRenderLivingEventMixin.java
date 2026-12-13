@@ -1,7 +1,7 @@
 package com.ysmef.compat.mixin;
 
-import com.ysmef.compat.renderer.YSMBattleMode;
-import com.ysmef.compat.renderer.YSMModelAccess;
+import com.ysmef.compat.access.YSMBattleMode;
+import com.ysmef.compat.access.YSMModelAccess;
 import net.minecraft.client.renderer.entity.EntityRenderer;
 import net.minecraft.world.entity.player.Player;
 import net.minecraftforge.client.event.RenderLivingEvent;

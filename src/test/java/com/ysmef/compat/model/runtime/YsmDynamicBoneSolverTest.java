@@ -890,6 +890,18 @@ class YsmDynamicBoneSolverTest {
         assertEquals(to.z, rotated.z, 1.0E-5F);
     }
 
+    @Test
+    void smallAndNearlyOpposedRotationsRetainTheActualDirection() {
+        Vector3f from = new Vector3f(0, -1, 0);
+        for (float angle : new float[]{0.0005F, (float) Math.PI - 0.0005F}) {
+            Vector3f to = new Vector3f(from).rotateX(angle);
+            Quaternionf rotation = new Quaternionf();
+            YsmDynamicBoneSolver.rotationFromTo(rotation, from, to);
+            assertEquals(0.0F, new Vector3f(from).rotate(rotation).distance(to), 1.0E-6F,
+                    "the draw rotation must retain a finite small deviation at angle " + angle);
+        }
+    }
+
     /** Opposed directions still have to produce a rotation; identity would freeze the piece. */
     @Test
     void anOpposedDirectionStillProducesARotation() {
@@ -2259,6 +2271,21 @@ class YsmDynamicBoneSolverTest {
     // ------------------------------------------------------------------
     // Helpers for the gravity-follow tests
     // ------------------------------------------------------------------
+
+    @Test
+    void anExactlyOpposedDirectionStillRespectsTheSwingConstraint() {
+        var state = new YsmDynamicBoneSolver.SegmentState();
+        state.initialized = true;
+        state.direction.set(0.0F, 1.0F, 0.0F);
+        var out = new Quaternionf();
+        float limit = 0.3F;
+        YsmDynamicBoneSolver.INSTANCE.update(state, 0.0F, 0.0F, 0.0F, DOWN,
+                new Vector3f(), DOWN, 0.3F, 2.0F, 0.5F, 1.0F, limit,
+                STILL, YsmDynamicBoneSolver.NO_COLLIDERS, 0.02F, null, 1.0F / 60.0F, out);
+        assertTrue(YsmDynamicBoneSolver.angleBetween(DOWN, state.direction) <= limit + 1.0E-4F);
+        assertTrue(new Vector3f(DOWN).rotate(out).distance(state.direction) <= 1.0E-4F,
+                "the constrained direction must also be the returned draw rotation");
+    }
 
     /** The direction a piece hanging along a body leaning {@code degrees} forward points. */
     private static Vector3f leaningDir(float degrees) {

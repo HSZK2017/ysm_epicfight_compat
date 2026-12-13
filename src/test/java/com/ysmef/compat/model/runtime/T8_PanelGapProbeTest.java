@@ -2,10 +2,11 @@ package com.ysmef.compat.model.runtime;
 
 import com.ysmef.compat.testutil.LocalModelFixtures;
 
-import com.ysmef.compat.model.YSMGeoModel;
+import com.ysmef.compat.ysm.YSMGeoModel;
 import com.ysmef.compat.model.YSMJointMapper;
 import org.joml.Matrix4f;
 import org.joml.Vector3f;
+import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 import yesman.epicfight.api.utils.math.OpenMatrix4f;
 
@@ -45,6 +46,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
  * comes out a constant 0.70 - RM 1.438 -> 0.104, RM3 0.125 -> 0.089, FL1 0.224 -> 0.157,
  * FL2 0.128 -> 0.089, RB3 0.125 -> 0.090 - which is the model's own {@code width_scale}.
  */
+@Tag("probe")
 class T8_PanelGapProbeTest {
 
     @Test
@@ -348,7 +350,7 @@ class T8_PanelGapProbeTest {
                 .append("**, max **").append(String.format(Locale.ROOT, "%.4f", worst))
                 .append("** blocks\n");
 
-        Path out = Path.of("E:/program/JAVA/epic mod suitable/tmp_verify/T8_gaps.md");
+        Path out = Path.of("tmp_verify", "T8_gaps.md");
         Files.createDirectories(out.getParent());
         Files.writeString(out, report.toString(), StandardCharsets.UTF_8);
         System.out.println("T8 probe wrote " + out);

@@ -29,7 +29,7 @@ public final class YsmCpuSkinShader {
     private static final String VSH_ES_PATH = "/ysm_epicfight_compat/shaders/cpu_skin_es.vsh";
     private static final String FSH_ES_PATH = "/ysm_epicfight_compat/shaders/cpu_skin_es.fsh";
 
-    private static int program = 0;
+    private static volatile int program = 0;
     private static int locProj = -1;
     private static int locMv = -1;
     private static int locIvr = -1;
@@ -43,7 +43,7 @@ public final class YsmCpuSkinShader {
     private static int locLight1 = -1;
     private static int locAlphaMode = -1;
     private static int locPackedLight = -1;
-    private static boolean failed = false;
+    private static volatile boolean failed = false;
 
     private static volatile String capabilityReason = "not checked";
     private static volatile boolean capabilityChecked = false;
@@ -133,7 +133,25 @@ public final class YsmCpuSkinShader {
         }
     }
 
-    public static synchronized boolean ensureCompiled() {
+    /**
+     * Ensure the CPU-skinning program is linked. Called once per CPU-path draw,
+     * so the already-compiled case must not enter the class monitor: {@code
+     * program} is volatile and the fast return only reads it. The slow path
+     * stays synchronized and re-checks under the lock (a concurrent first draw
+     * still compiles once); its volatile write of {@code program} happens after
+     * the uniform locations are assigned, publishing them to the fast path.
+     */
+    public static boolean ensureCompiled() {
+        if (program != 0) {
+            return true;
+        }
+        if (failed) {
+            return false;
+        }
+        return compileSlow();
+    }
+
+    private static synchronized boolean compileSlow() {
         if (program != 0) {
             return true;
         }

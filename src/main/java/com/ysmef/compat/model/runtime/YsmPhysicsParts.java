@@ -1,12 +1,10 @@
 package com.ysmef.compat.model.runtime;
 
-import com.ysmef.compat.model.EFMeshJsonWriter;
 import com.ysmef.compat.model.YSMJointMapper;
 import com.ysmef.compat.model.YSMMesh;
+import com.ysmef.compat.ysm.YsmPhysicsBinding;
 import org.joml.Matrix4f;
 import org.joml.Vector3f;
-import yesman.epicfight.api.client.model.MeshPart;
-import yesman.epicfight.api.client.model.VertexBuilder;
 
 import java.util.ArrayList;
 import java.util.HashMap;
@@ -978,6 +976,32 @@ public final class YsmPhysicsParts {
 
     private static final Model EMPTY = new Model(new Segment[0], Source.NONE, 0);
 
+    /**
+     * Hard ceiling applied when {@code secondaryMotionMaxChains} is AUTO ({@code -1}).
+     *
+     * <p>AUTO does not mean "unbounded work at runtime": it means "let the model's own
+     * classification decide", and real models land between 4 and 60 simulated bones. It stays
+     * the default because a number in a config file cannot know a model's shape (see
+     * {@link YsmPhysicsTuning#maxChains}), but a model package can come from a server
+     * ({@code ModelTransferClient}), and a hostile or broken package that declares thousands of
+     * hanging bones would otherwise turn AUTO into a per-frame cost bounded only by the model
+     * file. 512 is the upper bound of the config key's own range, so nobody can ask for more
+     * through the config either: the clamp only bites on models outside the documented range
+     * and changes nothing for the 4-60 bone models the default exists for.
+     */
+    static final int AUTO_SAFETY_MAX_CHAINS = 512;
+
+    /**
+     * The cap the selection is actually run with: {@link YsmPhysicsTuning#AUTO} becomes
+     * {@link #AUTO_SAFETY_MAX_CHAINS}; any configured value is used exactly as written.
+     *
+     * <p>Split out so the clamp is testable without a mesh or a Forge config (the unit-test
+     * process has no config, where {@code YsmPhysicsTuning#maxChains()} reports AUTO).
+     */
+    static int safetyCappedChains(int cap) {
+        return cap == YsmPhysicsTuning.AUTO ? AUTO_SAFETY_MAX_CHAINS : cap;
+    }
+
     private YsmPhysicsParts() {}
 
     /**
@@ -993,6 +1017,13 @@ public final class YsmPhysicsParts {
     public static Model build(YSMRuntimeModel model, YSMMesh mesh,
                               float fallbackFrequency, float fallbackDamping,
                               float maxAngle, float maxAngleRoot) {
+        return buildFromGeometry(model, YsmPhysicsGeometry.capture(mesh),
+                fallbackFrequency, fallbackDamping, maxAngle, maxAngleRoot);
+    }
+
+    static Model buildFromGeometry(YSMRuntimeModel model, YsmPhysicsGeometry mesh,
+                                   float fallbackFrequency, float fallbackDamping,
+                                   float maxAngle, float maxAngleRoot) {
         if (model == null || model.bones == null || model.bones.length == 0) {
             return EMPTY;
         }
@@ -1035,7 +1066,10 @@ public final class YsmPhysicsParts {
         // and on the wine fox a tail of seven bones, and a flat cut at the cap puts the cut inside a
         // piece exactly as often as it does on the classified path - which is what "some panels move
         // and the ones beside them do not" looks like. Whole pieces, both ways, one counter.
-        int cap = YsmPhysicsTuning.maxChains();
+        // AUTO keeps its "the model decides" meaning, but the model is not trusted to ask for
+        // unbounded work: see AUTO_SAFETY_MAX_CHAINS. A configured positive value is used as
+        // written (the config range already ends at the same 512).
+        int cap = safetyCappedChains(YsmPhysicsTuning.maxChains());
         if (cap <= 0) {
             return new Model(new Segment[0], Source.NONE, 0);
         }
@@ -2042,7 +2076,7 @@ public final class YsmPhysicsParts {
      * model's own authored units, so {@code bindWorld} composes there. That authored frame is
      * <i>not</i> the frame the delta acts in, and the difference is not a turn that is missing here:
      * it is a turn that has already been undone before the physics ever sees the vertices. The writer
-     * stores every corner of {@link com.ysmef.compat.model.EFMeshJsonWriter} as
+     * stores every corner of {@link com.ysmef.compat.model.library.EFMeshJsonWriter} as
      * {@code (x, y, z) -> (x * widthScale, -z * widthScale, y * heightScale)} - the Blender, Z-up
      * frame Epic Fight's meshes are authored in, scaled once about the origin - and Epic Fight's
      * loader ({@code JsonAssetLoader}, {@code BLENDER_TO_MINECRAFT_COORD}, applied to every position
@@ -2322,23 +2356,14 @@ public final class YsmPhysicsParts {
      * through a hash map every time is the kind of per-frame cost this feature has to be
      * cheap enough for a phone to pay. Computed once per mesh and cached against the mesh.
      */
-    static Map<Integer, int[]> partOrdinalsByBone(YSMMesh mesh, YSMRuntimeModel model) {
-        Map<Integer, int[]> cached = PART_ORDINALS.get(mesh);
-        if (cached != null) {
-            return cached;
-        }
+    private static Map<Integer, int[]> partOrdinalsByBone(YsmPhysicsGeometry mesh, YSMRuntimeModel model) {
         Map<Integer, List<Integer>> collected = new HashMap<>();
-        String prefix = EFMeshJsonWriter.BONE_PART_PREFIX;
-        int ordinal = 0;
-        for (Map.Entry<String, MeshPart> entry : mesh.getPartEntrySetSafe()) {
-            String partName = entry.getKey();
-            if (partName.startsWith(prefix)) {
-                Integer boneIndex = model.boneIndex.get(partName.substring(prefix.length()));
-                if (boneIndex != null && boneIndex >= 0 && boneIndex < model.bones.length) {
-                    collected.computeIfAbsent(boneIndex, key -> new ArrayList<>()).add(ordinal);
-                }
+        String prefix = YSMMesh.BONE_PART_PREFIX;
+        for (YsmPhysicsGeometry.Part part : mesh.parts()) {
+            Integer boneIndex = model.boneIndex.get(part.name().substring(prefix.length()));
+            if (boneIndex != null && boneIndex >= 0 && boneIndex < model.bones.length) {
+                collected.computeIfAbsent(boneIndex, key -> new ArrayList<>()).add(part.ordinal());
             }
-            ordinal++;
         }
         Map<Integer, int[]> out = new HashMap<>();
         for (Map.Entry<Integer, List<Integer>> entry : collected.entrySet()) {
@@ -2349,15 +2374,10 @@ public final class YsmPhysicsParts {
             }
             out.put(entry.getKey(), array);
         }
-        PART_ORDINALS.put(mesh, out);
         return out;
     }
 
-    /** mesh -&gt; bone -&gt; part ordinals. Weak keys: a mesh is dropped when its model is unloaded. */
-    private static final Map<YSMMesh, Map<Integer, int[]>> PART_ORDINALS =
-            java.util.Collections.synchronizedMap(new java.util.WeakHashMap<>());
-
-    /** mesh -&gt; bone -&gt; vertices. Weak keys, same reason. */
+    /** Geometry retained only for the opt-in diagnostics. */
     private static final Map<YSMMesh, Map<Integer, List<Vector3f>>> VERTICES =
             java.util.Collections.synchronizedMap(new java.util.WeakHashMap<>());
 
@@ -2371,12 +2391,11 @@ public final class YsmPhysicsParts {
      * different piece.
      */
     static Map<Integer, List<Vector3f>> verticesByBone(YSMMesh mesh, YSMRuntimeModel model) {
-        Map<Integer, List<Vector3f>> cached = VERTICES.get(mesh);
-        if (cached != null) {
-            return cached;
-        }
+        return VERTICES.computeIfAbsent(mesh, key -> verticesByBone(YsmPhysicsGeometry.capture(key), model));
+    }
+
+    private static Map<Integer, List<Vector3f>> verticesByBone(YsmPhysicsGeometry mesh, YSMRuntimeModel model) {
         Map<Integer, List<Vector3f>> out = new HashMap<>();
-        float[] positions = mesh == null ? null : mesh.positions();
         // Bones the model's own scripts collapse to nothing in its default form - variant
         // bodies, weapons, expressions, accessories - are still in the mesh, still carry
         // vertices, and are only marked hidden at draw time. Their vertices sit wherever that
@@ -2386,40 +2405,20 @@ public final class YsmPhysicsParts {
         // swung about a pivot it does not have. YsmBindArmature excludes exactly these bones
         // from its own pivot computation for the same reason; this is the same rule.
         java.util.Set<String> hidden = model.defaultHiddenBoneNames();
-        if (positions != null) {
-            String prefix = EFMeshJsonWriter.BONE_PART_PREFIX;
-            for (Map.Entry<String, MeshPart> entry : mesh.getPartEntrySetSafe()) {
-                String partName = entry.getKey();
-                if (!partName.startsWith(prefix)) {
-                    continue;
-                }
-                Integer boneIndex = model.boneIndex.get(partName.substring(prefix.length()));
-                if (boneIndex == null || boneIndex < 0 || boneIndex >= model.bones.length) {
-                    continue;
-                }
-                if (hidden.contains(model.bones[boneIndex].name)) {
-                    continue;
-                }
-                MeshPart part = entry.getValue();
-                if (part == null || part.getVertices() == null) {
-                    continue;
-                }
-                List<Vector3f> list = out.computeIfAbsent(boneIndex, key -> new ArrayList<>());
-                for (VertexBuilder builder : part.getVertices()) {
-                    int position = builder.position * 3;
-                    if (position + 2 < positions.length) {
-                        list.add(new Vector3f(positions[position], positions[position + 1], positions[position + 2]));
-                    }
-                }
+        String prefix = YSMMesh.BONE_PART_PREFIX;
+        for (YsmPhysicsGeometry.Part part : mesh.parts()) {
+            Integer boneIndex = model.boneIndex.get(part.name().substring(prefix.length()));
+            if (boneIndex == null || boneIndex < 0 || boneIndex >= model.bones.length
+                    || hidden.contains(model.bones[boneIndex].name)) {
+                continue;
             }
+            mesh.appendVertices(part, out.computeIfAbsent(boneIndex, key -> new ArrayList<>()));
         }
-        VERTICES.put(mesh, out);
         return out;
     }
 
     /** Forget every per-mesh index (model reload, world leave). */
     public static void clear() {
-        PART_ORDINALS.clear();
         VERTICES.clear();
         WRAPPED_PIVOT_LOGGED.clear();
         RISES_FROM_PIVOT_LOGGED.clear();

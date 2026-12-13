@@ -8,6 +8,7 @@ import com.google.gson.JsonObject;
 import com.google.gson.JsonParser;
 import org.joml.Quaternionf;
 import org.joml.Vector3f;
+import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 
 import java.io.IOException;
@@ -39,6 +40,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
  * <p>Output goes to {@code tmp_verify/T11_classify.txt} and {@code tmp_verify/T11_gap.txt} rather
  * than to stdout, because Gradle swallows a passing test's stdout.
  */
+@Tag("probe")
 class T11_ProbeTest {
 
     private static final String RUNTIME = "/cloth/taisho_runtime.json";

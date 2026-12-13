@@ -1,5 +1,7 @@
 package com.ysmef.compat.model;
 
+import com.ysmef.compat.ysm.YSMGeoModel;
+
 import org.junit.jupiter.api.Test;
 
 import java.util.ArrayList;

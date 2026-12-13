@@ -4,12 +4,13 @@ import com.google.gson.JsonArray;
 import com.google.gson.JsonElement;
 import com.google.gson.JsonObject;
 import com.google.gson.JsonParser;
-import com.ysmef.compat.model.EFMeshJsonWriter;
 import com.ysmef.compat.model.JointTable;
+import com.ysmef.compat.model.YSMMesh;
 import com.ysmef.compat.ysm.YsmModelPackage;
 import org.joml.Matrix4f;
 import org.joml.Quaternionf;
 import org.joml.Vector3f;
+import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 import yesman.epicfight.api.animation.Joint;
 import yesman.epicfight.api.utils.math.OpenMatrix4f;
@@ -79,6 +80,7 @@ import static org.junit.jupiter.api.Assumptions.assumeTrue;
  * pose through the same code path the game uses and compare the result against Epic Fight's own
  * biped. What that one measures over the corpus is recorded in the second test's javadoc.
  */
+@Tag("probe")
 class EkuLegOrientationProbeTest {
 
     /** The two models to compare: the model the in-game report names, and a known-good one. */
@@ -1037,10 +1039,10 @@ class EkuLegOrientationProbeTest {
         List<YsmBindArmature.BoneGeometry> parts = new ArrayList<>();
         for (Map.Entry<String, JsonElement> entry : vertices.getAsJsonObject("parts").entrySet()) {
             String partName = entry.getKey();
-            if (!partName.startsWith(EFMeshJsonWriter.BONE_PART_PREFIX)) {
+            if (!partName.startsWith(YSMMesh.BONE_PART_PREFIX)) {
                 continue;
             }
-            Integer boneIdx = indexOfName.get(partName.substring(EFMeshJsonWriter.BONE_PART_PREFIX.length()));
+            Integer boneIdx = indexOfName.get(partName.substring(YSMMesh.BONE_PART_PREFIX.length()));
             if (boneIdx == null) {
                 continue;
             }

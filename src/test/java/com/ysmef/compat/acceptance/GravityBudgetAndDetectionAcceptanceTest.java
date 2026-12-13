@@ -1,7 +1,7 @@
 package com.ysmef.compat.acceptance;
 
 import com.ysmef.compat.model.runtime.YsmDynamicBoneSolver;
-import com.ysmef.compat.model.runtime.YsmPhysicsBinding;
+import com.ysmef.compat.ysm.YsmPhysicsBinding;
 import com.ysmef.compat.ysm.script.ScriptAnim;
 import org.joml.Quaternionf;
 import org.joml.Vector3f;

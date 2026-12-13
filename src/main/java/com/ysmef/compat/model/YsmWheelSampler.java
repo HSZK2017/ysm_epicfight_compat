@@ -8,7 +8,7 @@ import java.util.List;
 import java.util.Map;
 
 /** Samples wheel animation channels and evaluates their Molang timeline state. */
-final class YsmWheelSampler {
+public final class YsmWheelSampler {
     private static final float MAX_ANIMATION_LENGTH = 120.0f;
 
     private YsmWheelSampler() {}
@@ -21,7 +21,7 @@ final class YsmWheelSampler {
         return Double.isFinite(value) ? value : 0.0;
     }
 
-    static void evalChannel(ScriptAnim.Channel channel, float t, Molang.Env env, float[] out) {
+    public static void evalChannel(ScriptAnim.Channel channel, float t, Molang.Env env, float[] out) {
         List<ScriptAnim.Key> keys = channel.keys;
         int n = keys.size();
         if (n == 0) {
@@ -84,7 +84,7 @@ final class YsmWheelSampler {
         }
     }
 
-    static void fireTimelines(ScriptAnim anim, float t, int[] fired, Molang.Env env) {
+    public static void fireTimelines(ScriptAnim anim, float t, int[] fired, Molang.Env env) {
         for (int i = 0; i < anim.timelines.size(); i++) {
             if (fired[i] == 0 && anim.timelines.get(i).time <= t + 1e-4f) {
                 fired[i] = 1;
@@ -95,7 +95,7 @@ final class YsmWheelSampler {
         }
     }
 
-    static float animationLength(ScriptAnim anim) {
+    public static float animationLength(ScriptAnim anim) {
         if (Float.isFinite(anim.length) && anim.length > 1e-4f) {
             return Math.min(anim.length, MAX_ANIMATION_LENGTH);
         }
@@ -129,8 +129,9 @@ final class YsmWheelSampler {
         return channel.keys.get(channel.keys.size() - 1).time;
     }
 
-    static final class Env implements Molang.Env {
-        float animTime;
+    /** The conversion-time evaluation scope of a wheel animation (the wheel frame writer samples with it). */
+    public static final class Env implements Molang.Env {
+        public float animTime;
         private final Map<Integer, Double> vars = new HashMap<>();
 
         @Override

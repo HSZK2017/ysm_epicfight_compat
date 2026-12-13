@@ -1,12 +1,13 @@
 package com.ysmef.compat.model.runtime;
 
 import com.ysmef.compat.model.BoneAlternateForms;
-import com.ysmef.compat.model.YSMGeoModel;
 import com.ysmef.compat.model.YSMJointMapper;
+import com.ysmef.compat.ysm.YSMGeoModel;
 import com.ysmef.compat.ysm.YsmBinaryReader;
 import com.ysmef.compat.ysm.YsmFileCrypto;
 import org.joml.Matrix4f;
 import org.joml.Vector3f;
+import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 
 import java.nio.charset.StandardCharsets;
@@ -58,6 +59,7 @@ import static org.junit.jupiter.api.Assumptions.assumeTrue;
  * {@code HeadSkirtDefectDiagTest} and {@code DefectRuleFocusedTest}; this sweep is the breadth
  * measurement, those are the point measurements.
  */
+@Tag("probe")
 class DefectCalibrationCorpusSweepTest {
 
     /** The physics bones the game's own log named for the 兽耳酱x1 twin (see HeadSkirtDefectDiagTest). */
@@ -209,7 +211,7 @@ class DefectCalibrationCorpusSweepTest {
                 model = YSMGeoModel.fromBinary(binary);
                 scaleW = binary.widthScale;
                 scaleH = binary.heightScale;
-            } catch (Throwable t) {
+            } catch (Exception t) {
                 skipped++;
                 continue;
             }
@@ -705,7 +707,7 @@ class DefectCalibrationCorpusSweepTest {
                 model = YSMGeoModel.fromBinary(binary);
                 scaleW = binary.widthScale;
                 scaleH = binary.heightScale;
-            } catch (Throwable t) {
+            } catch (Exception t) {
                 skipped++;
                 continue;
             }
@@ -1052,7 +1054,7 @@ class DefectCalibrationCorpusSweepTest {
                 model = YSMGeoModel.fromBinary(binary);
                 scaleW = binary.widthScale;
                 scaleH = binary.heightScale;
-            } catch (Throwable t) {
+            } catch (Exception t) {
                 skipped++;
                 continue;
             }
@@ -1320,7 +1322,7 @@ class DefectCalibrationCorpusSweepTest {
                 model = YSMGeoModel.fromBinary(binary);
                 scaleW = binary.widthScale;
                 scaleH = binary.heightScale;
-            } catch (Throwable t) {
+            } catch (Exception t) {
                 skipped++;
                 continue;
             }
@@ -2078,7 +2080,7 @@ class DefectCalibrationCorpusSweepTest {
                 model = YSMGeoModel.fromBinary(binary);
                 scaleW = binary.widthScale;
                 scaleH = binary.heightScale;
-            } catch (Throwable t) {
+            } catch (Exception t) {
                 skipped++;
                 continue;
             }
@@ -2354,7 +2356,7 @@ class DefectCalibrationCorpusSweepTest {
                 model = YSMGeoModel.fromBinary(binary);
                 scaleW = binary.widthScale;
                 scaleH = binary.heightScale;
-            } catch (Throwable t) {
+            } catch (Exception t) {
                 skipped++;
                 continue;
             }

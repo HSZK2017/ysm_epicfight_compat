@@ -1,5 +1,6 @@
 package com.ysmef.compat.model.runtime;
 
+import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 
 import java.io.IOException;
@@ -29,6 +30,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
  * line prints are the right ones - that is what
  * {@code HeadRegionPitchProbeTest} measures offline and what the in-game line is read for.
  */
+@Tag("probe")
 class HeadRegionDiagnosticTest {
 
     private static final String RELATIVE =

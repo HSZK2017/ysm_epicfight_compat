@@ -1,5 +1,6 @@
 package com.ysmef.compat.model.runtime;
 
+import com.ysmef.compat.ysm.YsmPhysicsBinding;
 import com.ysmef.compat.ysm.script.Molang;
 import net.minecraft.world.entity.LivingEntity;
 

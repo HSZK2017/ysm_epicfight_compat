@@ -1,5 +1,8 @@
 [CmdletBinding()]
-param()
+param(
+    [switch]$RequireForkContracts,
+    [string]$Tag
+)
 
 Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
@@ -19,6 +22,14 @@ function Get-ProjectProperty([string] $name) {
 $modName = Get-ProjectProperty 'mod_name'
 $modId = Get-ProjectProperty 'mod_id'
 $modVersion = Get-ProjectProperty 'mod_version'
+if ($env:GITHUB_REF_TYPE -eq 'tag') {
+    if ($env:GITHUB_REF_NAME -cne "V$modVersion") {
+        throw "GitHub tag '$env:GITHUB_REF_NAME' must match V$modVersion"
+    }
+}
+if ($PSBoundParameters.ContainsKey('Tag') -and $Tag -cne "V$modVersion") {
+    throw "Release tag '$Tag' must match V$modVersion"
+}
 $minecraftVersion = Get-ProjectProperty 'minecraft_version'
 $libsDir = Join-Path $projectRoot 'build/libs'
 $expectedName = "$modName-$minecraftVersion-$modVersion-all.jar"
@@ -35,6 +46,9 @@ if ($allJars.Count -ne 1) {
 Add-Type -AssemblyName System.IO.Compression
 $archive = [System.IO.Compression.ZipFile]::OpenRead($jarPath)
 try {
+    if (@($archive.Entries | Where-Object { $_.FullName.StartsWith('com/ysmef/smoke/') }).Count -gt 0) {
+        throw 'The client smoke harness must not be present in the release JAR.'
+    }
     $requiredEntries = @(
         'META-INF/mods.toml'
         'META-INF/jarjar/metadata.json'
@@ -65,6 +79,32 @@ try {
     if ($fingerprint -notmatch '(?m)^[0-9a-f]{16}$') {
         throw 'Release JAR has no valid conversion-writer fingerprint'
     }
+    if ($RequireForkContracts) {
+        $reportPath = Join-Path $projectRoot 'build/compatibility-results/summary.json'
+        if (-not (Test-Path -LiteralPath $reportPath -PathType Leaf)) {
+            throw 'Run scripts/verify-compatibility.ps1 for both supported forks before release verification.'
+        }
+        $matrix = Get-Content -LiteralPath $reportPath -Raw | ConvertFrom-Json
+        if ($matrix.releaseSha256 -ne (Get-FileHash -LiteralPath $jarPath -Algorithm SHA256).Hash.ToLowerInvariant()) {
+            throw 'The release JAR is not the artifact packaged by the compatibility matrix.'
+        }
+        . (Join-Path $PSScriptRoot 'compatibility-inputs.ps1')
+        $currentInputs = @(Get-YsmCompatibilityInputs $projectRoot)
+        $recordedInputs = @($matrix.inputs | ForEach-Object { @{ path = $_.path; sha256 = $_.sha256 } })
+        if (($currentInputs | ConvertTo-Json -Depth 4 -Compress) -ne ($recordedInputs | ConvertTo-Json -Depth 4 -Compress)) {
+            throw 'Fork contracts describe different mixin inputs; run the compatibility matrix again.'
+        }
+        foreach ($fork in @('open', 'modern')) {
+            $rows = @($matrix.forks | Where-Object { $_.fork -eq $fork })
+            if ($rows.Count -ne 1) { throw "Expected exactly one contract report for $fork." }
+            foreach ($required in @('officialYsmTargetsMatchThePackagedJar', 'everyConfiguredMixinIsCoveredBySomeContract',
+                                    'suppliedForkTargetsMatchTheirSource', 'suppliedForkTargetsMatchTheirJar')) {
+                if ($rows[0].passed -cnotcontains $required) {
+                    throw "Missing required $fork YSM signature contract: $required"
+                }
+            }
+        }
+    }
 
     $jarJarMetadata = Read-ArchiveText 'META-INF/jarjar/metadata.json' | ConvertFrom-Json
     $zstd = @($jarJarMetadata.jars | Where-Object {
@@ -82,4 +122,9 @@ try {
 }
 
 $hash = (Get-FileHash -LiteralPath $jarPath -Algorithm SHA256).Hash.ToLowerInvariant()
+if ($RequireForkContracts) {
+    $sumPath = Join-Path $libsDir 'SHA256SUMS.txt'
+    [System.IO.File]::WriteAllText($sumPath, "$hash  $expectedName`n", [System.Text.UTF8Encoding]::new($false))
+    Write-Output "Wrote checksums to $sumPath"
+}
 Write-Output "Verified $expectedName (SHA-256: $hash)"

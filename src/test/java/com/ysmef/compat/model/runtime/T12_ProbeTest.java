@@ -1,5 +1,6 @@
 package com.ysmef.compat.model.runtime;
 
+import com.ysmef.compat.model.YSMMesh;
 import com.ysmef.compat.testutil.LocalModelFixtures;
 
 import com.google.gson.JsonArray;
@@ -7,6 +8,7 @@ import com.google.gson.JsonElement;
 import com.google.gson.JsonObject;
 import com.google.gson.JsonParser;
 import org.joml.Vector3f;
+import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 
 import java.io.IOException;
@@ -32,6 +34,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
  * span matches its bone. A table cannot fail; a fix that regressed to the old rule produced a
  * perfectly readable table saying so.
  */
+@Tag("probe")
 class T12_ProbeTest {
 
     private static final String RUNTIME = "/cloth/taisho_runtime.json";
@@ -87,11 +90,11 @@ class T12_ProbeTest {
         Map<Integer, List<Vector3f>> byJoint = new HashMap<>();
         Map<String, List<Vector3f>> byBone = new LinkedHashMap<>();
         for (Map.Entry<String, JsonElement> entry : parts.entrySet()) {
-            if (!entry.getKey().startsWith(com.ysmef.compat.model.EFMeshJsonWriter.BONE_PART_PREFIX)) {
+            if (!entry.getKey().startsWith(YSMMesh.BONE_PART_PREFIX)) {
                 continue;
             }
             String name = entry.getKey().substring(
-                    com.ysmef.compat.model.EFMeshJsonWriter.BONE_PART_PREFIX.length());
+                    YSMMesh.BONE_PART_PREFIX.length());
             Integer boneIndex = indexOf.get(name);
             if (boneIndex == null) {
                 continue;
@@ -384,7 +387,7 @@ class T12_ProbeTest {
         JsonArray positions = vertices.getAsJsonObject("positions").getAsJsonArray("array");
         int stride = vertices.getAsJsonObject("positions").get("stride").getAsInt();
         JsonElement part = vertices.getAsJsonObject("parts")
-                .get(com.ysmef.compat.model.EFMeshJsonWriter.BONE_PART_PREFIX + bone);
+                .get(YSMMesh.BONE_PART_PREFIX + bone);
         if (part == null || !part.isJsonObject()) {
             return null;
         }

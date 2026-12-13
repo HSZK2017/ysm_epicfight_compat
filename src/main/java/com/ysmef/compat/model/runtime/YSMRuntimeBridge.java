@@ -1,14 +1,16 @@
 package com.ysmef.compat.model.runtime;
 
-import com.ysmef.compat.model.EFMeshJsonWriter;
+import com.ysmef.compat.access.YSMBattleMode;
+import com.ysmef.compat.model.RenderBridgeRegistry;
 import com.ysmef.compat.model.YSMMesh;
-import com.ysmef.compat.renderer.YSMBattleMode;
 import net.minecraft.client.Minecraft;
 import net.minecraft.world.entity.LivingEntity;
 import net.minecraft.world.entity.player.Player;
+import yesman.epicfight.api.animation.Pose;
 import yesman.epicfight.api.client.model.MeshPart;
 import yesman.epicfight.api.model.Armature;
 import yesman.epicfight.api.utils.math.OpenMatrix4f;
+import yesman.epicfight.model.armature.HumanoidArmature;
 
 import java.util.Map;
 
@@ -21,33 +23,86 @@ import java.util.Map;
  */
 public final class YSMRuntimeBridge {
 
-    private static final ThreadLocal<java.util.ArrayDeque<LivingEntity>> CURRENT_ENTITIES =
-            ThreadLocal.withInitial(java.util.ArrayDeque::new);
+    private static final RenderScope<LivingEntity> ENTITY_SCOPE = new RenderScope<>();
+    private static long frameId;
+    private static double frameSeconds;
 
     private YSMRuntimeBridge() {}
 
-    public static void setCurrentEntity(LivingEntity entity) {
-        CURRENT_ENTITIES.get().push(entity);
+    /**
+     * Hand {@link YSMMesh#draw} the runtime's part of a draw. The mesh class sits below this
+     * package (the runtime reads converted meshes), so it reaches the runtime through
+     * {@link RenderBridgeRegistry} instead of calling this class. Must run at client setup,
+     * before the first converted mesh is drawn; until then meshes draw as converted.
+     */
+    public static void registerMeshRuntime() {
+        RenderBridgeRegistry.registerMeshRuntime(new RenderBridgeRegistry.MeshRuntime() {
+            @Override
+            public Armature rebind(YSMMesh mesh, String modelId, Armature armature) {
+                // The pose Epic Fight last set on its own armature, re-applied to the model's
+                // bind armature (joint pivots from the YSM bones, same rotations and topology).
+                Pose captured = YsmBindArmature.findPose(armature);
+                if (captured == null) {
+                    return null;
+                }
+                HumanoidArmature bind = YsmBindArmature.getArmature(modelId, mesh);
+                if (bind == null) {
+                    return null;
+                }
+                bind.setPose(captured);
+                return bind;
+            }
+
+            @Override
+            public void apply(YSMMesh mesh, Armature armature, OpenMatrix4f[] poses, boolean snapshotPose) {
+                YSMRuntimeBridge.apply(mesh, armature, poses, snapshotPose);
+            }
+
+            @Override
+            public LivingEntity currentEntity() {
+                return getCurrentEntity();
+            }
+
+        });
     }
 
-    public static void clearCurrentEntity() {
-        java.util.ArrayDeque<LivingEntity> entities = CURRENT_ENTITIES.get();
-        if (!entities.isEmpty()) {
-            entities.pop();
-        }
-        if (entities.isEmpty()) {
-            CURRENT_ENTITIES.remove();
+    /** Scope belongs to the entire entity render, not to mesh selection or any one draw. */
+    public static void withEntity(LivingEntity entity, Runnable render) {
+        try (var scope = ENTITY_SCOPE.open(entity)) {
+            render.run();
         }
     }
+
+    /** Called once at RenderTick.START; all passes use the same monotonic timestamp. */
+    public static void beginFrame() {
+        frameId++;
+        frameSeconds = System.nanoTime() / 1.0E9D;
+    }
+
+    static long frameId() { return frameId; }
+    static double frameSeconds() { return frameSeconds; }
 
     /** Discard all unfinished render scopes when the client leaves a world. */
     public static void resetCurrentEntities() {
-        CURRENT_ENTITIES.remove();
+        ENTITY_SCOPE.clear();
+    }
+
+    /** Capture from the snapshot owner, never from flags left behind by a different player. */
+    public static void captureSnapshot(YSMMesh mesh, OpenMatrix4f[] poses, LivingEntity entity) {
+        String id = mesh.getRuntimeModelId();
+        if (id == null || poses == null) return;
+        YSMRuntimeModel model = YSMRuntimeModel.getIfReady(id);
+        if (model != null) {
+            var hidden = entity instanceof Player player
+                    ? model.snapshotHiddenBoneNames(player, Minecraft.getInstance().getFrameTime())
+                    : model.defaultHiddenBoneNames();
+            mesh.captureSnapshotVisibility(poses, hidden);
+        }
     }
 
     /** The entity currently being drawn (null outside the mesh draw call). */
     public static LivingEntity getCurrentEntity() {
-        return CURRENT_ENTITIES.get().peek();
+        return ENTITY_SCOPE.current();
     }
 
     /**
@@ -66,12 +121,10 @@ public final class YSMRuntimeBridge {
         if (modelId == null) {
             return;
         }
-        YSMRuntimeModel model = YSMRuntimeModel.get(modelId);
+        if (snapshotPose && mesh.restoreSnapshotVisibility(poses)) return;
+        YSMRuntimeModel model = YSMRuntimeModel.getIfReady(modelId);
         if (snapshotPose) {
-            // EntitySnapshot retains the same YSMMesh object but captures poses
-            // independently. Nightfall and DevilMineCraft both draw that object
-            // later, often in two passes, after another render has changed its
-            // hidden flags. Keep every afterimage in the authored t=0 form.
+            // An independent array from another mod may not have an EF creation event.
             if (model != null) {
                 model.applyDefaultVisibility(mesh);
             }
@@ -84,8 +137,9 @@ public final class YSMRuntimeBridge {
         if (YSMBattleMode.isBattleMode(entity)) {
             if (model != null) {
                 if (entity instanceof Player player) {
-                    // Honor the model's v.* and v.roaming.* customization choices.
-                    model.applyEntityVisibility(mesh, player);
+                    // Honor the model's v.* and v.roaming.* customization choices and
+                    // the props of a playing wheel animation.
+                    model.applyEntityVisibility(mesh, player, Minecraft.getInstance().getFrameTime());
                 } else {
                     model.applyDefaultVisibility(mesh);
                 }
@@ -114,7 +168,7 @@ public final class YSMRuntimeBridge {
      */
     private static void unhideAllBoneParts(YSMMesh mesh) {
         for (Map.Entry<String, MeshPart> entry : mesh.getPartEntrySetSafe()) {
-            if (entry.getKey().startsWith(EFMeshJsonWriter.BONE_PART_PREFIX)) {
+            if (entry.getKey().startsWith(YSMMesh.BONE_PART_PREFIX)) {
                 entry.getValue().setHidden(false);
             }
         }

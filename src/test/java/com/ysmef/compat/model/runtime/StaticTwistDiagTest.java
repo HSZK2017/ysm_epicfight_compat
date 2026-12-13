@@ -4,12 +4,14 @@ import com.google.gson.JsonArray;
 import com.google.gson.JsonElement;
 import com.google.gson.JsonObject;
 import com.google.gson.JsonParser;
-import com.ysmef.compat.model.EFMeshJsonWriter;
+import com.ysmef.compat.model.library.EFMeshJsonWriter;
 import com.ysmef.compat.model.JointTable;
+import com.ysmef.compat.model.YSMMesh;
 import com.ysmef.compat.ysm.YsmModelPackage;
 import org.joml.Matrix4f;
 import org.joml.Quaternionf;
 import org.joml.Vector3f;
+import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
@@ -53,6 +55,7 @@ import static org.junit.jupiter.api.Assumptions.assumeTrue;
  *
  * <p>Opt-in: skipped unless the YSM config root is given, like the other corpus diagnostics.
  */
+@Tag("probe")
 class StaticTwistDiagTest {
 
     /** The model the defect was reported on. */
@@ -158,10 +161,10 @@ class StaticTwistDiagTest {
         List<String[]> rows = new ArrayList<>();
         for (Map.Entry<String, int[]> entry : pack.parts.entrySet()) {
             String partName = entry.getKey();
-            if (!partName.startsWith(EFMeshJsonWriter.BONE_PART_PREFIX)) {
+            if (!partName.startsWith(YSMMesh.BONE_PART_PREFIX)) {
                 continue;
             }
-            String bone = partName.substring(EFMeshJsonWriter.BONE_PART_PREFIX.length());
+            String bone = partName.substring(YSMMesh.BONE_PART_PREFIX.length());
             Measured m = pack.measure(bone);
             if (m == null) {
                 continue;
@@ -198,7 +201,7 @@ class StaticTwistDiagTest {
         }
 
         Measured measure(String bone) {
-            int[] indices = parts.get(EFMeshJsonWriter.BONE_PART_PREFIX + bone);
+            int[] indices = parts.get(YSMMesh.BONE_PART_PREFIX + bone);
             float[] rawBone = raw.get(bone);
             if (indices == null || indices.length == 0 || rawBone == null) {
                 return null;

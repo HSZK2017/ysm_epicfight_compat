@@ -2,12 +2,13 @@ package com.ysmef.compat.model.runtime;
 
 import com.ysmef.compat.model.BoneAlternateForms;
 import com.ysmef.compat.model.JointTable;
-import com.ysmef.compat.model.YSMGeoModel;
 import com.ysmef.compat.model.YSMJointMapper;
+import com.ysmef.compat.ysm.YSMGeoModel;
 import com.ysmef.compat.ysm.YsmBinaryReader;
 import com.ysmef.compat.ysm.YsmFileCrypto;
 import org.joml.Matrix4f;
 import org.joml.Vector3f;
+import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 
 import java.nio.charset.StandardCharsets;
@@ -41,6 +42,7 @@ import static org.junit.jupiter.api.Assumptions.assumeTrue;
  *
  * <p>Reported per model: how far the horizontal position moves, and the two rules' height difference.
  */
+@Tag("probe")
 class NeckRuleCorpusSweepTest {
 
     /** Up to this many vertices per joint are sampled for the closest-approach search (grid-bucketed). */
@@ -76,7 +78,7 @@ class NeckRuleCorpusSweepTest {
                 model = YSMGeoModel.fromBinary(binary);
                 sw = binary.widthScale;
                 sh = binary.heightScale;
-            } catch (Throwable t) {
+            } catch (Exception t) {
                 skipped++;
                 continue;
             }

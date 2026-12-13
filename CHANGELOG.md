@@ -1,12 +1,53 @@
 # 更新日志 / Changelog
 
-只列每个版本的主要变化。完整排查与测试记录见[开发过程归档](docs/development-history.md)。
+[首页](README.md) · [English](README.en.md) · [稳定版下载 / Latest stable](https://github.com/HSZK2017/ysm_epicfight_compat/releases/latest) · [发布流程 / Release checklist](docs/RELEASING.md)
 
-Release highlights only. See the [development history](docs/development-history.md) for detailed investigation and test notes.
+## 1.11.0-rc.1 · 候选版本 / Release candidate
 
-## 未发布 / Unreleased
+**尚未发布。** 本次包括战斗模式自定义、武器图层、残影显隐、二次运动、渲染状态、资源回收和模型传输改进。部分模型的裙摆仍可能穿模。具体范围见[候选版说明](docs/releases/1.11.0-rc.1.md)和[修复审计](review/repair-effect-audit-2026-12-12.md)。
 
-## v1.10.3 — 2026-10-16
+**Unreleased.** Changes cover customization, held-item layers, afterimages, secondary motion, render state, resource management and transfers. Some skirts can still clip. See the [candidate notes](docs/releases/1.11.0-rc.1.md).
+
+## GitHub 发布记录 / Published releases
+
+日期取自 GitHub 的发布时间，按北京时间列出。点击版本号查看当时的说明和附件。安装时只选 `-all.jar`。V1.10.1 起，校验文件 `SHA256SUMS.txt` 取代了普通 JAR 附件。
+
+Dates use the GitHub publication time in UTC+8. Each link opens the original release. Install only the `-all.jar`. Starting with V1.10.1, releases include a checksum file in place of the thin JAR.
+
+| 版本 / Release | 日期 / Date | 主要变化 / Highlights |
+| --- | --- | --- |
+| [V1.10.3](https://github.com/HSZK2017/ysm_epicfight_compat/releases/tag/V1.10.3) | 2026-10-17 | 联机模型下载、注册表校验、环境诊断 / Model sync, registry checks and diagnostics |
+| [V1.10.2](https://github.com/HSZK2017/ysm_epicfight_compat/releases/tag/V1.10.2) | 2026-10-13 | 武器定位、动作轮与自定义 / Held items, wheel poses and customization |
+| [V1.10.1](https://github.com/HSZK2017/ysm_epicfight_compat/releases/tag/V1.10.1) | 2026-10-10 | 实体物理隔离、缓存与构建检查 / Entity isolation, caches and CI |
+| [V1.10.0](https://github.com/HSZK2017/ysm_epicfight_compat/releases/tag/V1.10.0) | 2026-10-09 | 二次运动与部件显隐 / Secondary motion and visibility |
+| [V1.9.0](https://github.com/HSZK2017/ysm_epicfight_compat/releases/tag/V1.9.0) | 2026-09-07 | Molang、资源校验与渲染修复 / Molang, resource checks and rendering |
+| [V1.8.0](https://github.com/HSZK2017/ysm_epicfight_compat/releases/tag/V1.8.0) | 2026-08-24 | 模型库重构和关键帧读取 / Library refactor and keyframes |
+| [V1.7.0](https://github.com/HSZK2017/ysm_epicfight_compat/releases/tag/V1.7.0) | 2026-08-20 | Real Camera 支持 / Real Camera support |
+| [V1.6.2](https://github.com/HSZK2017/ysm_epicfight_compat/releases/tag/V1.6.2) | 2026-08-19 | 光影兼容 / Shader compatibility |
+| [V1.6.1](https://github.com/HSZK2017/ysm_epicfight_compat/releases/tag/V1.6.1) | 2026-08-18 | 动画与部件开关 / Animations and part toggles |
+| [V1.6.0](https://github.com/HSZK2017/ysm_epicfight_compat/releases/tag/V1.6.0) | 2026-08-18 | 初步支持动作轮 / Initial wheel support |
+| [V1.5.2](https://github.com/HSZK2017/ysm_epicfight_compat/releases/tag/V1.5.2) | 2026-08-17 | 贴图格式与多模型加载 / Textures and multi-model loading |
+| [V1.5.1](https://github.com/HSZK2017/ysm_epicfight_compat/releases/tag/V1.5.1) | 2026-08-14 | CPU 蒙皮与渲染修复 / CPU skinning and rendering |
+| [V1.5.0](https://github.com/HSZK2017/ysm_epicfight_compat/releases/tag/V1.5.0) | 2026-08-10 | GPU 蒙皮与 Molang / GPU skinning and Molang |
+| [V1.4.0](https://github.com/HSZK2017/ysm_epicfight_compat/releases/tag/V1.4.0) | 2026-08-05 | OpenYSM 优化 / OpenYSM optimizations |
+| [V1.3.0](https://github.com/HSZK2017/ysm_epicfight_compat/releases/tag/V1.3.0) | 2026-08-04 | 多人游戏 / Multiplayer |
+| [V1.2.1](https://github.com/HSZK2017/ysm_epicfight_compat/releases/tag/V1.2.1) | 2026-08-04 | 武器渲染 / Held items |
+| [V1.2.0](https://github.com/HSZK2017/ysm_epicfight_compat/releases/tag/V1.2.0) | 2026-08-04 | 着色器渲染 / Shader rendering |
+| [V1.1.0](https://github.com/HSZK2017/ysm_epicfight_compat/releases/tag/V1.1.0) | 2026-08-01 | 女仆模型联动 / Maid integration |
+| [V1.0.5](https://github.com/HSZK2017/ysm_epicfight_compat/releases/tag/V1.0.5) | 2026-07-31 | 基础兼容 / Initial compatibility |
+
+## 历史差异 / Historical notes
+
+- V1.0.0 只有[标签](https://github.com/HSZK2017/ysm_epicfight_compat/tree/V1.0.0)，与 V1.0.5 指向同一提交。V1.0.5 附件文件名为 1.0.0，早期说明中同时安装两个 JAR 的建议已过时。V1.1.0 附件名使用 1.1.0，但标签源码的 [Gradle 版本](https://github.com/HSZK2017/ysm_epicfight_compat/blob/V1.1.0/gradle.properties) 和 [模组元数据](https://github.com/HSZK2017/ysm_epicfight_compat/blob/V1.1.0/src/main/resources/META-INF/mods.toml) 仍为 1.0.0。保留原始附件和标签。
+- 旧日志中的 [1.8.1](https://github.com/HSZK2017/ysm_epicfight_compat/commit/c9c14c7ac6e35ad28175ca47c70da0c70b5eda1b) 是开发提交，没有同名 GitHub Release 或标签。V1.7.0 的原始发布说明为空，表中摘要来自其标题。
+- V1.0.0 is a tag only. The earliest release names and source versions differ. The old two-JAR installation advice is obsolete. 1.8.1 identifies a development commit, and the V1.7.0 summary comes from its release title.
+
+<details>
+<summary>按开发阶段保留的旧版说明 / Archived development notes</summary>
+
+以下内容保留当时的功能描述。正式发布时间以表格为准，后续核查发现的偏差见修复审计。
+
+### v1.10.3 — 2026-10-17
 
 - 启动时检测运行环境：识别安卓启动器（Pojav/FCL/Zalith 等）、32 位 JVM、过低的内存上限，以及 GLES 版本不足、gl4es/ANGLE/Zink 转换层和软件渲染器等不满足运行要求的情况，并在日志中打印警告；可用 `-Dysm_ef_compat.disable_env_check` 关闭。
 - 修复服务器未安装本模组时，客户端本地生成的动作轮模板触发 Epic Fight 动画注册表校验而被踢出（`animation_unsync`）的问题：客户端上报前即去除这些模板。
@@ -17,14 +58,14 @@ Release highlights only. See the [development history](docs/development-history.
 - Models that cannot be obtained are now named in the log with the reason, instead of silently rendering as the Epic Fight default model.
 - Startup environment check: detects Android launchers (Pojav/FCL/Zalith etc.), 32-bit JVMs, low heap limits, insufficient GLES versions, gl4es/ANGLE/Zink translation layers and software rasterizers, and logs warnings when the environment may not meet the mod's requirements; disable with `-Dysm_ef_compat.disable_env_check`.
 
-## v1.10.2 — 2026-10-13
+### v1.10.2 — 2026-10-13
 
 - 武器随当前 YSM 模型的手部位置移动；支持重新读取骨架矩阵的 Epic Fight 附属武器及其刀鞘等附属骨骼。
 - 修复部分动作轮动画姿势丢失或模型压扁的问题，并保留战斗模式下的模型部件、表情等自定义状态。
 - Held weapons follow the selected YSM model's hands, including addon meshes that reread the armature and their attached weapon bones.
 - Fixed wheel animations that lost their pose or flattened the model, and preserved model-part and expression choices in combat mode.
 
-## v1.10.1 — 2026-10-10
+### v1.10.1 — 2026-10-10
 
 - 修复可选真实模型测试的 Gradle 系统属性转发，提供安装目录参数时不再误跳过。
 - 构建改用环境中的 JDK 17；新增每次推送与拉取请求的构建、测试及发行 JAR 校验。
@@ -37,7 +78,7 @@ Release highlights only. See the [development history](docs/development-history.
 - Head-contact classification is decoupled from physics-part construction; the unused cloth solver and inactive settings were removed.
 - Added cache-integrity and delayed-release regression tests; private model fixtures were removed from current Git tracking.
 
-## v1.10.0 — 2026-10-09
+### v1.10.0 — 2026-10-09
 
 - 阎魔刀等闪避残影保留创建瞬间的部件可见状态，不再显示所有条件形态。
 - 修复尾尖与尾根分离；改善裙片联动与头顶发片的几何接触约束。
@@ -48,7 +89,7 @@ Release highlights only. See the [development history](docs/development-history.
 - The obsolete YSM warning about Epic Fight is suppressed when this bridge is loaded.
 - Known limit: extreme Epic Fight running poses can still cause local skirt clipping; per-model physics overrides remain available.
 
-## v1.9.0 — 2026-08
+### v1.9.0 — 2026-09-07
 
 - 收紧 Molang 函数参数检查，修复部分表达式求值问题。
 - 加固模型路径与资源读取限制，改进切换世界时的异步任务及资源清理。
@@ -57,14 +98,14 @@ Release highlights only. See the [development history](docs/development-history.
 - Added model path and resource limits, and improved asynchronous cleanup across world changes.
 - Fixed render-state restoration and refined model conversion, texture handling, and animation-wheel mappings.
 
-## v1.8.1 — 2026-08
+### 1.8.1 · 开发提交 / Development commit
 
 - 修复联机时生成的动作轮模板触发 EF 动画注册校验，导致断线的问题。
 - 修正内嵌依赖的重映射打包流程。
 - Fixed multiplayer disconnects caused by Epic Fight validating generated animation-wheel templates.
 - Corrected reobfuscation of bundled dependencies.
 
-## v1.8.0 — 2026-08
+### v1.8.0 — 2026-08-24
 
 - 拆分模型资源总管，理清纹理、清单与关节数据职责。
 - 修复动画关键帧读取、异步求值及资源生命周期问题。
@@ -73,16 +114,20 @@ Release highlights only. See the [development history](docs/development-history.
 - Fixed animation keyframe loading, asynchronous evaluation, and resource lifetime issues.
 - Strengthened model path checks and render-state restoration.
 
-## v1.5.1 — 2026-08
+### v1.5.1 — 2026-08-14
 
 - 为不支持计算着色器的设备提供 CPU 蒙皮回退。
 - 修复部分模型缺面及战斗模式下的性能问题。
 - Added CPU skinning fallback for devices without compute shaders.
 - Fixed missing faces in some models and performance issues in battle mode.
 
-## v1.5.0 — 2026-08
+### v1.5.0 — 2026-08-10
 
 - 引入基于 ModernYSM 的 GPU 蒙皮，并支持 Android GLES 3.1。
 - 加入模型资源按需加载和异步脚本、纹理处理。
 - Introduced ModernYSM-based GPU skinning with Android GLES 3.1 support.
 - Added lazy model-resource loading and asynchronous script and texture processing.
+
+</details>
+
+[开发过程归档 / Development history](docs/development-history.md)

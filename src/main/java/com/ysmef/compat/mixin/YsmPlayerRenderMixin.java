@@ -1,7 +1,7 @@
 package com.ysmef.compat.mixin;
 
-import com.ysmef.compat.renderer.YSMBattleMode;
-import com.ysmef.compat.renderer.YSMModelAccess;
+import com.ysmef.compat.access.YSMBattleMode;
+import com.ysmef.compat.access.YSMModelAccess;
 import net.minecraftforge.client.event.RenderPlayerEvent;
 import org.spongepowered.asm.mixin.Mixin;
 import org.spongepowered.asm.mixin.injection.At;

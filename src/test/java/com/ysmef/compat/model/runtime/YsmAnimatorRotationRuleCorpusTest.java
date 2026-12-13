@@ -1,8 +1,9 @@
 package com.ysmef.compat.model.runtime;
 
-import com.ysmef.compat.model.YSMGeoModel;
+import com.ysmef.compat.ysm.YSMGeoModel;
 import com.ysmef.compat.ysm.YsmBinaryReader;
 import com.ysmef.compat.ysm.YsmFileCrypto;
+import com.ysmef.compat.ysm.YsmPhysicsBinding;
 import com.ysmef.compat.ysm.script.Molang;
 import com.ysmef.compat.ysm.script.ScriptAnim;
 import org.joml.Matrix4f;
@@ -197,18 +198,14 @@ class YsmAnimatorRotationRuleCorpusTest {
                 model = YSMGeoModel.fromBinary(binary);
                 scaleW = binary.widthScale;
                 scaleH = binary.heightScale;
-            } catch (Throwable unreadable) {
+            } catch (Exception unreadable) {
                 // A package this sweep cannot read is the legacy-container question, which belongs to
                 // the corpus gate's own `failed` tally, not here.
                 continue;
             }
             parsed++;
-            YsmLegSkirtCollisionProbeTest.Rig rig;
-            try {
-                rig = YsmLegSkirtCollisionProbeTest.fromRawModel(model, scaleW, scaleH, stem);
-            } catch (Throwable unassemblable) {
-                continue;
-            }
+            YsmLegSkirtCollisionProbeTest.Rig rig =
+                    YsmLegSkirtCollisionProbeTest.fromRawModel(model, scaleW, scaleH, stem);
             if (rig.bones.length == 0) {
                 continue;
             }

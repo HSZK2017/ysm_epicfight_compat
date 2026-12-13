@@ -4,6 +4,7 @@ import com.ysmef.compat.YSMEpicFightCompat;
 import com.ysmef.compat.config.YSMCompatConfig;
 import com.ysmef.compat.gpu.YsmGpuRenderEnable;
 import net.minecraft.client.gui.screens.Screen;
+import net.minecraft.client.gui.components.AbstractWidget;
 import net.minecraft.network.chat.Component;
 import net.minecraftforge.common.ForgeConfigSpec;
 
@@ -19,8 +20,7 @@ import java.util.List;
  * The YSM release (and OpenYSM) config screen is
  * com.elfmcys.yesstevemodel.client.gui.ExtraPlayerConfigScreen ("YSM Config
  * GUI"): 22px checkbox rows at y+45..y+243 and the loading_state_position
- * button at y+264. The mixin moves that button down 22px (freeing the y+265
- * row) and appends a checkbox there.
+ * button at y+264. Adding the checkbox also moves that button down 22px, freeing its row.
  *
  * Forge 1.20.1 runs with SRG names (m_7856_ = init, m_142416_ =
  * addRenderableWidget), so all reflective member lookups use the SRG names.
@@ -39,8 +39,8 @@ public final class YsmConfigScreenHook {
 
     /**
      * Append the checkbox row to the config screen's init (m_7856_): one row
-     * below the last checkbox, at the y offset given by the caller (the mixin
-     * moves the loading_state_position button down to free that row).
+     * below the last checkbox, at the y offset given by the caller. The existing
+     * loading-state button is moved only after the checkbox is successfully installed.
      */
     public static void addGpuRenderCheckbox(Screen screen, int yOffset) {
         if (!shouldAddGpuRenderOption()) {
@@ -62,6 +62,16 @@ public final class YsmConfigScreenHook {
             }
             addRenderableWidget.setAccessible(true);
             addRenderableWidget.invoke(screen, widget);
+            // Keep layout and option publication in the same successful hook. A separate
+            // optional layout injection could succeed while the checkbox silently disappeared.
+            for (var child : screen.children()) {
+                if (child instanceof AbstractWidget button
+                        && button.getClass().getName().equals(
+                        "com.elfmcys.yesstevemodel.client.gui.button.LoadingStateButton")
+                        && button.getY() == y + 264) {
+                    button.setY(button.getY() + 22);
+                }
+            }
         } catch (Throwable t) {
             YSMEpicFightCompat.LOGGER.warn("YSM-EF Compat: failed to add the GPU render checkbox to the YSM config screen", t);
         }

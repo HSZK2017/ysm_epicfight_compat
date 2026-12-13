@@ -1,11 +1,13 @@
 package com.ysmef.compat.mixin;
 
-import com.ysmef.compat.renderer.YSMBattleMode;
-import com.ysmef.compat.renderer.YSMModelAccess;
+import com.ysmef.compat.access.YSMBattleMode;
+import com.ysmef.compat.access.YSMModelAccess;
 import net.minecraftforge.client.event.RenderPlayerEvent;
 import org.spongepowered.asm.mixin.Mixin;
 import org.spongepowered.asm.mixin.injection.At;
 import org.spongepowered.asm.mixin.injection.Inject;
+import org.spongepowered.asm.mixin.injection.Desc;
+import org.spongepowered.asm.mixin.injection.Group;
 import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
 
 /**
@@ -14,8 +16,7 @@ import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
  * player selected one of YSM's built-in vanilla player models (misc/2_steve,
  * misc/1_alex).
  *
- * Two different shapes of the same entry point are covered, each with
- * require = 0 so only the one the loaded build actually has applies:
+ * Two different shapes of the same entry point are covered, using exact descriptors and a runtime group requiring at least one match:
  *
  * 1. OpenYSM / ModernYSM (this mod's target fork, e.g. 2.6.6.6) refactored the
  *    hook into a helper returning a boolean:
@@ -54,7 +55,8 @@ public abstract class OpenYsmPlayerRenderMixin {
      * OpenYSM / ModernYSM (2.6.6.x) boolean helper form: returning false leaves
      * the vanilla render untouched.
      */
-    @Inject(method = "onRenderPlayerPre(Lnet/minecraft/world/entity/player/Player;FLcom/mojang/blaze3d/vertex/PoseStack;Lnet/minecraft/client/renderer/MultiBufferSource;I)Z",
+    @Group(name = "ysmef_player_render", min = 1)
+    @Inject(target = @Desc(value = "onRenderPlayerPre", args = {net.minecraft.world.entity.player.Player.class, float.class, com.mojang.blaze3d.vertex.PoseStack.class, net.minecraft.client.renderer.MultiBufferSource.class, int.class}, ret = boolean.class),
             at = @At("HEAD"), cancellable = true, require = 0)
     private static void ysmef$suppressOpenYsmPlayerRenderBooleanForm(
             net.minecraft.world.entity.player.Player player,
@@ -69,7 +71,8 @@ public abstract class OpenYsmPlayerRenderMixin {
     }
 
     /** Legacy un-obfuscated 2.6.5-era Forge event handler form. */
-    @Inject(method = "onRenderPlayerPre(Lnet/minecraftforge/client/event/RenderPlayerEvent$Pre;)V",
+    @Group(name = "ysmef_player_render", min = 1)
+    @Inject(target = @Desc(value = "onRenderPlayerPre", args = {net.minecraftforge.client.event.RenderPlayerEvent.Pre.class}, ret = void.class),
             at = @At("HEAD"), cancellable = true, require = 0)
     private static void ysmef$suppressOpenYsmPlayerRenderInBattleMode(RenderPlayerEvent.Pre event, CallbackInfo ci) {
         if (YSMBattleMode.isBattleMode(event.getEntity())

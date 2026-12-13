@@ -222,7 +222,7 @@ public final class YsmGpuMesh {
 
     /** Pack a normal into the GL_INT_2_10_10_10_REV layout (single shared implementation). */
     static int packNormal(float x, float y, float z) {
-        return com.ysmef.compat.renderer.GlRenderState.packNormal(x, y, z);
+        return GlRenderState.packNormal(x, y, z);
     }
 
     public void dispose() {

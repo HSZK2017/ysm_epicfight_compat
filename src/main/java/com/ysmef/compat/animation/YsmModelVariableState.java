@@ -1,8 +1,8 @@
 package com.ysmef.compat.animation;
 
 import com.ysmef.compat.YSMEpicFightCompat;
-import com.ysmef.compat.renderer.YSMModelAccess;
-import com.ysmef.compat.renderer.YsmModelVariableReader;
+import com.ysmef.compat.access.YSMModelAccess;
+import com.ysmef.compat.access.YsmModelVariableReader;
 import com.ysmef.compat.ysm.YsmModelPackage;
 import com.ysmef.compat.ysm.script.Molang;
 import com.ysmef.compat.ysm.script.ScriptAnim;
@@ -22,7 +22,14 @@ import java.util.regex.Pattern;
  * Epic Fight in battle mode. Wheel timelines and roulette controls may assign
  * both v.roaming.* and ordinary v.* values without those assignments reaching
  * YSM's animation processor. This tracker replays the assignments in order and
- * keeps one model-scoped variable snapshot per player.
+ * keeps one model-scoped snapshot of the assigned values per player.
+ *
+ * The snapshot only stands in for YSM while YSM is behind: YSM's own storage is the
+ * truth, and the value its UI shows. An assignment is dropped as soon as YSM's storage
+ * holds the same value, or as soon as YSM's storage changes on its own (a server echo,
+ * a reset, YSM catching up with an older queued assignment). Without that, a captured
+ * value could outlive YSM's: the screen would show 0, a drag "to 0" would change
+ * nothing and fire nothing, and the model would keep the other outfit.
  */
 public final class YsmModelVariableState {
 
@@ -33,6 +40,7 @@ public final class YsmModelVariableState {
     private record ModelVars(String modelId, Map<String, Float> values) {}
 
     private static final Map<UUID, ModelVars> PLAYER_VARS = new ConcurrentHashMap<>();
+    private static final java.util.Set<String> FIRST_CAPTURE_LOGGED = ConcurrentHashMap.newKeySet();
     private static final Pattern VARIABLE_NAME = Pattern.compile(
             "\\b(?:v|variable)\\.[A-Za-z_][A-Za-z0-9_.]*", Pattern.CASE_INSENSITIVE);
     /** Bumped on world leave; in-flight tasks of the old world discard their results. */
@@ -65,13 +73,16 @@ public final class YsmModelVariableState {
      * molang evaluation run on the background pool; results are published as
      * immutable snapshots, serialized in submission order.
      */
-    public static void onWheelAnimationStarted(Player player, String modelId, String animationName) {
+    public static void onWheelAnimationStarted(Player player, String modelId, String animationName,
+                                               java.util.Set<String> modelVariables) {
         if (player == null || modelId == null || animationName == null || animationName.isEmpty()) {
             return;
         }
         UUID uuid = player.getUUID();
         String label = "wheel animation '" + animationName + "' of model '" + modelId + "'";
-        onExpressionAsync(uuid, modelId, label, Map.of(), current -> {
+        // A timeline can read the previous setting (v.eye=1-v.eye): seed it from YSM.
+        Map<String, Float> observed = YsmModelVariableReader.read(player, modelVariables);
+        onExpressionAsync(uuid, modelId, label, observed, current -> {
             YsmModelPackage pkg = YsmModelPackage.load(modelId);
             ScriptAnim anim = pkg == null ? null : pkg.wheelAnim(animationName);
             if (anim == null) {
@@ -90,7 +101,7 @@ public final class YsmModelVariableState {
                     Molang.compile(code).eval(env);
                 }
             }
-            return collectVariables(evaluatedVars);
+            return collectVariables(evaluatedVars, assignedIds(env));
         });
     }
 
@@ -118,7 +129,7 @@ public final class YsmModelVariableState {
                 current -> evaluateConfigExpression(current, expression));
     }
 
-    /** Pure expression step shared by the UI bridge and its regression tests. */
+    /** Pure expression step shared by the UI bridge and its regression tests: the assigned values. */
     static Map<String, Float> evaluateConfigExpression(Map<String, Float> current, String expression) {
         Map<Integer, Double> evaluatedVars = new TreeMap<>();
         Molang.Env env = newEnv(current, evaluatedVars);
@@ -127,15 +138,16 @@ public final class YsmModelVariableState {
                 Molang.compile(part.trim()).eval(env);
             }
         }
-        return collectVariables(evaluatedVars);
+        return collectVariables(evaluatedVars, assignedIds(env));
     }
 
     /**
      * Evaluate one model-variable expression on the single-threaded background pool and
-     * publish the result as an immutable snapshot. {@code compute} returns null
-     * to skip the update entirely (e.g. no such animation), or the new variable
-     * map. Because the pool is single-threaded, the next task always reads the
-     * snapshot published by the previous task - no lost toggles on rapid clicks.
+     * publish its assignments onto the latest snapshot. {@code compute} returns null
+     * to skip the update entirely (e.g. no such animation), or the assigned values.
+     * Because the pool is single-threaded, the next task always reads the snapshot
+     * published by the previous task - no lost toggles on rapid clicks - and merging
+     * onto the latest snapshot keeps an assignment the render thread retired retired.
      */
     private static void onExpressionAsync(UUID uuid, String modelId, String label,
                                                  Map<String, Float> observed,
@@ -154,7 +166,18 @@ public final class YsmModelVariableState {
                     // world was left while the expression evaluated; drop the stale state
                     return;
                 }
+                if (updated.isEmpty()) {
+                    // a read (YSM's screen asking for a control's value) assigns nothing
+                    return;
+                }
                 publishVariables(uuid, modelId, updated, generation);
+                if (FIRST_CAPTURE_LOGGED.add(modelId)) {
+                    // One line per model: enough to tell from a user's log whether YSM's
+                    // controls reach battle mode at all, without logging every click.
+                    YSMEpicFightCompat.LOGGER.info(
+                            "YSM-EF Compat: [customization] tracking model variables of '{}' from {}: {}",
+                            modelId, label, updated);
+                }
             } catch (Throwable t) {
                 YSMEpicFightCompat.LOGGER.warn(
                         "YSM-EF Compat: failed to track model variables for {}", label, t);
@@ -167,8 +190,12 @@ public final class YsmModelVariableState {
         if (generation != GENERATION.get()) {
             return;
         }
-        ModelVars snapshot = new ModelVars(modelId, Collections.unmodifiableMap(new TreeMap<>(updated)));
-        PLAYER_VARS.put(uuid, snapshot);
+        ModelVars snapshot = PLAYER_VARS.compute(uuid, (key, latest) -> {
+            Map<String, Float> merged = new TreeMap<>();
+            if (latest != null && latest.modelId.equals(modelId)) merged.putAll(latest.values);
+            merged.putAll(updated);
+            return new ModelVars(modelId, Collections.unmodifiableMap(merged));
+        });
         // Close the clear() race: if the world was left between the pre-check and
         // the put, remove the just-published stale snapshot.
         if (generation != GENERATION.get()) {
@@ -177,36 +204,90 @@ public final class YsmModelVariableState {
         }
     }
 
-    /** The tracked model variables for one player and selected model, or an empty map. */
-    public static Map<String, Float> getVariables(Player player, String modelId) {
+    /** YSM's storage as read on the previous frame, per player, to see YSM change on its own. */
+    private record Observed(String modelId, Map<String, Float> values) {}
+
+    private static final Map<UUID, Observed> LAST_OBSERVED = new ConcurrentHashMap<>();
+
+    /**
+     * The tracked assignments that still stand in for YSM this frame, given YSM's storage as
+     * read now. Assignments YSM has caught up with, or that YSM has since changed on its own,
+     * are retired here (render thread) and leave YSM's value in charge.
+     *
+     * <p>The fast path is the common one: this runs per drawn battle-mode player per frame,
+     * but only a player who has actually changed a customization through YSM's UI has
+     * anything tracked. With nothing tracked there is nothing to retire, so the previous
+     * value needs no snapshot - skipping it avoids the {@code Map.copyOf}/{@code Observed}/
+     * map-node allocation this method used to perform every frame for every player. The one
+     * thing the skipped snapshot would have carried is "YSM changed the value in the frame
+     * before the capture appeared": the first reconcile after a capture then compares against
+     * no previous value and keeps the assignment for one extra frame. That frame is the click
+     * that made the capture, so the assignment is the user's own action and keeping it is
+     * what the mechanism is for.
+     */
+    public static Map<String, Float> overridesFor(Player player, String modelId, Map<String, Float> observedNow) {
         if (player == null) {
             return Collections.emptyMap();
         }
         UUID uuid = player.getUUID();
         ModelVars vars = PLAYER_VARS.get(uuid);
-        if (vars == null) return Collections.emptyMap();
+        if (vars == null) {
+            return Collections.emptyMap();
+        }
+        Observed previous = LAST_OBSERVED.put(uuid, new Observed(modelId, Map.copyOf(observedNow)));
         if (!vars.modelId.equals(modelId)) {
             // YSM reinitializes its variables on model selection. Retaining a
             // previous model's shadow could resurrect that outfit on return.
             PLAYER_VARS.remove(uuid, vars);
             return Collections.emptyMap();
         }
-        return vars.values;
+        Map<String, Float> before = previous != null && previous.modelId.equals(modelId) ? previous.values : null;
+        Map<String, Float> kept = reconcile(vars.values, before, observedNow);
+        if (kept != vars.values) {
+            // A capture published meanwhile wins; this frame's verdict is redone next frame.
+            PLAYER_VARS.replace(uuid, vars, new ModelVars(modelId, kept));
+        }
+        return kept;
+    }
+
+    /**
+     * The overrides that survive one comparison with YSM's storage: dropped when YSM now holds
+     * the same value, or when YSM's value differs from the previous frame's (YSM wrote it).
+     * Returns {@code overrides} itself when nothing is dropped.
+     */
+    static Map<String, Float> reconcile(Map<String, Float> overrides, Map<String, Float> before,
+                                        Map<String, Float> now) {
+        Map<String, Float> kept = null;
+        for (Map.Entry<String, Float> entry : overrides.entrySet()) {
+            Float current = now.get(entry.getKey());
+            boolean caughtUp = current != null && Float.compare(current, entry.getValue()) == 0;
+            boolean changedByYsm = before != null && !java.util.Objects.equals(before.get(entry.getKey()), current);
+            if (caughtUp || changedByYsm) {
+                if (kept == null) kept = new TreeMap<>(overrides);
+                kept.remove(entry.getKey());
+            }
+        }
+        return kept == null ? overrides : Collections.unmodifiableMap(kept);
     }
 
     /** Forget all tracked model state (world leave); stale in-flight tasks discard themselves. */
     public static void clear() {
         GENERATION.incrementAndGet();
         PLAYER_VARS.clear();
+        LAST_OBSERVED.clear();
     }
 
     // ------------------------------------------------------------------
     // Minimal Molang environment
     // ------------------------------------------------------------------
 
-    private static Map<String, Float> collectVariables(Map<Integer, Double> evaluatedVars) {
+    private static Map<String, Float> collectVariables(Map<Integer, Double> evaluatedVars,
+                                                       java.util.Set<Integer> assigned) {
         Map<String, Float> updated = new TreeMap<>();
         for (Map.Entry<Integer, Double> entry : evaluatedVars.entrySet()) {
+            if (!assigned.contains(entry.getKey())) {
+                continue;
+            }
             String name = Molang.nameOf(entry.getKey());
             if (name == null || !(name.startsWith("v.") || name.startsWith("variable."))) {
                 continue;
@@ -223,11 +304,26 @@ public final class YsmModelVariableState {
     private static final int Q_IDLE = Molang.idOf("ctrl.idle");
     private static final int Q_ANIM_TIME = Molang.idOf("anim_time");
 
+    /** The variable ids {@code env} (from {@link #newEnv}) had assigned. */
+    private static java.util.Set<Integer> assignedIds(Molang.Env env) {
+        return ((AssigningEnv) env).assigned();
+    }
+
+    private interface AssigningEnv extends Molang.Env {
+        java.util.Set<Integer> assigned();
+    }
+
     private static Molang.Env newEnv(Map<String, Float> initial, Map<Integer, Double> outVars) {
         for (Map.Entry<String, Float> entry : initial.entrySet()) {
             outVars.put(Molang.idOf(entry.getKey()), (double) entry.getValue());
         }
-        return new Molang.Env() {
+        java.util.Set<Integer> assigned = new java.util.HashSet<>();
+        return new AssigningEnv() {
+            @Override
+            public java.util.Set<Integer> assigned() {
+                return assigned;
+            }
+
             @Override
             public double getVarById(int id) {
                 Double value = outVars.get(id);
@@ -242,6 +338,7 @@ public final class YsmModelVariableState {
             @Override
             public void setVarById(int id, double value) {
                 outVars.put(id, value);
+                assigned.add(id);
             }
 
             @Override

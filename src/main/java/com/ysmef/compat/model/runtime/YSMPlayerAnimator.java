@@ -2,7 +2,6 @@ package com.ysmef.compat.model.runtime;
 
 import com.ysmef.compat.YSMEpicFightCompat;
 import com.ysmef.compat.config.YSMCompatConfig;
-import com.ysmef.compat.model.EFMeshJsonWriter;
 import com.ysmef.compat.model.YSMMesh;
 import com.ysmef.compat.ysm.script.Molang;
 import net.minecraft.client.Minecraft;
@@ -11,8 +10,6 @@ import net.minecraft.world.InteractionHand;
 import net.minecraft.world.entity.LivingEntity;
 import net.minecraft.world.entity.Pose;
 import net.minecraft.world.entity.player.Player;
-import net.minecraft.world.item.ItemStack;
-import net.minecraftforge.registries.ForgeRegistries;
 import org.joml.Matrix4f;
 import org.joml.Quaternionf;
 import org.joml.Vector3f;
@@ -50,7 +47,8 @@ public final class YSMPlayerAnimator implements Molang.Env {
     private final YSMRuntimeModel model;
 
     /**
-     * Per-entity cadence gate for the {@code animationEvaluationRateLimitHz} cap.
+     * Per-entity cadence gate: enforces the effective rate of the distance LOD composed with
+     * the {@code animationEvaluationRateLimitHz} cap (see {@link AnimatorLod#effectiveHz}).
      * One animator exists per player, so one limiter per player falls out of that.
      */
     private final com.ysmef.compat.animation.EvaluationRateLimiter<String> rateLimiter =
@@ -63,10 +61,15 @@ public final class YSMPlayerAnimator implements Molang.Env {
     private boolean[] varSetById = new boolean[32];
     private double[] queriesById = new double[256];
     private static final int Q_ANIM_TIME = Molang.idOf("query.anim_time");
-    private ItemStack mainHand = ItemStack.EMPTY;
-    private ItemStack offHand = ItemStack.EMPTY;
+    private ItemQuery mainHand = ItemQuery.EMPTY;
+    private ItemQuery offHand = ItemQuery.EMPTY;
     private volatile String currentState = "";
     private float animTimeCurrent;
+
+    /** Last entity tickCount observed (sentinel {@link AnimatorClocks#UNSET_TICK}: none yet). */
+    private int lastObservedEntityTick = AnimatorClocks.UNSET_TICK;
+    /** Set when the entity's tick counter restarted; consumed by the next evaluation. */
+    private volatile boolean clockRestarted;
 
     // frame tracking
     private final Map<String, Double> animStart = new HashMap<>();
@@ -124,12 +127,12 @@ public final class YSMPlayerAnimator implements Molang.Env {
     private List<Map.Entry<String, MeshPart>> partEntries;
     private int[] partBoneIdx;
 
-    // LOD-style evaluation rate limiting (OpenYSM AnimatableEntity#getRefreshRate):
-    // entities beyond 40 blocks evaluate at 30 Hz, beyond 64 blocks at 10 Hz,
-    // everything else (and the local player) every frame. Skipped frames replay
-    // the last evaluated bone state into the mesh instead of re-evaluating molang.
-    private static final double LOD_DIST_SQR_NEAR = 40.0 * 40.0;
-    private static final double LOD_DIST_SQR_FAR = 64.0 * 64.0;
+    // Evaluation rate limiting (OpenYSM AnimatableEntity#getRefreshRate): entities beyond
+    // 40 blocks evaluate at 30 Hz, beyond 64 blocks at 10 Hz, everything else (and the local
+    // player) every frame. The bands live in AnimatorLod and the rate is enforced through the
+    // deadline-carrying rateLimiter below, so the achieved rate is 30/10 Hz at any frame rate
+    // instead of the old tick % 2 / % 6, which scaled with the FPS. Skipped frames replay the
+    // last evaluated bone state into the mesh instead of re-evaluating molang.
     private volatile boolean evaluatedOnce = false;
 
     private final List<YSMRuntimeModel.CompiledAnim> activeAnims = new ArrayList<>();
@@ -241,11 +244,12 @@ public final class YSMPlayerAnimator implements Molang.Env {
      * Evaluate the scripts for this entity this frame and apply per-part hidden
      * flags and transforms to the mesh about to be drawn.
      *
-     * Evaluation is rate-limited by distance (see LOD_DIST_SQR_*): the expensive
+     * Evaluation is rate-limited by distance (see {@link AnimatorLod} and
+     * {@link #shouldFullEval}): the expensive
      * part (query refresh, molang evaluation, keyframe lookup, matrix composition)
-     * runs at most every N ticks for distant entities; every frame the stored bone
-     * state from the last full evaluation is replayed into the mesh, so a
-     * rate-limited entity keeps rendering its last known pose instead of
+     * runs at the band's rate (30/10 Hz beyond 40/64 blocks) for distant entities; every
+     * frame the stored bone state from the last full evaluation is replayed into the mesh,
+     * so a rate-limited entity keeps rendering its last known pose instead of
      * recomputing it.
      *
      * For entities other than the local player the evaluation itself runs on a
@@ -253,16 +257,34 @@ public final class YSMPlayerAnimator implements Molang.Env {
      * thread replays the last completed result, so the per-frame cost on the
      * render thread is only the mesh push (O(parts), no molang).
      */
+    private long lastEvaluationFrame = Long.MIN_VALUE;
+
     public void apply(YSMMesh mesh, LivingEntity entity, OpenMatrix4f[] poses, float partialTick) {
         long t0 = com.ysmef.compat.YsmDiag.isEnabled() ? System.nanoTime() : 0L;
         double now = (entity.tickCount + partialTick) / 20.0;
-        if (shouldFullEval(entity)) {
-            boolean asynchronous = evaluatedOnce && useAsyncEval(entity);
-            AnimatorEvalInputs inputs = AnimatorEvalInputs.capture(entity, partialTick, asynchronous);
-            if (asynchronous) {
-                submitAsyncEval(now, inputs);
-            } else {
-                evaluateSync(now, inputs);
+        if (lastEvaluationFrame != YSMRuntimeBridge.frameId() && evalPending.compareAndSet(false, true)) {
+            lastEvaluationFrame = YSMRuntimeBridge.frameId();
+            boolean handedOff = false;
+            try {
+                if (shouldFullEval(entity)) {
+                    boolean asynchronous = evaluatedOnce && !clockRestarted && useAsyncEval(entity);
+                    AnimatorEvalInputs inputs = AnimatorEvalInputs.capture(entity, partialTick);
+                    if (asynchronous) {
+                        submitAsyncEval(now, inputs);
+                        handedOff = true;
+                    } else {
+                        evaluate(now, inputs);
+                        evaluatedOnce = true;
+                    }
+                }
+            } catch (Throwable t) {
+                YSMEpicFightCompat.LOGGER.warn(
+                        "YSM-EF Compat: script evaluation could not start or finish on the render thread for model '{}'",
+                        model.modelId, t);
+            } finally {
+                if (!handedOff) {
+                    evalPending.set(false);
+                }
             }
         }
         pushToMesh(mesh);
@@ -270,30 +292,36 @@ public final class YSMPlayerAnimator implements Molang.Env {
     }
 
     /**
-     * Render-thread evaluation with the same mutual exclusion as the async
-     * path: when a worker evaluation is still in flight (evalPending), the
-     * synchronous evaluation is skipped for this frame - both paths write the
-     * same double-buffer slot ({@code writeBuf = 1 - readyBuffer}) and the
-     * same shared state (animStart/animLastT HashMaps, varsById, channelCursor,
-     * ...), and running them concurrently corrupted the buffers and could hang
-     * the HashMap. Skipping one frame is invisible (the in-flight worker's
-     * result is published when it finishes; the next sync frame re-evaluates).
+     * Observe the entity's tick counter before a frame.
+     *
+     * <p>This animator is keyed by UUID and survives a respawn or dimension change,
+     * while the entity's tick counter restarts at 0. A backwards counter therefore means
+     * the recorded animation phases belong to another life/world; the next evaluation
+     * starts from a clean time base instead of computing a negative {@code anim_time}
+     * (which clamps to 0 and freezes the animation until the new counter catches up with
+     * the previous session's length).
      */
-    private void evaluateSync(double now, AnimatorEvalInputs inputs) {
-        if (!evalPending.compareAndSet(false, true)) {
-            return;
+    void observeEntityTick(int tickCount) {
+        if (AnimatorClocks.restarted(lastObservedEntityTick, tickCount)) {
+            clockRestarted = true;
         }
-        try {
-            evaluate(now, inputs);
-            evaluatedOnce = true;
-        } catch (Throwable t) {
-            // Never break the render path: keep the last published result.
-            YSMEpicFightCompat.LOGGER.warn(
-                    "YSM-EF Compat: synchronous script evaluation failed for model '{}'",
-                    model.modelId, t);
-        } finally {
-            evalPending.set(false);
-        }
+        lastObservedEntityTick = tickCount;
+    }
+
+    /**
+     * Forget the phases and derived per-frame history of an evaluation clock that
+     * restarted. Runs inside {@link #evaluate(double, AnimatorEvalInputs)}, the only
+     * writer of this state (the evalPending CAS serialises the sync and async paths).
+     */
+    private void resetTimeBase() {
+        currentState = "";
+        animStart.clear();
+        animLastT.clear();
+        lastYawSampleTime = -1;
+        hasLastPos = false;
+        // The first evaluation after the reset must run synchronously: the async path
+        // would otherwise evaluate against a half-restarted history.
+        evaluatedOnce = false;
     }
 
     private boolean useAsyncEval(LivingEntity entity) {
@@ -311,16 +339,13 @@ public final class YSMPlayerAnimator implements Molang.Env {
     }
 
     /**
-     * Submit one evaluation to the script pool (deduped: at most one in flight
-     * per animator). Runs the same evaluate() as the synchronous path; the
+     * Hand the caller's evaluation permit to the worker on successful submission.
+     * Runs the same evaluate() as the synchronous path; the
      * double-buffered result state is published via the volatile readyBuffer.
      * The inputs were captured on the render thread, so the worker never
      * touches Minecraft/render-system state.
      */
     private void submitAsyncEval(double now, AnimatorEvalInputs inputs) {
-        if (!evalPending.compareAndSet(false, true)) {
-            return;
-        }
         SCRIPT_POOL.execute(() -> {
             try {
                 evaluate(now, inputs);
@@ -349,56 +374,52 @@ public final class YSMPlayerAnimator implements Molang.Env {
      * correct state.
      *
      * <p>On top of that sits the configurable {@code animationEvaluationRateLimitHz}
-     * cap, expressed in Hz rather than in ticks. The two multiply: a far entity under
-     * a 60 Hz cap evaluates at the slower of the two, which is the point - the cap is
-     * the global ceiling and the LOD keeps distant players from hitting it.
+     * cap. The two are combined into one rate - the stricter of the two, see
+     * {@link AnimatorLod#effectiveHz} - and that single rate is enforced here, so the
+     * distance LOD can never multiply with the cap into a cadence neither asked for.
      *
-     * <p>The cap deliberately does not use {@code tick % n}. Aside from being unable
-     * to express an arbitrary Hz, a modulo of the tick counter has a phase unrelated
-     * to when this entity was last evaluated, so the achieved rate depends on the
-     * frame rate. {@link com.ysmef.compat.animation.EvaluationRateLimiter} keeps an
-     * absolute per-entity deadline instead.
+     * <p>Neither gate uses {@code tick % n} any more. A modulo of the tick counter opens
+     * a window for a whole tick, so every render frame inside the window evaluated and
+     * the achieved rate scaled with the frame rate: the documented 30/10 Hz was really
+     * 30/10 Hz at 60 FPS, 72/24 Hz at 144 FPS and 15/5 Hz at 30 FPS. Instead
+     * {@link com.ysmef.compat.animation.EvaluationRateLimiter} keeps an absolute
+     * per-entity deadline and carries its phase, so a configured rate means what it says.
+     *
+     * <p>A refused frame does not move the deadline, and the distance band is not tracked
+     * separately: one deadline is the only state, which is what keeps a band change from
+     * scheduling two phases at once.
      */
     private boolean shouldFullEval(LivingEntity entity) {
         if (!evaluatedOnce) {
+            // The first evaluation is never throttled: the mesh must start from a real
+            // pose, not from identity, whatever the distance.
             return true;
         }
         Player local = Minecraft.getInstance().player;
         if (local == null || entity == local) {
+            // The local player is what the camera is looking at; its animation is never
+            // distance-limited (the configured cap does not apply to it either).
             return true;
         }
 
-        int rateHz = configuredRateLimitHz();
-        double now = rateHz > 0 ? System.nanoTime() / 1.0E9D : 0.0D;
+        int rateHz = AnimatorLod.effectiveHz(
+                AnimatorLod.targetHz(entity.distanceToSqr(local)), configuredRateLimitHz());
+        if (rateHz <= 0) {
+            // Near enough and no configured cap: the old "every frame" case, with no
+            // clock read and no limiter bookkeeping at all.
+            return true;
+        }
+        double now = System.nanoTime() / 1.0E9D;
         // The context carries the resolved animation state, so a state change is
         // evaluated immediately instead of waiting out the deadline - a transition is
-        // exactly the moment the previous pose stops being a usable stand-in.
+        // exactly the moment the previous pose stops being a usable stand-in. A band
+        // change is handled inside the limiter (a different rate re-plans the phase).
         String context = this.currentState;
-
-        // Both gates are evaluated before either records anything: advancing the
-        // deadline for an evaluation the distance LOD then refuses would schedule the
-        // next one as if this one had happened.
-        boolean decided = rateHz <= 0
-                || rateLimiter.shouldEvaluate(now, rateHz, context, false);
-        if (decided) {
-            decided = distanceAllows(entity, local);
+        if (!rateLimiter.shouldEvaluate(now, rateHz, context, false)) {
+            return false;
         }
-        if (decided && rateHz > 0) {
-            rateLimiter.evaluated(now, rateHz, context);
-        }
-        return decided;
-    }
-
-    /** The distance LOD: near entities every frame, distant ones throttled. */
-    private static boolean distanceAllows(LivingEntity entity, Player local) {
-        double distSqr = entity.distanceToSqr(local);
-        int tick = entity.tickCount;
-        if (distSqr > LOD_DIST_SQR_FAR) {
-            return tick % 6 == 0;
-        }
-        if (distSqr > LOD_DIST_SQR_NEAR) {
-            return tick % 2 == 0;
-        }
+        // Record only what actually ran: a refused frame must not move the deadline.
+        rateLimiter.evaluated(now, rateHz, context);
         return true;
     }
 
@@ -423,6 +444,10 @@ public final class YSMPlayerAnimator implements Molang.Env {
      * {@link AnimatorEvalInputs}.
      */
     private void evaluate(double now, AnimatorEvalInputs inputs) {
+        if (clockRestarted) {
+            clockRestarted = false;
+            resetTimeBase();
+        }
         writeBuf = readyBuffer < 0 ? 0 : 1 - readyBuffer;
         mainHand = inputs.mainHand;
         offHand = inputs.offHand;
@@ -708,7 +733,7 @@ public final class YSMPlayerAnimator implements Molang.Env {
             return;
         }
         partMapMesh = mesh;
-        String prefix = EFMeshJsonWriter.BONE_PART_PREFIX;
+        String prefix = YSMMesh.BONE_PART_PREFIX;
         List<Map.Entry<String, MeshPart>> entries = new ArrayList<>();
         List<Integer> boneIdxList = new ArrayList<>();
         for (Map.Entry<String, MeshPart> entry : mesh.getPartEntrySetSafe()) {
@@ -1026,7 +1051,7 @@ public final class YSMPlayerAnimator implements Molang.Env {
         return null;
     }
 
-    private YSMRuntimeModel.CompiledAnim findConditionAnim(String prefix, ItemStack stack) {
+    private YSMRuntimeModel.CompiledAnim findConditionAnim(String prefix, ItemQuery stack) {
         YSMRuntimeModel.CompiledAnim best = null;
         int bestLen = -1;
         for (Map.Entry<String, YSMRuntimeModel.CompiledAnim> entry : model.conditionAnims.entrySet()) {
@@ -1051,19 +1076,8 @@ public final class YSMPlayerAnimator implements Molang.Env {
     }
 
     /** YSM condition-tag matching: "$modid:item" exact, ":tag"/"tag" substring of the item id. */
-    private static boolean itemMatches(ItemStack stack, String tag) {
-        if (stack.isEmpty()) {
-            return false;
-        }
-        ResourceLocation id = ForgeRegistries.ITEMS.getKey(stack.getItem());
-        if (id == null) {
-            return false;
-        }
-        if (tag.startsWith("$")) {
-            return id.toString().equals(tag.substring(1));
-        }
-        String t = tag.startsWith(":") ? tag.substring(1) : tag;
-        return id.getPath().contains(t) || id.toString().equals(t);
+    private static boolean itemMatches(ItemQuery stack, String tag) {
+        return stack.matches(tag, false);
     }
 
     // ------------------------------------------------------------------
@@ -1186,29 +1200,14 @@ public final class YSMPlayerAnimator implements Molang.Env {
     @Override
     public double callStringFunction(String name, String[] args) {
         if (name.equals("ctrl.hold") && args.length >= 2 && args[0] != null && args[1] != null) {
-            ItemStack stack = args[0].toLowerCase().startsWith("off") ? offHand : mainHand;
+            ItemQuery stack = args[0].toLowerCase().startsWith("off") ? offHand : mainHand;
             return itemMatchesLoose(stack, args[1]) ? 1.0 : 0.0;
         }
         return 0;
     }
 
-    private static boolean itemMatchesLoose(ItemStack stack, String pattern) {
-        if (pattern.startsWith("$")) {
-            if (stack.isEmpty()) {
-                return false;
-            }
-            ResourceLocation id = ForgeRegistries.ITEMS.getKey(stack.getItem());
-            return id != null && id.toString().equals(pattern.substring(1));
-        }
-        if (stack.isEmpty()) {
-            return pattern.equals(":empty") || pattern.equals("empty");
-        }
-        ResourceLocation id = ForgeRegistries.ITEMS.getKey(stack.getItem());
-        if (id == null) {
-            return false;
-        }
-        String t = pattern.startsWith(":") ? pattern.substring(1) : pattern;
-        return id.getPath().contains(t) || id.getNamespace().equals(t);
+    private static boolean itemMatchesLoose(ItemQuery stack, String pattern) {
+        return stack.matches(pattern, true);
     }
 
     // ------------------------------------------------------------------
