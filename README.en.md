@@ -1,6 +1,6 @@
 # YSM Epic Fight Compat
 
-[简体中文](README.md) · English · [Download stable](https://github.com/HSZK2017/ysm_epicfight_compat/releases/latest) · [Changelog](CHANGELOG.md)
+[简体中文](README.md) · English · [Download stable](https://github.com/HSZK2017/ysm_epicfight_compat/releases/latest) · [Download pre-release](https://github.com/HSZK2017/ysm_epicfight_compat/releases/tag/V1.11.0-rc.7) · [Changelog](CHANGELOG.md)
 
 Use **Epic Fight combat animations with your Yes Steve Model (YSM) character**. Leaving combat mode returns rendering to YSM.
 
@@ -20,9 +20,9 @@ Use **Minecraft 1.20.1 · Forge 47.x · Java 17**. Install [Epic Fight](https://
 
 **Multiplayer** automatic downloads require compatible builds on both the server and client. Missing or mismatched packages go to `config/ysm_epicfight_compat/server_models/`, leaving your local YSM models intact. The server excludes auth models by default.
 
-## Development version
+## Public pre-release
 
-**1.11.0-rc.7** is an unreleased candidate. It keeps same-name skins separate, respects the declared default and prevents stale textures after failed replacements. Layered skirt collision is included. [Setup and checks](docs/releases/1.11.0-rc.7.md) · [Profile format](docs/SKINNING.md)
+[**V1.11.0-rc.7**](https://github.com/HSZK2017/ysm_epicfight_compat/releases/tag/V1.11.0-rc.7) keeps same-name skins separate, respects the declared default and prevents stale textures after failed replacements. It includes WebP and AVIF decoders and layered skirt collision. Back up your previous JAR and configuration before testing. [Setup and checks](docs/releases/1.11.0-rc.7.md) · [Profile format](docs/SKINNING.md)
 
 **Known limits**　Connected skirts require a matching local profile. Other models keep their existing binding and physics. High kicks and falls may still cause clipping or stretching. Use the stable release above for regular play.
 

@@ -51,10 +51,19 @@ Get-Content .\build\libs\SHA256SUMS.txt
 3. 手动附件仅两件，均取自同一次严格验证后的 `build/libs/`。上传 `YSM_EpicFight_Compat-1.20.1-<version>-all.jar` 和 `SHA256SUMS.txt`。排除普通 JAR、`effect-probe.jar`、开发依赖与模型。GitHub 自动附带的源码压缩包供开发使用。
 4. 发布后从 Release 页面重新下载附件。核对标签指向、文件名、校验文件和下载包散列，更新版本记录中的实际发布时间与链接。若已发布文件有误，标出受影响版本并发布更高版本，保留原标签和历史文件。
 
+### 历史版本维护
+
+- 把每次 GitHub Release 视为一份发布记录。补充说明前保存原始标题、正文、标签指向、发布时间和附件列表。只打过标签的版本或中间开发提交留在更新日志中，避免补造发布日期。
+- 从当年的 `-all.jar` 读取 `META-INF/mods.toml` 核对内部版本和依赖。若标签、源码和附件版本不同，逐项说明差异。功能摘要注明依据，历史测试记录和后来的复查分开写。
+- 遗失校验文件时，先下载所有原始 JAR，核对 GitHub 提供的附件散列，再按原文件名补算并上传 `SHA256SUMS.txt`。说明是事后补算，保留原始附件和旧链接。不要用重建包替换历史文件。
+- 更新后复查标签、原有附件 ID、散列和发布时间。在未登录的环境重新下载，确认所有链接可用。核对 [Latest](https://github.com/HSZK2017/ysm_epicfight_compat/releases/latest) 仍指向预期稳定版。
+
 ### 发布说明模板
 
 ```markdown
-## <版本号> · <一句话概述>
+标题用 V<版本号> · <玩家最关心的变化>
+
+[下载安装包](<本版 -all.jar 的链接>) · [SHA-256](<同页校验文件链接>) · [依赖](<固定到本标签的文档链接>)
 
 - 适用版本 / Requirements — Minecraft、Forge、Java、Epic Fight、YSM、可选依赖链接。
 - 安装 / Install — 只安装 <完整的 -all.jar 文件名>，移出旧版。附 SHA256SUMS.txt。
@@ -70,3 +79,4 @@ Get-Content .\build\libs\SHA256SUMS.txt
 2. Record user-visible changes, dependencies, migration, rollback, verification and remaining issues. Review private asset exclusions. Follow [testing](TESTING.en.md) and run the PowerShell block above against the chosen commit.
 3. Check CI, skipped tests and negative controls. Supply both fork source trees and JARs. The matrix repackages the mod. Use the final strictly verified JAR for client checks. Review the logs and exercise affected gameplay scenarios.
 4. Create a draft at that commit. Attach only the verified `-all.jar` and `SHA256SUMS.txt`. Mark candidates as pre-releases and keep the existing stable version as Latest. After publishing, verify the downloaded checksum, tag and links. Correct published mistakes with a new version.
+5. When updating older notes, preserve original tags, publication times and download URLs. Check version declarations in the archived JARs. Label retroactive checksums and confirm that Latest still points to the intended stable build.

@@ -1,6 +1,6 @@
 # YSM Epic Fight Compat
 
-简体中文 · [English](README.en.md) · [下载稳定版](https://github.com/HSZK2017/ysm_epicfight_compat/releases/latest) · [版本记录](CHANGELOG.md)
+简体中文 · [English](README.en.md) · [下载稳定版](https://github.com/HSZK2017/ysm_epicfight_compat/releases/latest) · [下载测试版](https://github.com/HSZK2017/ysm_epicfight_compat/releases/tag/V1.11.0-rc.7) · [版本记录](CHANGELOG.md)
 
 让 **Yes Steve Model（YSM）角色在 Epic Fight 战斗模式下使用战斗动画**。退出战斗模式后，模型恢复由 YSM 渲染。
 
@@ -20,9 +20,9 @@
 
 **多人游戏**需要客户端和服务器都安装支持同步的版本，才能自动下载缺失或版本不同的模型。下载内容保存在 `config/ysm_epicfight_compat/server_models/`，不会覆盖自己的 YSM 模型。服务器默认不分享授权模型。
 
-## 当前开发版本
+## 公开测试版
 
-**1.11.0-rc.7** 为未发布的候选版，修复同名皮肤覆盖、默认皮肤选错和损坏贴图沿用旧图的问题，保留多层裙摆碰撞。[安装与验证](docs/releases/1.11.0-rc.7.md) · [权重配置格式](docs/SKINNING.md)
+[**V1.11.0-rc.7**](https://github.com/HSZK2017/ysm_epicfight_compat/releases/tag/V1.11.0-rc.7) 修复同名皮肤覆盖、默认皮肤选错和损坏贴图沿用旧图的问题，包含 WebP、AVIF 解码以及多层裙摆碰撞。测试前请备份旧包和配置。[安装与验证](docs/releases/1.11.0-rc.7.md) · [权重配置格式](docs/SKINNING.md)
 
 **已知限制**　整圈裙摆需要与模型匹配的本地配置。未配置的模型沿用原有绑定和骨链模拟。大幅抬腿或下落时仍可能出现穿模和拉伸。日常游玩请使用上方稳定版。
 
