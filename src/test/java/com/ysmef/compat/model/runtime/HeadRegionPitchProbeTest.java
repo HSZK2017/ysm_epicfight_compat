@@ -691,9 +691,9 @@ class HeadRegionPitchProbeTest {
                 "no override file exists for " + eku.modelId);
         assertEquals(0.0F, worstEku, 0.0F,
                 "a model with no override file must behave exactly as it does today");
-        assertEquals(LOGGED_EKU_SIMULATED.split(",").length, eku.segments.size(),
-                "EKU's simulated piece set is its own classification's, and an override cannot "
-                        + "change it: this is the set the client logged for it");
+        assertEquals(eku.loggedSimulated.size(), eku.segments.size(), "duplicated or missing EKU piece");
+        assertEquals(eku.loggedSimulated, eku.segments.stream().map(segment -> segment.name)
+                .collect(java.util.stream.Collectors.toSet()), "EKU segment identities changed under an override");
 
         // 4. The measurement itself, written where the round can quote it.
         assertTrue(Files.size(out) > 0L);
@@ -863,7 +863,7 @@ class HeadRegionPitchProbeTest {
         // The samples: one surface per piece, in bind space, taken once.
         float[][] samples = new float[maid.segments.size()][];
         for (Segment piece : maid.segments) {
-            samples[piece.index] = surfaceSamples(triangleSoup(piece.own), null);
+            samples[piece.index] = surfaceSamples(piece.own, null);
         }
 
         // ---- 1. the inventory ------------------------------------------------------------------
@@ -2068,34 +2068,6 @@ class HeadRegionPitchProbeTest {
         }
     }
 
-    /**
-     * The triangles of a piece, from the list the physics reader hands over.
-     *
-     * <p>The mesh lays a part out as its vertex ordinals with <b>stride three</b> - each ordinal
-     * written three times, once per position component - so the reader's own list holds every vertex
-     * three times over and its consecutive triples are degenerate. Every vertex-level statistic
-     * survives that (a centroid, a y range, a lever and a pivot gap are all the same over a tripled
-     * cloud), which is why five earlier rounds could calibrate against the client through this
-     * reader without noticing. Triangles do not: they need every third entry taken, which is what
-     * this does, and only here, so the calibrated reader is left exactly as it was.
-     *
-     * <p>A list that is not so packed (the hand-built controls) is returned unchanged.
-     */
-    private static List<Vector3f> triangleSoup(List<Vector3f> own) {
-        if (own.size() < 9 || own.size() % 3 != 0) {
-            return own;
-        }
-        List<Vector3f> out = new ArrayList<>(own.size() / 3);
-        for (int i = 0; i + 2 < own.size(); i += 3) {
-            Vector3f first = own.get(i);
-            if (!first.equals(own.get(i + 1)) || !first.equals(own.get(i + 2))) {
-                return own;
-            }
-            out.add(first);
-        }
-        return out;
-    }
-
     /** Every surface of one state, transformed by that state's own delta where it has one. */
     private static Solid[] solidsOf(List<SurfaceRef> surfaces) {
         Solid[] out = new Solid[surfaces.size()];
@@ -2523,7 +2495,7 @@ class HeadRegionPitchProbeTest {
         List<SurfaceRef> out = new ArrayList<>();
         for (int index : subset) {
             Segment piece = rig.segments.get(index);
-            out.add(new SurfaceRef(piece.name, triangleSoup(piece.own),
+            out.add(new SurfaceRef(piece.name, piece.own,
                     state == null ? null : state.deltas[index]));
         }
         return out;
@@ -2546,7 +2518,7 @@ class HeadRegionPitchProbeTest {
                 continue;
             }
             out.add(new SurfaceRef(rig.bones[entry.getKey()].name,
-                    triangleSoup(entry.getValue()), null));
+                    entry.getValue(), null));
         }
         return out;
     }
@@ -2754,7 +2726,7 @@ class HeadRegionPitchProbeTest {
         Vector3f centre = Rig.centroid(piece.own);
         Matrix4f turn = new Matrix4f().translate(centre.x, centre.y, centre.z)
                 .rotateX(0.5236F).translate(-centre.x, -centre.y, -centre.z);
-        Solid turned = solidsOf(List.of(new SurfaceRef(piece.name, triangleSoup(piece.own),
+        Solid turned = solidsOf(List.of(new SurfaceRef(piece.name, piece.own,
                 toOpen(turn))))[0];
         Crossing forced = crossing(solids[bestA], turned, bestA, bestA, axis);
         String report = "The model's own control, on the closest pair it has (`"
@@ -3682,7 +3654,9 @@ class HeadRegionPitchProbeTest {
                         + "', so this calibration cannot be run and no head number is trustworthy";
             }
             Vector3f pivot = rig.pivot(index);
-            List<Vector3f> own = rig.vertices.get(index);
+            // The calibration describes the converted geometry. The active outfit may
+            // hide the historical thigh, but its pivot and all eleven measurements still apply.
+            List<Vector3f> own = rig.ownGeometryAll.get(index);
             if (pivot == null || own == null || own.isEmpty()) {
                 return "no geometry or pivot for '" + row.bone() + "'";
             }
@@ -4526,9 +4500,12 @@ class HeadRegionPitchProbeTest {
                     continue;
                 }
                 JsonArray indices = entry.getValue().getAsJsonObject().getAsJsonArray("array");
-                List<Vector3f> points = new ArrayList<>(indices.size());
-                for (JsonElement index : indices) {
-                    int at = index.getAsInt() * 3;
+                int stride = entry.getValue().getAsJsonObject().get("stride").getAsInt();
+                assertEquals(3, stride, partName);
+                assertEquals(0, indices.size() % stride, partName);
+                List<Vector3f> points = new ArrayList<>(indices.size() / stride);
+                for (int index = 0; index < indices.size(); index += stride) {
+                    int at = indices.get(index).getAsInt() * 3;
                     if (at + 2 >= positions.length) {
                         continue;
                     }
@@ -4555,6 +4532,25 @@ class HeadRegionPitchProbeTest {
                 Vector3f centre = centroid(entry.getValue());
                 rig.geometry.put(entry.getKey(),
                         new float[]{centre.x, centre.y, centre.z, entry.getValue().size()});
+            }
+            if (stem.equals(EKU[1])) {
+                // The historical runtime (72 pieces) and the stable 1.10.3 capture (66)
+                // have the same mesh. Pick the baseline by artefact, never by solver output.
+                String fingerprint;
+                try {
+                    fingerprint = java.util.HexFormat.of().formatHex(java.security.MessageDigest
+                            .getInstance("SHA-256").digest(Files.readAllBytes(runtimeFile)));
+                } catch (java.security.NoSuchAlgorithmException impossible) {
+                    throw new AssertionError(impossible);
+                }
+                if (fingerprint.equals("806108ab78ecf34bef3739befd3a897d2f2ce94787ab06f044cb89f7f4fbaac4")) {
+                    Set<String> inactive = Set.of("LeftLegclothes2", "SkirtBack", "SkirtFront",
+                            "SkirtLeft", "SkirtRight", "lalian");
+                    assertTrue(hidden.containsAll(inactive), "EKU variant visibility changed");
+                    loggedSimulatedCsv = java.util.Arrays.stream(LOGGED_EKU_SIMULATED.split(","))
+                            .map(String::trim).filter(name -> !inactive.contains(name))
+                            .collect(java.util.stream.Collectors.joining(","));
+                }
             }
             rig.buildSegments(partOrdinals, loggedSimulatedCsv);
             rig.buildArmature(runtime, mesh, hidden);

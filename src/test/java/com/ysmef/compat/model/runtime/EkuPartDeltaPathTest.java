@@ -737,7 +737,9 @@ class EkuPartDeltaPathTest {
         float scaleY = scaleOf(runtime, 1);
         Model model = new Model();
         model.runtime = runtime;
-        model.hidden = YSMRuntimeModel.computeDefaultHiddenBoneNames(runtime);
+        JsonObject withoutCamera = runtime.deepCopy();
+        withoutCamera.remove("camera");
+        model.hidden = YSMRuntimeModel.computeDefaultHiddenBoneNames(withoutCamera);
         for (int i = 0; i < bonesArr.size(); i++) {
             String name = bonesArr.get(i).getAsJsonObject().get("name").getAsString();
             model.order.add(name);
