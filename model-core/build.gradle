@@ -1,5 +1,6 @@
 import java.security.MessageDigest
 import java.util.HexFormat
+import org.apache.tools.ant.filters.FixCrLfFilter
 
 plugins {
     id 'java-library'
@@ -63,9 +64,14 @@ tasks.withType(AbstractArchiveTask).configureEach {
     preserveFileTimestamps = false
     reproducibleFileOrder = true
 }
+def lf = FixCrLfFilter.CrLf.newInstance('lf')
 jar {
     manifest { attributes 'Implementation-Version': project.version }
-    from('../LICENSE') { into 'META-INF' }
+    from('../LICENSE') {
+        into 'META-INF'
+        filteringCharset = 'UTF-8'
+        filter(eol: lf, FixCrLfFilter)
+    }
 }
 
 // Publish sources for private embedding. Normalize Git LF/CRLF before pinning.
@@ -76,7 +82,7 @@ def embedSources = tasks.register('embedSources', Zip) {
     filteringCharset = 'UTF-8'
     from(root) { include(core + client) }
     from('../LICENSE')
-    filter(eol: org.apache.tools.ant.filters.FixCrLfFilter.CrLf.newInstance('lf'), org.apache.tools.ant.filters.FixCrLfFilter)
+    filter(eol: lf, FixCrLfFilter)
     doFirst {
         (core + client).each { path ->
             if (!new File(root, path).isFile()) throw new GradleException("Missing shared source: $path")

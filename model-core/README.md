@@ -10,6 +10,8 @@
 
 核心版本由 [gradle.properties](gradle.properties) 中的 `model_core_version` 指定。标签指向包含全部共享源码的主仓库提交。首版记录的是 GEO 1.1.3 已采用的 10 个纯 Java 文件、5 个客户端文件和许可证。主模组 `V1.11.0-rc.7` 早于这次提取，原有安装包不变。
 
+版本校验针对 GEO 实际使用的 `ysm-model-core-sources.zip`。从首版标签构建工具用的 JAR 时，`META-INF/LICENSE` 会沿用检出时的换行符。后续构建脚本也对 JAR 中的许可证统一使用 LF，编译类和源码包保持不变。
+
 ## 构建
 
 在主模组根目录用 JDK 17 运行以下命令，不需要安装 Minecraft 或 Forge。
