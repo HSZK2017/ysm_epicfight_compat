@@ -59,28 +59,11 @@ import static org.junit.jupiter.api.Assumptions.assumeTrue;
  *       from the live mesh. This file rebuilds that quantity from the stored artefacts (the runtime
  *       bone table's {@code T(p) Rz Ry Rx T(-p)} chain, {@code YsmPhysicsParts#pivotInMeshSpace},
  *       and the mesh JSON's own part vertices) and requires agreement within five millimetres on
- *       <b>all 76</b> segments. A wrong frame, a wrong Euler order, a wrong parent link, a wrong
- *       vertex set or a wrong scale all move it, and by far more than five millimetres.</li>
- *   <li><b>The joint rotation.</b> {@code rest = rotation(pose x toOrigin) x bindRest}, so the log's
- *       {@code rest=} column pins the rotation of the skinning matrix for every joint that carries at
- *       least two simulated pieces with non-parallel geometry. Fitting one rotation per joint and
- *       requiring the residual over <i>every</i> piece of that joint to stay under half a degree is
- *       what turns the log's {@code rest} column into the drawn orientation of the leg geometry, and
- *       it is the check that the leg pieces' numbers below are about the geometry the user sees.</li>
+ *       every segment in the independently captured 1.10.3 baseline.</li>
+ *   <li><b>The contact hinge.</b> The solver rotates about the attachment, which may differ from
+ *       the bind pivot. Rigid angles use the hinge-to-centroid direction. Displacement uses the
+ *       posed length, checked against drawn coordinates in {@link YsmSegmentDeltaTest}.</li>
  * </ol>
- *
- * <h2>What it reports, and why the report is the point</h2>
- *
- * <p>The delta path's verdict is a number, not an opinion: a segment's applied rotation is the
- * solver's swing clamped to the piece's own allowance, and its displacement is
- * {@code 2 L sin(own/2)} - so the delta can rotate a part by at most {@code allowed} and move its
- * centre of mass by at most {@code 2 L}. On this model the leg-region pieces are the extreme of both:
- * the largest {@code moved} in the whole model belongs to a piece of the reported thigh, and its
- * pivot is not on that piece at all - it sits 0.388 blocks below the piece's own geometry, at the
- * ankle, which is also why its {@code rest} direction points <i>up</i> where every correctly hinged
- * piece's points down. That is the same defect class as the round-19 {@code wrapsPivot} rule (a piece
- * rotated about a pivot it does not hang from), and {@code wrapsPivot} does not fire here because
- * leg clothing does not wrap its pivot - it merely hangs a whole limb away from it.
  *
  * <p>Writes {@code build/reports/ysm-eku-part-delta.txt}. Opt-in: skipped unless the YSM config root
  * is given ({@code -Dysmef.golden.ysm_config_root} / {@code YSMEF_YSM_CONFIG_ROOT}).
@@ -88,6 +71,12 @@ import static org.junit.jupiter.api.Assumptions.assumeTrue;
 class EkuPartDeltaPathTest {
 
     private static final String MODEL = "EKU(1.0.ysm";
+    // Same input and stable 1.10.3 capture. Hash sorted names (LF separators, no trailing LF)
+    // to catch substitutions as well as missing, duplicated or partially parsed rows.
+    private static final String MODEL_SHA = "b1d348343ea0c675c3a971eab72fc3a091be58349e8b37b88d798d3b000f3a6f";
+    private static final String SEGMENTS_SHA = "d1c141e3f187747d5954fe6052a22c4a11ce52b621c31298aef7b7173be7f265";
+    // Same baseline, one name=joint per line. Detect a coordinated change to both tables.
+    private static final String JOINTS_SHA = "e0bcd1c2fd39cf8821f2437602724a114957ae61fcbeec0c1f2a6fc00e823d08";
     private static final String MESH_STEM = "eku_1.0.ysm_9a5b9a1f";
 
     /** The known-good model: a maid whose skirt is simulated by the same code path. */
@@ -99,7 +88,7 @@ class EkuPartDeltaPathTest {
     /**
      * One degree on a preserved angle between two pieces of one joint. The log prints two decimals
      * per component, so each direction carries up to about 0.6 degrees of rounding and a difference
-     * of two angles twice that; the shipped model measures 0.712 degrees over 1731 pairs.
+     * of two angles twice that; the tolerance stays fixed for the full set of pairs.
      */
     private static final double RIGID_TOLERANCE_DEG = 1.0;
 
@@ -175,19 +164,26 @@ class EkuPartDeltaPathTest {
         Model model = read(MODEL);
         List<Logged> logged = loggedSegments(instance);
 
-        assertEquals(76, logged.size(),
-                "the deployed log's segment line for " + MODEL + " no longer lists 76 segments; the "
-                        + "numbers this file compares against are for that line");
+        Map<String, Vector3f> directions = new HashMap<>();
+        var rig = runtimeBones(model);
+        var geometry = geometryOf(model, rig);
         List<String> report = new ArrayList<>();
         report.add("# " + MODEL + ": the per-part delta path, measured on the deployed build");
         report.add("");
-        report.add("| bone | joint | lever (reproduced) | lever (log) | delta | rest (log) | own | moved |");
+        report.add("| bone | joint | lever (reproduced) | lever (log) | posed lever | rest (log) | own | moved |");
         report.add("|---|---|---|---|---|---|---|---|");
         double worst = 0.0;
         String worstBone = "-";
         for (Logged row : logged) {
             Bone bone = model.bone(row.name);
             assertTrue(bone != null, "the log names a bone the runtime table does not have: " + row.name);
+            int index = model.indexOf.get(row.name);
+            Vector3f hinge = YsmPhysicsParts.contactAnchor(bone.vertices,
+                    YsmPhysicsParts.restsOnGeometry(rig, index, geometry), bone.pivot, bone.lever);
+            Vector3f direction = new Vector3f(bone.centroid).sub(hinge);
+            directions.put(row.name, direction);
+            assertEquals(direction.length(), row.posedLever, LEVER_TOLERANCE,
+                    "hinge-to-centroid distance in EKU's rigid pose: " + row.name);
             float lever = bone.lever;
             double error = Math.abs(lever - row.lever);
             if (error > worst) {
@@ -197,10 +193,10 @@ class EkuPartDeltaPathTest {
             Vector3f rest = row.rest;
             report.add(String.format(Locale.ROOT,
                     "| %s | %d | %.3f | %.3f | %s | (%.2f,%.2f,%.2f) | %.1f | %.3f |",
-                    row.name, bone.joint, lever, row.lever, bone.part == null ? "no part" : "yes",
+                    row.name, bone.joint, lever, row.lever, row.posedLever,
                     rest.x, rest.y, rest.z, row.own, row.moved));
         }
-        writeReport("ysm-eku-part-delta.txt", report);
+        writeReport("ysm-eku-levers.txt", report);
         assertTrue(worst <= LEVER_TOLERANCE, String.format(Locale.ROOT,
                 "the reproduced lever of '%s' is %.4f blocks from the one the deployed build printed "
                         + "(tolerance %.3f). The reproduction of the geometry path is broken, so no "
@@ -208,7 +204,7 @@ class EkuPartDeltaPathTest {
 
         // The same calibration for the direction, and without fitting anything: a rigid rotation
         // preserves every angle, so two pieces carried by one joint must show the same angle between
-        // their rest directions as between their reproduced bind directions. 1731 pairs, and the
+        // their rest directions as between their reproduced bind directions. The
         // bound is the log's own rounding (every component is printed to two decimals).
         double worstAngle = 0.0;
         String worstPair = "-";
@@ -220,9 +216,10 @@ class EkuPartDeltaPathTest {
                     Bone second = model.bone(names.get(b));
                     Logged firstRow = rowOf(logged, names.get(a));
                     Logged secondRow = rowOf(logged, names.get(b));
-                    double bindAngle = angleBetween(first.rest, second.rest);
+                    double bindAngle = angleBetween(directions.get(first.name), directions.get(second.name));
                     double drawnAngle = angleBetween(firstRow.rest, secondRow.rest);
                     double mismatch = Math.abs(bindAngle - drawnAngle);
+                    assertTrue(Double.isFinite(mismatch), first.name + "/" + second.name);
                     if (mismatch > worstAngle) {
                         worstAngle = mismatch;
                         worstPair = names.get(a) + "/" + names.get(b);
@@ -266,14 +263,23 @@ class EkuPartDeltaPathTest {
                             + "named '" + YSMMesh.BONE_PART_PREFIX + row.name + "' - the delta "
                             + "would be written to no geometry at all");
             withParts++;
+            assertFalse(model.hidden.contains(row.name), "hidden segment " + row.name);
             assertFalse(bone.mapped, "'" + row.name + "' is a mapped body bone and must not be simulated");
+            for (int position : bone.part) {
+                assertEquals(bone.joint, model.vertexJoints[position], row.name + " at vertex " + position);
+            }
             assertEquals(bone.joint, bone.vertexJoint,
                     "the vertices of part '" + YSMMesh.BONE_PART_PREFIX + row.name + "' are "
                             + "skinned to joint " + bone.vertexJoint + " while the runtime table binds the "
                             + "bone to joint " + bone.joint + ": the part is drawn by one joint and moved "
                             + "by another");
         }
-        assertEquals(76, withParts, "every logged segment must own its part");
+        String joints = logged.stream().map(row -> row.name).sorted()
+                .map(name -> name + "=" + model.bone(name).joint)
+                .collect(java.util.stream.Collectors.joining("\n"));
+        assertEquals(JOINTS_SHA, sha256(joints.getBytes(StandardCharsets.UTF_8)),
+                "EKU segment-to-joint assignments differ from the stable capture");
+        assertEquals(logged.size(), withParts, "every logged segment must own its part");
 
         // The other side of the same count, from the other half of the log: the running build reported
         // its own part total (the [iris-diag] line prints mesh.getPartCount()). If this probe's mesh
@@ -295,16 +301,10 @@ class EkuPartDeltaPathTest {
     /**
      * The leg region, as the deployed build drew it: pivot, lever, rest, swing and displacement.
      *
-     * <p>The decisive quantities are the last three columns. A segment's applied rotation is its own
-     * swing clamped to its allowance, and its displacement is {@code 2 L sin(own/2)}; both come from
-     * the deployed log, so the geometry question - can the delta itself lay a thigh horizontally - is
-     * answered by the log's own numbers rather than by a re-simulation. The pivot column is what makes
-     * them severe: a piece whose pivot sits at the <b>ankle</b> while its geometry is the thigh swings
-     * on a lever of 0.622 blocks instead of the 0.24 its own size would give, and its rest direction
-     * points up where every correctly hinged piece's points down.
+     * A historical build swung both thigh halves. The lower piece must now remain rigid.
      */
     @Test
-    void theLegPiecesSwingOnPivotsThatAreNotOnThem() throws IOException {
+    void theOffsetThighStaysRigidAndLoggedSwingMatchesItsPosedLever() throws IOException {
         Path instance = instanceRoot();
         assumeTrue(instance != null, "set the YSM config root to run this probe");
         Model model = read(MODEL);
@@ -345,20 +345,17 @@ class EkuPartDeltaPathTest {
             assertTrue(row.own <= row.allowed + 1.0E-3, String.format(Locale.ROOT,
                     "'%s' was swung %.1f deg against an allowance of %.1f: the clamp does not hold",
                     row.name, row.own, row.allowed));
-            if (row.lever > 0.0F) {
-                double expected = 2.0 * row.lever * Math.sin(Math.toRadians(row.own) * 0.5);
-                assertEquals(expected, row.moved, 0.002, String.format(Locale.ROOT,
-                        "'%s' reports moved=%.3f blocks, which is not 2*L*sin(own/2)=%.3f for its own "
-                                + "lever %.3f and swing %.1f deg", row.name, row.moved, expected,
-                        row.lever, row.own));
-            }
+            assertTrue(row.posedLever > 0.0F && row.own >= 0.0F, row.name);
+            double expected = 2.0 * row.posedLever * Math.sin(Math.toRadians(row.own) * 0.5);
+            assertEquals(expected, row.moved, 0.002, row.name + " displacement from posed hinge");
         }
 
-        // The two thigh bones of one leg hang from opposite ends of the same limb, so the solver
-        // swings the two halves of that thigh in opposite rotational senses.
-        Logged upperRight = byName.get("RightLegclothes1");
-        Logged lowerRight = byName.get("RightLegclothes2");
-        assertTrue(upperRight != null && lowerRight != null, "both halves of the right thigh must be simulated");
+        Bone upperRight = model.bone("RightLegclothes1");
+        Bone lowerRight = model.bone("RightLegclothes2");
+        assertTrue(byName.containsKey(upperRight.name), "upper thigh must still swing");
+        assertFalse(byName.containsKey(lowerRight.name), "ankle-pivoted thigh must stay rigid");
+        assertTrue(YsmPhysicsParts.risesOffPivot(lowerRight.vertices, lowerRight.pivot,
+                lowerRight.rest, lowerRight.lever));
         assertTrue(gaps.get("RightLegclothes2") > 0.30, String.format(Locale.ROOT,
                 "RightLegclothes2's pivot is %.3f blocks from its own geometry; the report is about a "
                         + "piece rotated about a point a whole limb away, so this probe is measuring "
@@ -376,18 +373,11 @@ class EkuPartDeltaPathTest {
                 biggest = row.name;
             }
         }
-        // On the build that wrote this log the largest simulated displacement in the model belonged to
-        // 'RightLegclothes2'. The current tree DROPS that piece - its pivot sits 0.388 blocks off its own
-        // geometry, which is the defect this probe was written for - so the largest remaining mover is
-        // one of its leg-clothing siblings ('LeftLowerclothes1' at 0.199 blocks today). Both states are
-        // expected; anything else means the probe is reading a different model or build than it
-        // calibrated against.
-        assertTrue(biggest.equals("RightLegclothes2")
-                        || biggest.startsWith("LeftLowerclothes") || biggest.startsWith("RightLowerclothes")
-                        || biggest.startsWith("LeftLegclothes") || biggest.startsWith("RightLegclothes"),
-                String.format(Locale.ROOT, "the model's largest simulated displacement is '%s' at %.3f "
-                        + "blocks, which is neither the reported thigh piece nor one of its leg-clothing "
-                        + "siblings", biggest, biggestMoved));
+        // Which strand moves most varies with the sampled frame. The historical failure
+        // was the disconnected thigh swinging. Check exclusion and require real movement.
+        assertTrue(biggestMoved > 0.0, "no measured movement");
+        assertFalse(biggest.equals(lowerRight.name));
+        report.append("\nLargest displacement: ").append(biggest).append(" ").append(biggestMoved).append("\n");
 
         // The classification itself, against the log: the production selector, run on the stored
         // artefacts, must choose exactly the bones the deployed build simulated. This is the check
@@ -409,23 +399,30 @@ class EkuPartDeltaPathTest {
                         + "written against.");
         assertTrue(selected.size() >= loggedNames.size(), "the selection cannot be smaller than the log");
 
-        // The classifier selects more than the build simulated, and the difference has to be the
-        // later filters rather than anything else: a bone that only `selectBones` accepts is dropped
-        // again by `buildSegment` when it has no lever or when its geometry closes around its pivot
-        // (`wrapsPivot`), which is the round-19 rule for a piece that sits about its pivot instead of
-        // hanging from it. Naming those two rules here is what makes the selection calibration exact.
+        var rig = runtimeBones(model);
+        var vertices = geometryOf(model, rig);
+        // The ten historical omissions must each remain accounted for, even if a
+        // future selector silently loses the geometry before it can apply a filter.
+        for (String hidden : List.of("LeftLegclothes2", "LeftLowerclothes2", "RightLegclothes2",
+                "RightLowerclothes2", "SkirtBack", "SkirtFront", "SkirtLeft", "SkirtRight", "lalian")) {
+            assertTrue(model.bone(hidden) != null && model.hidden.contains(hidden), hidden);
+            assertFalse(byName.containsKey(hidden), hidden);
+        }
+        assertTrue(onlySelected.contains("LeftLowerclothes1"), "the visible shin must reach the geometry filter");
+        for (String name : model.hidden.stream().sorted().toList()) {
+            if (model.bone(name) != null) report.append("\n").append(name).append(" excluded: default hidden");
+        }
         for (String extra : onlySelected) {
             Bone bone = model.bone(extra);
             assertTrue(bone != null, "a selected bone must have geometry: " + extra);
-            // The two rules, with their production constants: MIN_LEVER is 0.01 blocks (a bone
-            // sitting on its own pivot cannot swing), and MIN_VERTICES is 4.
-            boolean noLever = bone.lever < 0.01F || bone.part.length < 4;
-            boolean wraps = YsmPhysicsParts.wrapsPivot(bone.vertices, bone.pivot);
-            assertTrue(noLever || wraps || bone.mapped || bone.joint < 0, String.format(Locale.ROOT,
-                    "'%s' was selected by the classifier but not simulated by the deployed build, and "
-                            + "neither rule that drops a selected bone explains it (lever %.4f, wraps "
-                            + "%s, mapped %s, joint %d)",
-                    extra, bone.lever, wraps, bone.mapped, bone.joint));
+            String reason = bone.lever < 0.01F || bone.part.length < 4 ? "insufficient geometry"
+                    : bone.mapped || bone.joint < 0 ? "joint"
+                    : YsmPhysicsParts.wrapsPivot(bone.vertices, bone.pivot) ? "wraps pivot"
+                    : YsmPhysicsParts.risesOffPivot(bone.vertices, bone.pivot, bone.rest, bone.lever) ? "above pivot"
+                    : YsmHeadContactConstraint.holds(rig, model.indexOf.get(extra), vertices) ? "head contact" : null;
+            assertTrue(reason != null, "no production exclusion explains missing segment " + extra);
+            if (extra.equals("LeftLowerclothes1")) assertEquals("above pivot", reason);
+            report.append("\n").append(extra).append(" excluded: ").append(reason);
         }
 
         // Calibration: the same statistic over the pieces the same classifier simulates, on a
@@ -434,59 +431,54 @@ class EkuPartDeltaPathTest {
         double calibrationWorst = 0.0;
         String calibrationWorstName = "-";
         int calibrationPieces = 0;
-        try {
-            Model maid = read(CALIBRATION);
-            for (String name : simulated(maid)) {
-                Bone bone = maid.bone(name);
-                if (bone == null) {
-                    continue;
-                }
-                calibrationPieces++;
-                double gap = bone.pivotGapFromOwnGeometry();
-                if (gap > calibrationWorst) {
-                    calibrationWorst = gap;
-                    calibrationWorstName = bone.name;
-                }
+        Model maid = read(CALIBRATION);
+        for (String name : simulated(maid)) {
+            Bone bone = maid.bone(name);
+            if (bone == null) {
+                continue;
             }
-            report.append(String.format(Locale.ROOT,
-                    "%nCalibration (`%s`, %d pieces selected by the same classifier): worst "
-                            + "pivot-to-own-geometry gap %.3f blocks (`%s`), against %.3f on "
-                            + "`RightLegclothes2`.%n",
-                    CALIBRATION, calibrationPieces, calibrationWorst, calibrationWorstName,
-                    gaps.get("RightLegclothes2")));
-            // The blast radius of the rule the numbers point at: how many of each model's selected
-            // pieces have their own geometry above their pivot (a pivot the piece does not hang from).
-            int maidUpward = 0;
-            for (String name : simulated(maid)) {
-                Bone bone = maid.bone(name);
-                if (bone != null && bone.rest.y > 0.0F) {
-                    maidUpward++;
-                }
+            calibrationPieces++;
+            double gap = bone.pivotGapFromOwnGeometry();
+            if (gap > calibrationWorst) {
+                calibrationWorst = gap;
+                calibrationWorstName = bone.name;
             }
-            int ekuUpward = 0;
-            for (String name : selected) {
-                Bone bone = model.bone(name);
-                if (bone != null && bone.rest.y > 0.0F) {
-                    ekuUpward++;
-                }
-            }
-            report.append(String.format(Locale.ROOT,
-                    "Pieces the classifier selects whose own geometry sits above their pivot (the "
-                            + "vertical twin of `wrapsPivot`): %d of %d on `%s`, %d of %d on `%s`. "
-                            + "On `%s` those are %s.%n",
-                    ekuUpward, selected.size(), MODEL, maidUpward, calibrationPieces, CALIBRATION,
-                    MODEL, upwardNames(model, selected)));
-            assertTrue(calibrationPieces > 0, "the calibration model selected no pieces to compare");
-            assertTrue(gaps.get("RightLegclothes2") > 5.0 * calibrationWorst,
-                    String.format(Locale.ROOT, "the leg defect's pivot gap (%.3f blocks) is not an "
-                                    + "outlier against the known-good model (%.3f blocks, '%s'): if every "
-                                    + "model's simulated pieces sit this far from their pivots, the rule "
-                                    + "this probe points at is not a rule",
-                            gaps.get("RightLegclothes2"), calibrationWorst, calibrationWorstName));
-        } catch (IOException | RuntimeException e) {
-            report.append("\nCalibration model `").append(CALIBRATION)
-                    .append("` is not converted in this instance; the outlier claim is uncalibrated.\n");
         }
+        report.append(String.format(Locale.ROOT,
+                "%nCalibration (`%s`, %d pieces selected by the same classifier): worst "
+                        + "pivot-to-own-geometry gap %.3f blocks (`%s`), against %.3f on "
+                        + "`RightLegclothes2`.%n",
+                CALIBRATION, calibrationPieces, calibrationWorst, calibrationWorstName,
+                gaps.get("RightLegclothes2")));
+        // The blast radius of the rule the numbers point at: how many of each model's selected
+        // pieces have their own geometry above their pivot (a pivot the piece does not hang from).
+        int maidUpward = 0;
+        for (String name : simulated(maid)) {
+            Bone bone = maid.bone(name);
+            if (bone != null && bone.rest.y > 0.0F) {
+                maidUpward++;
+            }
+        }
+        int ekuUpward = 0;
+        for (String name : selected) {
+            Bone bone = model.bone(name);
+            if (bone != null && bone.rest.y > 0.0F) {
+                ekuUpward++;
+            }
+        }
+        report.append(String.format(Locale.ROOT,
+                "Pieces the classifier selects whose own geometry sits above their pivot (the "
+                        + "vertical twin of `wrapsPivot`): %d of %d on `%s`, %d of %d on `%s`. "
+                        + "On `%s` those are %s.%n",
+                ekuUpward, selected.size(), MODEL, maidUpward, calibrationPieces, CALIBRATION,
+                MODEL, upwardNames(model, selected)));
+        assertTrue(calibrationPieces > 0, "the calibration model selected no pieces to compare");
+        assertTrue(gaps.get("RightLegclothes2") > 5.0 * calibrationWorst,
+                String.format(Locale.ROOT, "the leg defect's pivot gap (%.3f blocks) is not an "
+                                + "outlier against the known-good model (%.3f blocks, '%s'): if every "
+                                + "model's simulated pieces sit this far from their pivots, the rule "
+                                + "this probe points at is not a rule",
+                        gaps.get("RightLegclothes2"), calibrationWorst, calibrationWorstName));
         writeReport("ysm-eku-part-delta.txt", List.of(report.toString().split("\\R")));
     }
 
@@ -515,14 +507,7 @@ class EkuPartDeltaPathTest {
         report.add("# Pieces the vertical twin rule drops, on the reported model and the known-good one");
         report.add("");
         for (String modelId : new String[]{MODEL, CALIBRATION}) {
-            Model model;
-            try {
-                model = read(modelId);
-            } catch (IOException | RuntimeException | AssertionError e) {
-                report.add("`" + modelId + "` is not converted in this instance: " + e.getMessage());
-                report.add("");
-                continue;
-            }
+            Model model = read(modelId);
             List<String> selected = simulated(model);
             List<String> fires = new ArrayList<>();
             List<String> directionOnly = new ArrayList<>();
@@ -666,6 +651,8 @@ class EkuPartDeltaPathTest {
         final List<String> order = new ArrayList<>();
         final Map<String, Integer> indexOf = new HashMap<>();
         final Map<String, Vector3f[]> verticesByBone = new HashMap<>();
+        int[] vertexJoints;
+        java.util.Set<String> hidden;
         JsonObject runtime;
 
         Bone bone(String name) {
@@ -682,7 +669,7 @@ class EkuPartDeltaPathTest {
      * what the live {@code YSMRuntimeModel} compiles to (names in the table are unique in this model,
      * so the table order is the map order).
      */
-    private static List<String> simulated(Model model) {
+    private static YSMRuntimeModel.BoneRt[] runtimeBones(Model model) {
         JsonArray array = model.runtime.getAsJsonArray("bones");
         YSMRuntimeModel.BoneRt[] bones = new YSMRuntimeModel.BoneRt[model.order.size()];
         for (int i = 0; i < bones.length; i++) {
@@ -703,15 +690,25 @@ class EkuPartDeltaPathTest {
             bone.rz = rot.get(2).getAsFloat();
             bones[i] = bone;
         }
+        return bones;
+    }
+
+    private static Map<Integer, List<Vector3f>> geometryOf(Model model, YSMRuntimeModel.BoneRt[] bones) {
         Map<Integer, List<Vector3f>> vertices = new HashMap<>();
-        Map<Integer, int[]> partOrdinals = new HashMap<>();
         for (int i = 0; i < bones.length; i++) {
             Vector3f[] own = model.verticesByBone.get(bones[i].name);
-            if (own != null) {
+            if (own != null && !model.hidden.contains(bones[i].name)) {
                 vertices.put(i, java.util.Arrays.asList(own));
-                partOrdinals.put(i, new int[]{i});
             }
         }
+        return vertices;
+    }
+
+    private static List<String> simulated(Model model) {
+        var bones = runtimeBones(model);
+        var vertices = geometryOf(model, bones);
+        Map<Integer, int[]> partOrdinals = new HashMap<>();
+        for (int i : vertices.keySet()) partOrdinals.put(i, new int[]{i});
         Map<Integer, float[]> geometry = YsmPhysicsParts.geometryByBone(vertices);
         IntPredicate owns = index -> YsmPhysicsParts.ownsItsGeometry(index, geometry, partOrdinals);
         List<Integer> selected = YsmPhysicsParts.selectBones(bones, owns, 4096, new int[1]);
@@ -740,6 +737,7 @@ class EkuPartDeltaPathTest {
         float scaleY = scaleOf(runtime, 1);
         Model model = new Model();
         model.runtime = runtime;
+        model.hidden = YSMRuntimeModel.computeDefaultHiddenBoneNames(runtime);
         for (int i = 0; i < bonesArr.size(); i++) {
             String name = bonesArr.get(i).getAsJsonObject().get("name").getAsString();
             model.order.add(name);
@@ -762,6 +760,7 @@ class EkuPartDeltaPathTest {
         JsonArray vcounts = vertices.has("vcounts")
                 ? vertices.getAsJsonObject("vcounts").getAsJsonArray("array") : null;
         int[] jointOfPosition = new int[positions.size() / 3];
+        model.vertexJoints = jointOfPosition;
         int cursor = 0;
         for (int p = 0; p < jointOfPosition.length; p++) {
             int count = vcounts == null ? 1 : vcounts.get(p).getAsInt();
@@ -771,9 +770,14 @@ class EkuPartDeltaPathTest {
 
         for (Map.Entry<String, JsonElement> entry : vertices.getAsJsonObject("parts").entrySet()) {
             JsonArray array = entry.getValue().getAsJsonObject().getAsJsonArray("array");
-            int[] indices = new int[array.size()];
+            // Each Epic Fight vertex is a (position, UV, normal) triple. Counting all
+            // three as positions silently changes the stride used for contact sampling.
+            int stride = entry.getValue().getAsJsonObject().get("stride").getAsInt();
+            assertEquals(3, stride, entry.getKey());
+            assertEquals(0, array.size() % stride);
+            int[] indices = new int[array.size() / stride];
             for (int i = 0; i < indices.length; i++) {
-                indices[i] = array.get(i).getAsInt();
+                indices[i] = array.get(i * stride).getAsInt();
             }
             model.parts.put(entry.getKey(), indices);
         }
@@ -890,9 +894,10 @@ class EkuPartDeltaPathTest {
         final float allowed;
         final float moved;
         final float lever;
+        final float posedLever;
         final Vector3f rest = new Vector3f();
 
-        Logged(String name, String tier, float own, float allowed, float moved, float lever,
+        Logged(String name, String tier, float own, float allowed, float moved, float lever, float posedLever,
                Vector3f rest) {
             this.name = name;
             this.tier = tier;
@@ -900,6 +905,7 @@ class EkuPartDeltaPathTest {
             this.allowed = allowed;
             this.moved = moved;
             this.lever = lever;
+            this.posedLever = posedLever;
             this.rest.set(rest);
         }
     }
@@ -910,7 +916,7 @@ class EkuPartDeltaPathTest {
                     + "([\\d.\\-]+)deg \\((\\d+)-joint piece\\) spent, (\\d+) joint\\(s\\) left, moved "
                     + "([\\d.\\-]+) blocks, L=([\\d.\\-]+), m=([\\d.\\-]+), follow=([\\d.]+), "
                     + "axis=\\(([\\d.\\-]+),([\\d.\\-]+),([\\d.\\-]+)\\), "
-                    + "rest=\\(([\\d.\\-]+),([\\d.\\-]+),([\\d.\\-]+)\\), hit=([\\d.\\-]+)\\)");
+                    + "rest=\\(([\\d.\\-]+),([\\d.\\-]+),([\\d.\\-]+)\\), posedL=(\\d+(?:\\.\\d+)?(?:[Ee][+-]?\\d+)?), hit=([\\d.\\-]+)\\)");
 
     /** Parse the deployed log's own segment line for this model. */
     private static List<Logged> loggedSegments(Path instance) throws IOException {
@@ -928,6 +934,7 @@ class EkuPartDeltaPathTest {
             }
         }
         assumeTrue(line != null, "the deployed log has no [physics] segments line for " + MODEL);
+        assertTrue(line.contains("posedL="), "capture a fresh rc.7 segment dump for " + MODEL);
         List<Logged> out = new ArrayList<>();
         Matcher matcher = SEGMENT.matcher(line.substring(line.indexOf(MODEL + "'")));
         while (matcher.find()) {
@@ -935,9 +942,15 @@ class EkuPartDeltaPathTest {
                     matcher.group(2) + "/" + matcher.group(3),
                     Float.parseFloat(matcher.group(6)), Float.parseFloat(matcher.group(8)),
                     Float.parseFloat(matcher.group(13)), Float.parseFloat(matcher.group(14)),
+                    Float.parseFloat(matcher.group(23)),
                     new Vector3f(Float.parseFloat(matcher.group(20)), Float.parseFloat(matcher.group(21)),
                             Float.parseFloat(matcher.group(22)))));
         }
+        assertEquals(MODEL_SHA, sha256(instance.resolve("config/yes_steve_model/custom").resolve(MODEL)));
+        var names = out.stream().map(row -> row.name).sorted().toList();
+        assertEquals(names.size(), names.stream().distinct().count(), "duplicate segment");
+        assertEquals(SEGMENTS_SHA, sha256(String.join("\n", names).getBytes(StandardCharsets.UTF_8)),
+                "EKU segment identity differs from 1.10.3, or incomplete rc.7 log: " + names);
         return out;
     }
 
@@ -1079,9 +1092,13 @@ class EkuPartDeltaPathTest {
     }
 
     private static String sha256(Path file) throws IOException {
+        return sha256(Files.readAllBytes(file));
+    }
+
+    private static String sha256(byte[] bytes) {
         try {
             MessageDigest digest = MessageDigest.getInstance("SHA-256");
-            byte[] hash = digest.digest(Files.readAllBytes(file));
+            byte[] hash = digest.digest(bytes);
             StringBuilder text = new StringBuilder();
             for (byte b : hash) {
                 text.append(String.format("%02x", b));

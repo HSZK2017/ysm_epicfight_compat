@@ -64,6 +64,9 @@ public final class TextureStore {
      */
     private static final Map<String, LinkedHashMap<String, ResourceLocation>> TEXTURE_LOCATIONS = new LinkedHashMap<>();
 
+    private static final Map<String, TextureAliases> ALIASES = new LinkedHashMap<>();
+    private static final Map<String, ResourceLocation> DEFAULT_TEXTURES = new LinkedHashMap<>();
+
     /** textureRL -> the token successfully registered in the texture manager. */
     private static final Map<ResourceLocation, Long> UPLOADED_TEXTURES = new ConcurrentHashMap<>();
 
@@ -156,42 +159,62 @@ public final class TextureStore {
         return Boolean.TRUE.equals(TEXTURE_TRANSLUCENT.get(rl));
     }
 
-    /**
-     * Resolve the texture resource location for the given model + texture name.
-     * Falls back to the model's first texture when the name is unknown.
-     *
-     * <p>F10: uses the per-model index, so a miss costs one hash lookup plus the
-     * fallback instead of a full-table {@code startsWith} scan and a repeated
-     * {@code modelId + "#"} concatenation.
-     */
+    /** Exact name, unique alias, declared default, then first in YSM registration order. */
     public static ResourceLocation findTexture(String modelId, String textureName) {
         synchronized (TEXTURE_LOCATIONS) {
-            LinkedHashMap<String, ResourceLocation> textures = TEXTURE_LOCATIONS.get(modelId);
-            if (textures == null) {
-                return null;
+            var textures = TEXTURE_LOCATIONS.get(modelId);
+            if (textures == null || textures.isEmpty()) return null;
+            if (textureName != null && !textureName.isBlank()) {
+                ResourceLocation exact = textures.get(textureName);
+                if (exact != null) return exact;
+                TextureAliases aliases = ALIASES.computeIfAbsent(modelId, id -> new TextureAliases(textures));
+                String key = aliases.resolve(textures, textureName);
+                if (key != null) return textures.get(key);
             }
-            // A null texture name is looked up like any other key (LinkedHashMap
-            // supports null): the old table used the literal string "null" for it.
-            ResourceLocation rl = textures.get(textureName);
-            if (rl != null) {
-                return rl;
-            }
-            // Folder/zip readers store the stem. Player selection may still include
-            // the texture directory and extension, especially after a reconnect.
-            if (textureName != null) {
-                int start = Math.max(textureName.lastIndexOf('/'), textureName.lastIndexOf('\\')) + 1;
-                String name = textureName.substring(start);
-                if (start > 0 && (rl = textures.get(name)) != null) return rl;
-                int dot = name.lastIndexOf('.');
-                if (dot > 0 && isImageExtension(name.substring(dot + 1))) {
-                    rl = textures.get(name.substring(0, dot));
-                    if (rl != null) return rl;
-                }
-            }
-            // First registered texture of this model (LinkedHashMap insertion
-            // order) - the same value the old prefix scan returned.
-            return textures.isEmpty() ? null : textures.values().iterator().next();
+            ResourceLocation fallback = DEFAULT_TEXTURES.get(modelId);
+            return fallback != null ? fallback : textures.values().iterator().next();
         }
+    }
+
+    /** Precompute aliases on the first miss. A null entry denotes an ambiguous alias. */
+    private static final class TextureAliases {
+        private final Map<String, String> aliases = new java.util.HashMap<>();
+
+        TextureAliases(Map<String, ?> textures) {
+            for (String name : textures.keySet()) {
+                if (name == null) continue;
+                String path = name.replace('\\', '/');
+                String file = path.substring(path.lastIndexOf('/') + 1);
+                add(path, name);
+                add(withoutExtension(path), name);
+                add(file, name);
+                add(withoutExtension(file), name);
+            }
+        }
+
+        private void add(String alias, String name) {
+            if (!aliases.containsKey(alias)) aliases.put(alias, name);
+            else if (!name.equals(aliases.get(alias))) aliases.put(alias, null);
+        }
+
+        String resolve(Map<String, ?> textures, String name) {
+            if (name == null || name.isBlank()) return null;
+            if (textures.containsKey(name)) return name;
+            String path = name.replace('\\', '/');
+            if (textures.containsKey(path)) return path;
+            if (aliases.containsKey(path)) return aliases.get(path);
+            String stem = withoutExtension(path);
+            if (aliases.containsKey(stem)) return aliases.get(stem);
+            String file = path.substring(path.lastIndexOf('/') + 1);
+            if (aliases.containsKey(file)) return aliases.get(file);
+            return aliases.get(withoutExtension(file));
+        }
+    }
+
+    private static String withoutExtension(String name) {
+        int dot = name.lastIndexOf('.');
+        return dot > name.lastIndexOf('/') + 1 && isImageExtension(name.substring(dot + 1))
+                ? name.substring(0, dot) : name;
     }
 
     private static boolean isImageExtension(String extension) {
@@ -217,11 +240,11 @@ public final class TextureStore {
     public static ResourceLocation registerTextureBytes(String relativePath, byte[] data) {
         ResourceLocation rl = ResourceLocation.fromNamespaceAndPath(MESH_NAMESPACE,
                 "textures/" + relativePath + ".png");
-        registerBytes(rl, data, null);
+        registerBytes(rl, data, null, true);
         return rl;
     }
 
-    private static void registerBytes(ResourceLocation rl, byte[] data, int[] info) {
+    private static void registerBytes(ResourceLocation rl, byte[] data, int[] info, boolean decoded) {
         // Revoke the previous generation before changing its bytes or raw dimensions.
         TEXTURE_TOKENS.remove(rl);
         TEXTURE_DATA.put(rl, data);
@@ -233,7 +256,9 @@ public final class TextureStore {
         FAILED_TEXTURES.remove(rl);
         TEXTURE_TRANSLUCENT.remove(rl);
         closeStaleUploads(rl);
-        TEXTURE_TOKENS.put(rl, NEXT_TEXTURE_TOKEN.incrementAndGet());
+        long token = NEXT_TEXTURE_TOKEN.incrementAndGet();
+        if (!decoded) FAILED_TEXTURES.put(rl, token);
+        TEXTURE_TOKENS.put(rl, token);
     }
 
     private static boolean isCurrentTexture(ResourceLocation rl, long token) {
@@ -243,15 +268,24 @@ public final class TextureStore {
     /** Register one converted model's texture entry (locations/data/info tables). */
     public static void registerTexture(String modelId, String textureName, ResourceLocation location,
                                        byte[] data, int[] info) {
+        registerTexture(modelId, textureName, location, data, info, true, false);
+    }
+
+    public static void registerTexture(String modelId, String textureName, ResourceLocation location,
+                                       byte[] data, int[] info, boolean decoded, boolean isDefault) {
         synchronized (TEXTURE_LOCATIONS) {
             LinkedHashMap<String, ResourceLocation> textures = TEXTURE_LOCATIONS.get(modelId);
             if (textures == null) {
                 textures = new LinkedHashMap<>();
                 TEXTURE_LOCATIONS.put(modelId, textures);
             }
-            textures.put(textureName, location);
+            registerBytes(location, data, info, decoded);
+            ALIASES.remove(modelId);
+            ResourceLocation previous = textures.put(textureName, location);
+            if (isDefault || (previous != null && previous.equals(DEFAULT_TEXTURES.get(modelId)))) {
+                DEFAULT_TEXTURES.put(modelId, location);
+            }
         }
-        registerBytes(location, data, info);
     }
 
     /**
@@ -265,6 +299,8 @@ public final class TextureStore {
         LinkedHashMap<String, ResourceLocation> textures;
         synchronized (TEXTURE_LOCATIONS) {
             textures = TEXTURE_LOCATIONS.remove(modelId);
+            DEFAULT_TEXTURES.remove(modelId);
+            ALIASES.remove(modelId);
         }
         if (textures == null) {
             return java.util.Collections.emptyList();
@@ -321,6 +357,8 @@ public final class TextureStore {
         }
         synchronized (TEXTURE_LOCATIONS) {
             TEXTURE_LOCATIONS.clear();
+            DEFAULT_TEXTURES.clear();
+            ALIASES.clear();
             TEXTURE_LOCATIONS.putAll(rebuilt);
         }
         TEXTURE_DATA.clear();
@@ -364,6 +402,8 @@ public final class TextureStore {
         TEXTURE_INFO.clear();
         synchronized (TEXTURE_LOCATIONS) {
             TEXTURE_LOCATIONS.clear();
+            DEFAULT_TEXTURES.clear();
+            ALIASES.clear();
         }
         UPLOADED_TEXTURES.clear();
         TEXTURE_TRANSLUCENT.clear();
@@ -615,7 +655,21 @@ public final class TextureStore {
 
     private static ResourceLocation textureLocation(String modelId, String textureName) {
         return ResourceLocation.fromNamespaceAndPath(MESH_NAMESPACE,
-                "textures/" + sanitize(modelId) + "/" + sanitize(textureName) + ".png");
+                "textures/" + sanitize(modelId) + "/" + textureKey(textureName) + ".png");
+    }
+
+    // ResourceLocation must be lowercase. Reserve one namespace for case-sensitive or
+    // otherwise lossy keys so a literal filename cannot shadow an encoded one.
+    private static String textureKey(String name) {
+        String safe = sanitize(name);
+        if (safe.equals(name) && !safe.startsWith("_key/")) return safe;
+        try {
+            byte[] bytes = name.getBytes(java.nio.charset.StandardCharsets.UTF_8);
+            return "_key/" + java.util.HexFormat.of().formatHex(
+                    java.security.MessageDigest.getInstance("SHA-256").digest(bytes));
+        } catch (java.security.NoSuchAlgorithmException impossible) {
+            throw new AssertionError(impossible);
+        }
     }
 
     private static Path textureCachePath(ResourceLocation rl) {
@@ -638,7 +692,7 @@ public final class TextureStore {
      * Preserve PNG payloads. Convert other formats to real PNG bytes, including
      * JPEG, for consumers that check the extension or require a PNG signature.
      */
-    public static void stagePackTexture(GeneratedPack.StagedFiles staged, ResourceLocation rl,
+    public static boolean stagePackTexture(GeneratedPack.StagedFiles staged, ResourceLocation rl,
                                         byte[] data, int[] info, boolean forceRewrite) throws IOException {
         Path file = guardedResolve(PACK_ROOT, PACK_ROOT.resolve("assets").resolve(rl.getNamespace()).resolve(rl.getPath()));
         if (file == null) {
@@ -648,34 +702,37 @@ public final class TextureStore {
         NativeImage decoded;
         try {
             decodeCost(data, info, TextureDimensions.decodedBytes(data, info), pipelineLimitBytes());
-            decoded = format == TextureDimensions.Format.PNG ? null : TextureDecoder.decodeTexture(rl, data, info);
+            decoded = TextureDecoder.decodeTexture(rl, data, info);
         } catch (IOException | RuntimeException | LinkageError e) {
-            // Keep other skins usable. The original bytes remain in the cache, and the
-            // dynamic path records a failed token if this specific skin is selected.
+            // Preserve the source bytes for verification and retry on reload. Never publish the
+            // last generation's PNG under the new generation's name.
+            staged.removeOnPublish(file);
             YSMEpicFightCompat.LOGGER.warn("YSM-EF Compat: failed to decode pack texture {} (format={}, bytes={})",
                     rl, format, data.length, e);
-            return;
+            return false;
         }
-        if (decoded == null) {
-            if (!forceRewrite && Files.isRegularFile(file) && Files.size(file) == data.length
-                    && java.util.Arrays.equals(Files.readAllBytes(file), data)) return;
-            Files.write(staged.stage(file), data);
-        } else {
-            try (NativeImage image = decoded) {
+        try (NativeImage image = decoded) {
+            if (format == TextureDimensions.Format.PNG) {
+                if (forceRewrite || !Files.isRegularFile(file) || Files.size(file) != data.length
+                        || !java.util.Arrays.equals(Files.readAllBytes(file), data)) {
+                    Files.write(staged.stage(file), data);
+                }
+            } else {
                 image.writeToFile(staged.stage(file));
             }
         }
+        return true;
     }
 
     /** Prepare both the encoded cache and the resource-pack copy of a converted texture. */
-    public static void stageTexture(GeneratedPack.StagedFiles staged, ResourceLocation rl,
+    public static boolean stageTexture(GeneratedPack.StagedFiles staged, ResourceLocation rl,
                                     byte[] data, int[] info) throws IOException {
         Path cacheFile = textureCachePath(rl);
         if (cacheFile == null) {
             throw new IOException("Texture cache path escapes the cache root: " + rl);
         }
         Files.write(staged.stage(cacheFile), data);
-        stagePackTexture(staged, rl, data, info, true);
+        return stagePackTexture(staged, rl, data, info, true);
     }
 
     /** The resource location of a model's texture (conversion path). */
@@ -688,21 +745,9 @@ public final class TextureStore {
      * fallback order used at render time).
      */
     public static String defaultTextureOf(String modelId, com.ysmef.compat.ysm.YsmModelPackage pkg) {
-        ResourceLocation defaultRL = null;
-        if (!pkg.defaultTexture.isEmpty()) {
-            defaultRL = ResourceLocation.fromNamespaceAndPath(MESH_NAMESPACE,
-                    "textures/" + sanitize(modelId) + "/" + sanitize(pkg.defaultTexture) + ".png");
-            if (!pkg.textures.containsKey(pkg.defaultTexture)) {
-                defaultRL = null;
-            }
-        }
-        if (defaultRL == null && !pkg.textures.isEmpty()) {
-            String first = pkg.textures.keySet().iterator().next();
-            defaultRL = ResourceLocation.fromNamespaceAndPath(MESH_NAMESPACE,
-                    "textures/" + sanitize(modelId) + "/" + sanitize(first) + ".png");
-        }
-        return defaultRL != null ? defaultRL.toString()
-                : ResourceLocation.withDefaultNamespace("textures/entity/steve.png").toString();
+        if (pkg.textures.isEmpty()) return ResourceLocation.withDefaultNamespace("textures/entity/steve.png").toString();
+        String key = new TextureAliases(pkg.textures).resolve(pkg.textures, pkg.defaultTexture);
+        return locationOf(modelId, key != null ? key : pkg.textures.keySet().iterator().next()).toString();
     }
 
     /** Read one cached texture's bytes (cache-restore path), or null when absent/invalid. */

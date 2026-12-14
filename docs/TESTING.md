@@ -50,16 +50,20 @@
 ./scripts/verify-release.ps1 -RequireForkContracts
 ```
 
-也可用 `YSM_OPEN_SOURCE`、`YSM_MODERN_SOURCE`、`YSM_OPEN_JAR`、`YSM_MODERN_JAR` 提供路径。四项输入必需；要求执行的用例跳过也算失败。签名检查同时读取源码与实际 JAR，支持同一个注入的命名/SRG 方法备选，避免仅检查数组第一个方法。报告保存在 `build/compatibility-results`，记录输入清单、两个 fork 的 JAR SHA-256 与本次打包的发行包 SHA-256。Mixin/构建输入或发行包变化后，旧报告不能通过严格发行检查。
+也可用 `YSM_OPEN_SOURCE`、`YSM_MODERN_SOURCE`、`YSM_OPEN_JAR`、`YSM_MODERN_JAR` 提供路径。四项输入必需；要求执行的用例跳过也算失败。签名检查同时读取源码与实际 JAR，支持同一个注入的命名/SRG 方法备选，避免仅检查数组第一个方法。报告保存在 `build/compatibility-results`。严格校验重新计算分支 JAR、Java 源码树、契约 XML、项目输入和本次发行包的散列。OpenYSM 检查 `src/main/java`，ModernYSM 检查 `common/src/main/java` 和 `forge/src/main/java`。请保留原目录和 XML 至严格校验结束。修改依赖后需重跑契约。
 
-客户端启动烟测使用 `./gradlew.bat runClient '-Pysmef.smoke=true'`。它只在该属性下加入 `src/smoke` 测试模组，使用 `build/architecture-smoke` 独立游戏目录，不加载世界。核心烟测只加载必需依赖，可选女仆兼容模组仍需按游戏内矩阵验收。测试在真实 Forge/Mixin 环境中检查完整 renderer dispatch 的作用域和材质 pass 访问器，在 20 个渲染帧后写 `architecture-smoke-result.json` 并退出；成功必须以结果文件的 `passed: true` 为准。重复验证首次启动时可用 `-Pysmef.smoke.directory=build/architecture-smoke-cold` 指定尚不存在的目录；烟测也检查生成资源包的元数据。发行包校验会拒绝混入烟测类。该烟测不代替上面的模型、光影和相机画面验收。
+客户端启动烟测使用 `./gradlew.bat runClient '-Pysmef.smoke=true'`。它只在该属性下加入 `src/smoke` 测试模组，使用 `build/architecture-smoke` 独立游戏目录，不加载世界。核心烟测只加载必需依赖，可选女仆兼容模组仍需按游戏内矩阵验收。测试在真实 Forge/Mixin 环境中检查完整 renderer dispatch 的作用域和材质 pass 访问器，至少渲染 20 帧且加载遮罩消失、首次引导页或标题页连续稳定 5 帧后才写 `architecture-smoke-result.json` 并退出；成功必须以结果文件的 `passed: true` 为准。重复验证首次启动时可用 `-Pysmef.smoke.directory=build/architecture-smoke-cold` 指定尚不存在的目录；烟测也检查生成资源包的元数据。发行包校验会拒绝混入烟测类。该烟测不代替上面的模型、光影和相机画面验收。
 
 
 ### 运行效果与反向对照
 
-用 JDK 17 运行 `./gradlew.bat -I scripts/audit/controls.init.gradle verifyRepairControls`。先执行 25 组正常对照，再在独立类加载器中逐项改坏实现。每组都必须执行指定用例，且只有对应的断言失败才能算检出。脚本不覆盖编译产物和完整回归的 XML。
+用 JDK 17 运行 `./gradlew.bat -I scripts/audit/controls.init.gradle verifyRepairControls`。先执行 31 组正常对照，再在独立类加载器中逐项改坏实现。每组都必须执行指定用例，且只有对应的断言失败才能算检出。脚本不覆盖编译产物和完整回归的 XML。
 
-贴图测试对同一份数据分别检查生成资源包与动态上传，覆盖透明度、颜色通道、文件名匹配、故意截断的图片及更换后的恢复。反向对照分别禁用压缩图片解码及后缀匹配。
+贴图测试对同一份数据分别检查生成资源包与动态上传，覆盖透明度、颜色通道、文件名匹配、故意截断的图片及更换后的恢复。补测同名不同目录及大小写、声明默认项、缓存命中、取消发布、有效图 A → 损坏图 B → 有效图 C。B 应保留原始诊断数据，撤下 A，显示缺失纹理。重载后 C 的 GPU 像素应与源图相同。测试会分别停用解码、PNG 校验、名称解析和旧文件失效处理。
+
+EKU 验收使用独立游戏副本中的 `custom/EKU(1.0.ysm` 和酒狐。分别在战斗模式停留到日志出现 `[physics] segments`，保留同次安装的 JAR、清单、网格与 `latest.log`。`EkuPartDeltaPathTest` 核对固定样本散列、1.10.3 的完整段名集合、关节和逐段位移。`L` 表示绑定枢轴到质心的长度，`posedL` 表示当前姿势下悬挂点到质心的长度。`YsmSegmentDeltaTest` 用父段和最终绘制矩阵独立复算位移。缺少日志而跳过的用例需单独补测。
+
+启动负例仅在独立目录进行。复制测试探针并移除副本的 `pack.mcmeta`，保留发行包原样。遇到 Forge 的 `LoadingErrorScreen` 时，进程应失败，开启效果测试后的两份结果均应为 `false`。换回完整探针再验证。
 
 层间碰撞的反向用例分别停用边交点检测、外层投影和绘制位置发布。还需在单人测试实例中验证主裙与围裙。对同一帧保留共享网格、未经碰撞的插值位置和最终绘制位置，按真实三角形索引独立检查跨层相交。记录动作、采样次数、主裙节点位移差、外层拉伸和隐藏部件数量。外层修正会改变插值位置，单看位置差不能判断穿透情况。
 

@@ -36,6 +36,18 @@ public final class RepairControls {
                 "model.runtime.ClothLayersTest", "threeLayersResolveInsideOutInEitherWindingAndDoNotMoveTheSkirt"),
         new Check("model.TextureDecoder", "compressed",
                 "model.TextureCodecTest", "bundledDecodersPreserveAlphaAndChannelOrder"),
+        new Check("ysm.YsmModelPackage", "readFolderTextures",
+                "ysm.FolderTextureSelectionTest", "declaredPathAndCaseSurviveFolderIndexAndRegistration"),
+        new Check("model.TextureStore$TextureAliases", "resolve",
+                "ysm.FolderTextureSelectionTest", "declaredPathAndCaseSurviveFolderIndexAndRegistration"),
+        new Check("model.TextureDimensions", "validatePng",
+                "model.TextureCodecTest", "nativePngReadRequiresCompleteEncodedChunks"),
+        new Check("model.GeneratedPack$StagedFiles", "removeOnPublish",
+                "model.TextureCodecTest", "brokenSkinsInvalidateOnlyOnPublishAndRecoverOnReplacement"),
+        new Check("model.runtime.YsmMeshSecondaryMotion", "lastPosedLever",
+                "model.runtime.YsmSegmentDeltaTest", "collisionQuestionsAlsoFollowNonUniformModelScaling"),
+        new Check("model.runtime.YsmMeshSecondaryMotion", "lastDisplacement",
+                "model.runtime.YsmSegmentDeltaTest", "collisionQuestionsAlsoFollowNonUniformModelScaling"),
         new Check("model.TextureStore", "isImageExtension",
                 "model.TextureStoreTextureIndexTest", "folderSkinsResolveTheirOwnFilenameBeforeTheFirstTextureFallback"),
         new Check("model.TextureStore", "ensureTextureUploaded",
@@ -160,6 +172,25 @@ public final class RepairControls {
                                 super.visitLdcInsn(Float.POSITIVE_INFINITY);
                                 changes[0]++;
                             } else super.visitVarInsn(opcode, slot);
+                        }
+                    };
+                }
+                if ((operation.equals("lastPosedLever") || operation.equals("lastDisplacement"))
+                        && name.equals("resolveSegment")) {
+                    return new MethodVisitor(Opcodes.ASM9, output) {
+                        boolean measurement;
+                        @Override public void visitFieldInsn(int opcode, String owner, String field, String descriptor) {
+                            super.visitFieldInsn(opcode, owner, field, descriptor);
+                            if (field.equals(operation) && descriptor.equals("[F")) measurement = true;
+                        }
+                        @Override public void visitInsn(int opcode) {
+                            if (measurement && opcode == Opcodes.FASTORE) {
+                                super.visitInsn(Opcodes.POP);
+                                super.visitInsn(Opcodes.FCONST_0);
+                                measurement = false;
+                                changes[0]++;
+                            }
+                            super.visitInsn(opcode);
                         }
                     };
                 }

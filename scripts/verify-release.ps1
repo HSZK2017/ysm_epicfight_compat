@@ -32,6 +32,10 @@ if ($PSBoundParameters.ContainsKey('Tag') -and $Tag -cne "V$modVersion") {
 }
 $minecraftVersion = Get-ProjectProperty 'minecraft_version'
 $libsDir = Join-Path $projectRoot 'build/libs'
+$sumPath = Join-Path $libsDir 'SHA256SUMS.txt'
+if ($RequireForkContracts -and (Test-Path -LiteralPath $sumPath -PathType Leaf)) {
+    Remove-Item -LiteralPath $sumPath
+}
 $expectedName = "$modName-$minecraftVersion-$modVersion-all.jar"
 $jarPath = Join-Path $libsDir $expectedName
 
@@ -90,13 +94,14 @@ try {
         }
         . (Join-Path $PSScriptRoot 'compatibility-inputs.ps1')
         $currentInputs = @(Get-YsmCompatibilityInputs $projectRoot)
-        $recordedInputs = @($matrix.inputs | ForEach-Object { @{ path = $_.path; sha256 = $_.sha256 } })
+        $recordedInputs = @($matrix.inputs | ForEach-Object { [ordered]@{ path = $_.path; sha256 = $_.sha256 } })
         if (($currentInputs | ConvertTo-Json -Depth 4 -Compress) -ne ($recordedInputs | ConvertTo-Json -Depth 4 -Compress)) {
             throw 'Fork contracts describe different mixin inputs; run the compatibility matrix again.'
         }
         foreach ($fork in @('open', 'modern')) {
             $rows = @($matrix.forks | Where-Object { $_.fork -eq $fork })
             if ($rows.Count -ne 1) { throw "Expected exactly one contract report for $fork." }
+            Assert-YsmForkInputs $rows[0] (Split-Path -Parent $reportPath)
             foreach ($required in @('officialYsmTargetsMatchThePackagedJar', 'everyConfiguredMixinIsCoveredBySomeContract',
                                     'suppliedForkTargetsMatchTheirSource', 'suppliedForkTargetsMatchTheirJar')) {
                 if ($rows[0].passed -cnotcontains $required) {
@@ -131,7 +136,6 @@ try {
 
 $hash = (Get-FileHash -LiteralPath $jarPath -Algorithm SHA256).Hash.ToLowerInvariant()
 if ($RequireForkContracts) {
-    $sumPath = Join-Path $libsDir 'SHA256SUMS.txt'
     [System.IO.File]::WriteAllText($sumPath, "$hash  $expectedName`n", [System.Text.UTF8Encoding]::new($false))
     Write-Output "Wrote checksums to $sumPath"
 }

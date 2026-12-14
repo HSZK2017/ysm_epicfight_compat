@@ -24,7 +24,12 @@ final class YsmModelConverter {
 
     /** Per-model conversion result produced by worker threads. */
     record TextureEntry(String textureName, ResourceLocation location, byte[] data, int[] info,
-                        String hash, long size) {}
+                        String hash, long size, boolean decoded) {
+        void register(String modelId, String defaultTextureRL) {
+            TextureStore.registerTexture(modelId, textureName, location, data, info, decoded,
+                    location.toString().equals(defaultTextureRL));
+        }
+    }
 
     record ModelResult(String modelId, String meshId, int quads, long fingerprint,
                        long contentFingerprint, String defaultTextureRL,
@@ -56,8 +61,8 @@ final class YsmModelConverter {
                 ResourceLocation rl = TextureStore.locationOf(modelId, entry.getKey());
                 int[] info = pkg.textureInfo.get(entry.getKey());
                 byte[] data = entry.getValue();
-                TextureStore.stageTexture(staged, rl, data, info);
-                textures.add(new TextureEntry(entry.getKey(), rl, data, info, GeneratedModelCache.sha256Hex(data), data.length));
+                boolean decoded = TextureStore.stageTexture(staged, rl, data, info);
+                textures.add(new TextureEntry(entry.getKey(), rl, data, info, GeneratedModelCache.sha256Hex(data), data.length, decoded));
             }
             String defaultTextureRL = TextureStore.defaultTextureOf(modelId, pkg);
 

@@ -528,21 +528,7 @@ public final class YsmModelPackage {
                         Iterable<JsonElement> texArr = texElem.isJsonArray()
                                 ? texElem.getAsJsonArray()
                                 : java.util.Collections.singletonList(texElem);
-                        for (JsonElement elem : texArr) {
-                            String texPath = null;
-                            if (elem.isJsonPrimitive()) {
-                                texPath = elem.getAsString();
-                            } else if (elem.isJsonObject() && elem.getAsJsonObject().has("uv")) {
-                                texPath = elem.getAsJsonObject().get("uv").getAsString();
-                            }
-                            if (texPath == null) {
-                                continue;
-                            }
-                            Path texFile = resolveInside(modelDir, texPath);
-                            if (texFile != null && isRegularFileInside(texFile, modelDir)) {
-                                textures.put(extractFileName(texPath), readAllBytesBounded(texFile));
-                            }
-                        }
+                        readFolderTextures(modelDir, texArr, textures);
                     }
                     if (player.has("animation_controllers")) {
                         JsonElement declared = player.get("animation_controllers");
@@ -1167,6 +1153,38 @@ public final class YsmModelPackage {
             }
         }
         return models;
+    }
+
+    /** Keep YSM's short keys when unique. A shared stem needs its full path, including suffix. */
+    static void readFolderTextures(Path modelDir, Iterable<JsonElement> entries,
+                                   Map<String, byte[]> textures) throws IOException {
+        Map<String, Path> files = new LinkedHashMap<>();
+        Map<String, Integer> counts = new java.util.HashMap<>();
+        for (JsonElement entry : entries) {
+            JsonElement uv = entry.isJsonObject() ? entry.getAsJsonObject().get("uv") : entry;
+            if (uv == null || !uv.isJsonPrimitive()) continue;
+            String name = uv.getAsString().replace('\\', '/');
+            Path file = resolveInside(modelDir, name);
+            if (file == null || !isRegularFileInside(file, modelDir)) {
+                com.ysmef.compat.YSMEpicFightCompat.LOGGER.warn(
+                        "YSM-EF Compat: missing or unsafe texture '{}' in {}", name, modelDir);
+                continue;
+            }
+            if (files.putIfAbsent(name, file) == null) {
+                counts.merge(extractFileName(name), 1, Integer::sum);
+            }
+        }
+        for (var file : files.entrySet()) {
+            String stem = extractFileName(file.getKey());
+            // A dotted stem can itself equal a full filename that another skin needs.
+            boolean qualified = counts.get(stem) > 1 || files.containsKey(stem);
+            String key = qualified ? file.getKey() : stem;
+            if (qualified) {
+                com.ysmef.compat.YSMEpicFightCompat.LOGGER.warn(
+                        "YSM-EF Compat: ambiguous texture '{}' in {}, using '{}'", stem, modelDir, key);
+            }
+            textures.put(key, readAllBytesBounded(file.getValue()));
+        }
     }
 
     private static String extractFileName(String fullPath) {

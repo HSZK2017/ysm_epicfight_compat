@@ -19,6 +19,7 @@ final class YsmModelManifestEntry {
         entry.addProperty("rhash", result.runtimeHash());
         entry.addProperty("rsize", result.runtimeSize());
 
+        entry.addProperty("defaultTexture", result.defaultTextureRL());
         JsonObject textures = new JsonObject();
         for (TextureEntry texture : result.textures()) {
             JsonObject value = new JsonObject();

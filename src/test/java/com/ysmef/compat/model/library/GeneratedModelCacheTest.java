@@ -72,7 +72,7 @@ class GeneratedModelCacheTest {
                 location.toString(), GeneratedModelCache.sha256Hex(mesh), mesh.length,
                 GeneratedModelCache.sha256Hex(runtime), runtime.length,
                 List.of(new TextureEntry("skin", location, texture, null,
-                        GeneratedModelCache.sha256Hex(texture), texture.length)), "");
+                        GeneratedModelCache.sha256Hex(texture), texture.length, true)), "");
         JsonObject entry = YsmModelManifestEntry.from(result);
         GeneratedModelCache cache = new GeneratedModelCache(meshDir, runtimeDir,
                 (rl, size, hash) -> TextureStore.verifyTextureCache(textureCacheDir, rl, size, hash));

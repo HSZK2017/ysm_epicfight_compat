@@ -40,6 +40,24 @@ class TextureUploadAdmissionTest {
         }
     }
 
+    @Test
+    void rejectedRegistrationDoesNotPoisonSiblingsOrTheNextGeneration() throws Exception {
+        String model = "rejected-skin-generation";
+        var skin = TextureStore.locationOf(model, "skin");
+        var sibling = TextureStore.locationOf(model, "other");
+        try {
+            TextureStore.registerTexture(model, "skin", skin, new byte[]{1}, null, false, true);
+            TextureStore.registerTexture(model, "other", sibling, new byte[4], new int[]{1, 1, -1}, true, false);
+            assertEquals(tokens().get(skin), failures().get(skin));
+            assertFalse(failures().containsKey(sibling));
+            assertEquals("minecraft:missingno", TextureStore.drawableTexture(skin).toString());
+            TextureStore.registerTexture(model, "skin", skin, new byte[4], new int[]{1, 1, -1}, true, true);
+            assertFalse(failures().containsKey(skin));
+        } finally {
+            TextureStore.releaseTexturesOfModel(model);
+        }
+    }
+
     @SuppressWarnings("unchecked") private static Map<ResourceLocation, Long> tokens() throws Exception {
         return (Map<ResourceLocation, Long>) field("TEXTURE_TOKENS");
     }

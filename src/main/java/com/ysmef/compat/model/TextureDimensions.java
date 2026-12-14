@@ -135,6 +135,33 @@ final class TextureDimensions {
         return largest;
     }
 
+    /** Native decoders may tolerate a partial stream. Check the actual encoded byte range first. */
+    static void validatePng(byte[] data) throws IOException {
+        if (!tag(data, 0, "\u0089PNG\r\n\u001a\n") || data.length < 33
+                || be32(data, 8) != 13 || !tag(data, 12, "IHDR")) {
+            throw new IOException("Missing or truncated PNG header");
+        }
+        boolean pixels = false;
+        var crc = new java.util.zip.CRC32();
+        for (int p = 8; p <= data.length - 12;) {
+            int length = be32(data, p);
+            if (length < 0 || length > data.length - p - 12) throw new IOException("Truncated PNG chunk");
+            // Only critical chunks participate in the decoded image. Ignore ancillary metadata CRCs.
+            if ((data[p + 4] & 0x20) == 0) {
+                crc.reset();
+                crc.update(data, p + 4, length + 4);
+                if ((int) crc.getValue() != be32(data, p + 8 + length)) throw new IOException("Invalid PNG chunk CRC");
+            }
+            if (tag(data, p + 4, "IDAT") && length > 0) pixels = true;
+            if (tag(data, p + 4, "IEND")) {
+                if (length == 0 && pixels) return;
+                throw new IOException("Invalid PNG end or missing image data");
+            }
+            p += length + 12;
+        }
+        throw new IOException("Missing PNG end");
+    }
+
     private static boolean tag(byte[] b, int p, String tag) {
         if (p < 0 || p + tag.length() > b.length) return false;
         for (int i = 0; i < tag.length(); i++) if ((b[p + i] & 255) != tag.charAt(i)) return false;

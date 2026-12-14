@@ -69,6 +69,71 @@ class TextureCodecTest {
         assertThrows(IOException.class, () -> TextureDimensions.decodedBytes(new byte[16], new int[]{4, 4, -1}));
     }
 
+    @Test
+    void nativePngReadRequiresCompleteEncodedChunks() throws IOException {
+        byte[] valid = pixel(0xff033dfa);
+        byte[] wrongCrc = valid.clone();
+        wrongCrc[29] ^= 1;
+        for (byte[] damaged : new byte[][]{Arrays.copyOf(valid, 24), Arrays.copyOf(valid, valid.length - 1), wrongCrc}) {
+            assertThrows(IOException.class, () -> TextureDecoder.decodeTexture(SKIN, damaged, null));
+        }
+        assertPixels(valid, null, 1, 1, 0xfffa3d03);
+    }
+
+    @TempDir Path temp;
+
+    @Test
+    void brokenSkinsInvalidateOnlyOnPublishAndRecoverOnReplacement() throws Exception {
+        var skin = TextureStore.locationOf("publication-" + temp.getFileName(), "swap");
+        Path target = TextureStore.PACK_ROOT.resolve("assets").resolve(skin.getNamespace()).resolve(skin.getPath());
+        Path cache = TextureStore.PACK_ROOT.resolveSibling("texturecache").resolve(skin.getNamespace()).resolve(skin.getPath());
+        byte[] red = pixel(0xffff0000);
+        byte[] blue = pixel(0xff0000ff);
+        try {
+            for (byte[] damaged : new byte[][]{Arrays.copyOf(red, 24), Arrays.copyOf(WEBP, 24)}) {
+                try (var files = new GeneratedPack.StagedFiles(temp)) {
+                    assertTrue(TextureStore.stageTexture(files, skin, red, null));
+                    files.publish();
+                }
+                assertArrayEquals(red, Files.readAllBytes(target));
+                try (var abandoned = new GeneratedPack.StagedFiles(temp)) {
+                    assertFalse(TextureStore.stageTexture(abandoned, skin, damaged, null));
+                }
+                assertArrayEquals(red, Files.readAllBytes(target));
+                assertArrayEquals(red, TextureStore.readTextureCache(skin));
+                try (var files = new GeneratedPack.StagedFiles(temp)) {
+                    assertFalse(TextureStore.stageTexture(files, skin, damaged, null));
+                    files.publish();
+                }
+                assertFalse(Files.exists(target), "old pack image survived a failed replacement");
+                assertArrayEquals(damaged, TextureStore.readTextureCache(skin));
+                Files.write(target, red); // old installation restored a stale PNG
+                try (var files = new GeneratedPack.StagedFiles(temp)) {
+                    assertFalse(TextureStore.stagePackTexture(files, skin, TextureStore.readTextureCache(skin), null, false));
+                    files.publish();
+                }
+                assertFalse(Files.exists(target));
+                try (var files = new GeneratedPack.StagedFiles(temp)) {
+                    assertTrue(TextureStore.stageTexture(files, skin, blue, null));
+                    files.publish();
+                }
+                assertArrayEquals(blue, TextureStore.readTextureCache(skin));
+                assertPixels(Files.readAllBytes(target), null, 1, 1, 0xffff0000);
+            }
+        } finally {
+            Files.deleteIfExists(target);
+            Files.deleteIfExists(cache);
+        }
+    }
+
+    private static byte[] pixel(int argb) throws IOException {
+        var image = new BufferedImage(1, 1, BufferedImage.TYPE_INT_ARGB);
+        image.setRGB(0, 0, argb);
+        var bytes = new ByteArrayOutputStream();
+        assertTrue(ImageIO.write(image, "png", bytes));
+        return bytes.toByteArray();
+    }
+
     private static void assertPixels(byte[] bytes, int[] info, int width, int height, int abgr) throws IOException {
         assertEquals(width * height * 4L, TextureDimensions.decodedBytes(bytes, info));
         try (var image = TextureDecoder.decodeTexture(SKIN, bytes, info)) {

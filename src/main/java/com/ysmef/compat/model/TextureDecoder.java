@@ -39,6 +39,7 @@ final class TextureDecoder {
     static NativeImage decodeTexture(ResourceLocation location, byte[] data, int[] info) throws IOException {
         long expected = TextureDimensions.decodedBytes(data, info);
         var format = TextureDimensions.format(data, info);
+        if (format == TextureDimensions.Format.PNG) TextureDimensions.validatePng(data);
         return switch (format) {
             case PNG, JPEG -> NativeImage.read(new ByteArrayInputStream(data));
             case RAW -> raw(data, info[0], info[1]);

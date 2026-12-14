@@ -32,6 +32,10 @@ import java.util.Map;
 public final class ArchitectureSmoke {
     private static boolean checked;
     private static int frames;
+    private static boolean completed;
+    private static int settledFrames;
+    private static String lastScreen = "";
+    private static final boolean EFFECTS = Boolean.getBoolean("ysmef.smoke.effects");
     private static final Path RESULT = Path.of("architecture-smoke-result.json");
 
     public ArchitectureSmoke() {
@@ -43,9 +47,7 @@ public final class ArchitectureSmoke {
             return thread;
         });
         watchdog.schedule(() -> {
-            try { Files.writeString(RESULT, "{\"passed\":false,\"reason\":\"client timeout\"}"); }
-            catch (Exception ignored) {}
-            Runtime.getRuntime().halt(2);
+            fail("client timeout");
         }, 2, java.util.concurrent.TimeUnit.MINUTES);
     }
 
@@ -64,10 +66,8 @@ public final class ArchitectureSmoke {
                         true, false).allowsDirectMaterial(), "camera capture preservation");
                 checked = true;
             } catch (Throwable failure) {
-                try { Files.writeString(RESULT, "{\"passed\":false,\"reason\":\"client assertions\"}"); }
-                catch (Exception ignored) {}
                 failure.printStackTrace();
-                Runtime.getRuntime().halt(1);
+                fail("client assertions: " + failure);
             }
         });
     }
@@ -110,26 +110,48 @@ public final class ArchitectureSmoke {
     }
 
     private void renderTick(TickEvent.RenderTickEvent event) {
-        if (!checked || event.phase != TickEvent.Phase.END) return;
-        // All mods' deferred client setup work has finished before an actual render frame.
-        // Checking registrations in our own setup callback can race the production callback.
+        if (!checked || completed || event.phase != TickEvent.Phase.END) return;
+        Minecraft client = Minecraft.getInstance();
         ++frames;
-        if (Boolean.getBoolean("ysmef.smoke.effects")) {
-            try {
-                if (!RepairEffectChecks.onFrame(frames)) return;
-            }
-            catch (Throwable failure) {
-                failure.printStackTrace();
-                try { Files.writeString(RESULT, "{\"passed\":false,\"reason\":\"effect assertions\"}"); }
-                catch (Exception ignored) {}
-                Runtime.getRuntime().halt(1);
-            }
-        }
-        if (frames < 20) return;
         try {
-            Files.writeString(RESULT, "{\"passed\":true,\"packMetadata\":true,\"scopes\":true,\"materialAccessor\":true,\"frames\":" + frames + "}");
-        } catch (Exception failure) { throw new RuntimeException(failure); }
-        Minecraft.getInstance().stop();
+            boolean ready = !EFFECTS || RepairEffectChecks.onFrame(frames);
+            String screen = client.screen == null ? "" : client.screen.getClass().getSimpleName();
+            if (client.getOverlay() != null || screen.isEmpty() || !screen.equals(lastScreen)) {
+                settledFrames = 0;
+                lastScreen = screen;
+                return;
+            }
+            if (++settledFrames < 5 || frames < 20) return;
+            require(screen.equals("TitleScreen") || screen.equals("AccessibilityOnboardingScreen"),
+                    "unexpected startup screen " + screen);
+            if (!ready) return;
+            writeResult(true, "");
+            completed = true;
+            client.stop();
+        } catch (Throwable failure) {
+            failure.printStackTrace();
+            fail(failure.toString());
+        }
+    }
+
+    private static void writeResult(boolean passed, String reason) throws java.io.IOException {
+        var result = new com.google.gson.JsonObject();
+        result.addProperty("passed", passed);
+        result.addProperty("screen", lastScreen);
+        result.addProperty("frames", frames);
+        result.addProperty("settledFrames", settledFrames);
+        result.addProperty("packMetadata", checked);
+        result.addProperty("scopes", checked);
+        result.addProperty("materialAccessor", checked);
+        if (!passed) result.addProperty("reason", reason);
+        Files.writeString(RESULT, result.toString());
+        if (EFFECTS) RepairEffectChecks.finish(passed, lastScreen, reason);
+    }
+
+    private static void fail(String reason) {
+        try { writeResult(false, reason); }
+        catch (Throwable failure) { failure.printStackTrace(); }
+        Runtime.getRuntime().halt(1);
     }
 
     private static void require(boolean condition, String label) {

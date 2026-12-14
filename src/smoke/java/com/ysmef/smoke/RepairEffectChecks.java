@@ -30,22 +30,19 @@ final class RepairEffectChecks {
 
     static boolean onFrame(int frame) throws Exception {
         if (finished) return true;
-        try {
-            if (frame == 1) {
-                checkRuntime();
-                startTextureUpload();
-            }
-            if (!checkTextureProgress(frame)) return false;
-            result.addProperty("passed", true);
-            finished = true;
-            return true;
-        } catch (Throwable failure) {
-            result.addProperty("passed", false);
-            result.addProperty("failure", failure.toString());
-            throw failure;
-        } finally {
-            if (result.has("passed")) Files.writeString(Path.of("repair-effect-result.json"), result.toString());
+        if (frame == 1) {
+            checkRuntime();
+            startTextureUpload();
         }
+        finished = checkTextureProgress(frame);
+        return finished;
+    }
+
+    static void finish(boolean passed, String screen, String reason) throws java.io.IOException {
+        result.addProperty("passed", passed && finished);
+        result.addProperty("screen", screen);
+        if (!passed) result.addProperty("failure", reason);
+        Files.writeString(Path.of("repair-effect-result.json"), result.toString());
     }
 
     private static void checkRuntime() throws Exception {

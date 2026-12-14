@@ -20,15 +20,16 @@ class YsmModelManifestEntryTest {
                 "sample:default", "mesh-hash", 303L, "runtime-hash", 404L,
                 List.of(
                         new TextureEntry("skin", ResourceLocation.parse("sample:textures/skin.png"),
-                                new byte[0], new int[]{64, 32, 4}, "skin-hash", 505L),
+                                new byte[0], new int[]{64, 32, 4}, "skin-hash", 505L, true),
                         new TextureEntry("plain", ResourceLocation.parse("sample:textures/plain.png"),
-                                new byte[0], null, "plain-hash", 606L)), "");
+                                new byte[0], null, "plain-hash", 606L, true)), "");
 
         JsonObject entry = YsmModelManifestEntry.from(result);
-        assertEquals(Set.of("sig", "csig", "mesh", "mhash", "msize", "rhash", "rsize", "textures"),
+        assertEquals(Set.of("sig", "csig", "mesh", "mhash", "msize", "rhash", "rsize", "defaultTexture", "textures"),
                 entry.keySet());
         assertEquals(101L, entry.get("sig").getAsLong());
         assertEquals(202L, entry.get("csig").getAsLong());
+        assertEquals("sample:default", entry.get("defaultTexture").getAsString());
         assertEquals("sample", entry.get("mesh").getAsString());
         assertEquals("mesh-hash", entry.get("mhash").getAsString());
         assertEquals(303L, entry.get("msize").getAsLong());

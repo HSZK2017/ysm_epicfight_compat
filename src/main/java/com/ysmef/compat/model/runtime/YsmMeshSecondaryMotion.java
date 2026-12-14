@@ -155,6 +155,7 @@ public final class YsmMeshSecondaryMotion {
         final float[] lastDegrees;
         /** How far each segment's centre of mass moved, blocks; the honest size of the swing. */
         final float[] lastDisplacement;
+        final float[] lastPosedLever;
         /** How far each segment's whole chain has swung, radians. */
         final float[] chainAngle;
         /** The same, as it stood at the end of the previous frame: the per-frame turn of a chain,
@@ -255,6 +256,7 @@ public final class YsmMeshSecondaryMotion {
             this.restDirections = new Vector3f[count];
             this.lastDegrees = new float[count];
             this.lastDisplacement = new float[count];
+            this.lastPosedLever = new float[count];
             this.chainAngle = new float[count];
             this.lastChainAngle = new float[count];
             this.chainBudget = new float[count];
@@ -659,7 +661,9 @@ public final class YsmMeshSecondaryMotion {
                             .append(Math.round(state.lastRest[i].x * 100.0F) / 100.0F).append(",")
                             .append(Math.round(state.lastRest[i].y * 100.0F) / 100.0F).append(",")
                             .append(Math.round(state.lastRest[i].z * 100.0F) / 100.0F)
-                            .append("), hit=")
+                            .append("), posedL=")
+                            .append(Math.round(state.lastPosedLever[i] * 10000.0F) / 10000.0F)
+                            .append(", hit=")
                             .append(Math.round(state.lastContact[i] * 1000.0F) / 1000.0F)
                             .append(")");
                 }
@@ -1430,11 +1434,13 @@ public final class YsmMeshSecondaryMotion {
         //    the end of this method), so they swing about their own anchors from wherever the pose
         //    put the piece they hang from - a held piece is a piece that is simply not simulated, it
         //    is never a hole in the chain.
+        // Held, missing-pose and singular-frame paths must not report a previous swing.
+        state.lastDegrees[index] = 0.0F;
+        state.lastContact[index] = 0.0F;
+        state.lastDisplacement[index] = 0.0F;
+        state.lastPosedLever[index] = 0.0F;
         if (state.held[index]) {
             state.jomlDeltas[index].identity();
-            state.lastDegrees[index] = 0.0F;
-            state.lastContact[index] = 0.0F;
-            state.lastDisplacement[index] = 0.0F;
             state.chainAngle[index] = 0.0F;
             state.lastChainAngle[index] = 0.0F;
             state.chainBudget[index] = 0.0F;
@@ -1585,6 +1591,7 @@ public final class YsmMeshSecondaryMotion {
         // travels. Angles lie about how far a piece actually moved - forty degrees of a
         // two-centimetre strand is a millimetre, forty degrees of a forearm-long panel is most
         // of a block - so this is the number that says which kind of report you are looking at.
+        state.lastPosedLever[index] = posedLever;
         state.lastDisplacement[index] = 2.0F * posedLever * (float) Math.sin(ownAngle * 0.5F);
 
         // The swing is a model-space rotation; the part transform acts in bind space, so it is

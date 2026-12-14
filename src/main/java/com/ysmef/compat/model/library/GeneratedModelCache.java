@@ -85,17 +85,20 @@ final class GeneratedModelCache {
             if (!modelEntry.has("textures") || !modelEntry.get("textures").isJsonObject()) {
                 return false;
             }
+            boolean hasDefault = modelEntry.getAsJsonObject("textures").size() == 0;
+            String defaultRL = hasDefault ? "" : modelEntry.get("defaultTexture").getAsString();
             for (Map.Entry<String, JsonElement> texEntry : modelEntry.getAsJsonObject("textures").entrySet()) {
                 JsonObject tex = texEntry.getValue().getAsJsonObject();
                 if (!tex.has("rl") || !tex.has("hash") || !tex.has("size")) {
                     return false;
                 }
+                hasDefault |= defaultRL.equals(tex.get("rl").getAsString());
                 if (!textureVerifier.verify(ResourceLocation.parse(tex.get("rl").getAsString()),
                         tex.get("size").getAsLong(), tex.get("hash").getAsString())) {
                     return false;
                 }
             }
-            return true;
+            return hasDefault;
         } catch (Exception e) {
             return false;
         }

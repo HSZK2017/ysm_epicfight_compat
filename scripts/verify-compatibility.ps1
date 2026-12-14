@@ -29,6 +29,8 @@ foreach ($target in $targets) {
         throw "Supply the $($target.Name) YSM JAR (OpenJar/ModernJar or YSM_OPEN_JAR/YSM_MODERN_JAR)."
     }
     $target.Jar = (Resolve-Path -LiteralPath $target.Jar).Path
+    $target.sourceSha256 = Get-YsmForkSourceHash $target.Name $target.Source
+    $target.jarSha256 = (Get-FileHash -LiteralPath $target.Jar -Algorithm SHA256).Hash.ToLowerInvariant()
 }
 
 $summary = @()
@@ -46,21 +48,15 @@ try {
             throw "$($target.Name) YSM signature contract failed."
         }
         $report = Join-Path $projectRoot 'build/test-results/testForkContracts/TEST-com.ysmef.compat.contract.MixinTargetSignatureTest.xml'
-        [xml]$xml = Get-Content -LiteralPath $report -Raw
         $required = @('officialYsmTargetsMatchThePackagedJar', 'everyConfiguredMixinIsCoveredBySomeContract',
-            'suppliedForkTargetsMatchTheirSource')
-        if (-not [string]::IsNullOrWhiteSpace($target.Jar)) { $required += 'suppliedForkTargetsMatchTheirJar' }
-        foreach ($name in $required) {
-            $cases = @($xml.testsuite.testcase | Where-Object { $_.name -eq "$name()" -or $_.name -eq $name })
-            if ($cases.Count -ne 1 -or $null -ne $cases[0].SelectSingleNode('skipped|failure|error')) {
-                throw "Required contract did not pass: $($target.Name)/$name"
-            }
-        }
-        Copy-Item -LiteralPath $report -Destination (Join-Path $resultsRoot "$($target.Name).xml") -Force
-        $jarHash = if ([string]::IsNullOrWhiteSpace($target.Jar)) { $null } else {
-            (Get-FileHash -LiteralPath $target.Jar -Algorithm SHA256).Hash.ToLowerInvariant()
-        }
-        $summary += @{ fork = $target.Name; source = $target.Source; jar = $target.Jar; jarSha256 = $jarHash; passed = $required }
+            'suppliedForkTargetsMatchTheirSource', 'suppliedForkTargetsMatchTheirJar')
+        $xmlPath = Join-Path $resultsRoot "$($target.Name).xml"
+        Copy-Item -LiteralPath $report -Destination $xmlPath -Force
+        $row = @{ fork = $target.Name; source = $target.Source; jar = $target.Jar; passed = $required
+            jarSha256 = $target.jarSha256; sourceSha256 = $target.sourceSha256
+            reportSha256 = (Get-FileHash -LiteralPath $xmlPath -Algorithm SHA256).Hash.ToLowerInvariant() }
+        Assert-YsmForkInputs $row $resultsRoot
+        $summary += $row
         Write-Output "Verified $($target.Name) YSM contracts ($($required.Count) required checks)."
     }
     $packageArguments = @('jarJar', '--no-daemon')
@@ -74,6 +70,7 @@ try {
     if (($contractInputs | ConvertTo-Json -Depth 4 -Compress) -ne ($currentInputs | ConvertTo-Json -Depth 4 -Compress)) {
         throw 'Mixin contract inputs changed during verification; run the matrix again.'
     }
+    foreach ($row in $summary) { Assert-YsmForkInputs $row $resultsRoot }
     @{ inputs = $contractInputs; releaseSha256 = $releaseHash; forks = $summary } | ConvertTo-Json -Depth 5 |
         Set-Content -LiteralPath (Join-Path $resultsRoot 'summary.json') -Encoding utf8
 } finally {

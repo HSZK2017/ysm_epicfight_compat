@@ -2,6 +2,12 @@
 
 [首页](README.md) · [English](README.en.md) · [稳定版下载 / Latest stable](https://github.com/HSZK2017/ysm_epicfight_compat/releases/latest) · [发布流程 / Release checklist](docs/RELEASING.md)
 
+## 1.11.0-rc.7 · 候选版本 / Release candidate
+
+**尚未发布。** 修复目录模型同名贴图覆盖、大小写资源冲突和缓存恢复后默认皮肤不一致。损坏贴图会记录警告并撤下旧图。物理日志区分绑定与姿势下的力臂，启动和发布检查增加失败对照。[安装、验证与限制](docs/releases/1.11.0-rc.7.md)
+
+**Unreleased.** Preserves folder skin identities and defaults across reloads, removes stale pack images after failed replacements, separates posed and bind lengths in diagnostics, and rejects startup warning screens and stale fork evidence.
+
 ## 1.11.0-rc.6 · 候选版本 / Release candidate
 
 **尚未发布。** 补齐官方 YSM 环境下的 WebP 和 AVIF 解码，支持 BMP，修复旧版 RGBA 被误判为压缩图片和部分多皮肤模型选错贴图的问题。[实机记录及排查步骤](docs/releases/1.11.0-rc.6.md)

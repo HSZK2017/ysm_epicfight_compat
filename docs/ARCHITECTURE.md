@@ -2,7 +2,7 @@
 
 [English](ARCHITECTURE.en.md) · 简体中文
 
-> 目标环境为 Minecraft 1.20.1、Forge 47、Epic Fight 20.14.17，以及官方 YSM 2.6.5、OpenYSM、ModernYSM。本文涵盖 1.11.0-rc.6 的模块边界和后续约束。标为“待演进”的内容尚未实现。[安装说明](../README.md) · [配置](USAGE.md)
+> 目标环境为 Minecraft 1.20.1、Forge 47、Epic Fight 20.14.17，以及官方 YSM 2.6.5、OpenYSM、ModernYSM。本文涵盖 1.11.0-rc.7 的模块边界和后续约束。标为“待演进”的内容尚未实现。[安装说明](../README.md) · [配置](USAGE.md)
 
 ## 1. 要守住的行为
 

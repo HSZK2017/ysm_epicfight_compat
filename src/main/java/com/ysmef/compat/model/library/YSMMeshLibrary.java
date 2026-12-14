@@ -28,8 +28,6 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.Paths;
 import java.util.ArrayList;
-import java.util.HashMap;
-import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
@@ -443,7 +441,7 @@ public class YSMMeshLibrary {
         // Reads and decoding happen before taking the library lock. Missing or
         // legacy pack textures are staged and published alongside registration.
         try (GeneratedPack.StagedFiles staged = new GeneratedPack.StagedFiles()) {
-            Map<String, byte[]> textureBytes = new HashMap<>();
+            List<TextureEntry> textures = new ArrayList<>();
             for (Map.Entry<String, JsonElement> texEntry : modelEntry.getAsJsonObject("textures").entrySet()) {
                 JsonObject tex = texEntry.getValue().getAsJsonObject();
                 ResourceLocation rl = ResourceLocation.parse(tex.get("rl").getAsString());
@@ -451,19 +449,19 @@ public class YSMMeshLibrary {
                 if (bytes == null) {
                     return false;
                 }
-                textureBytes.put(texEntry.getKey(), bytes);
                 int format = tex.has("fmt") ? tex.get("fmt").getAsInt() : 0;
-                // Old WebP/AVIF pack copies may be blank; regenerate those even if present.
-                TextureStore.stagePackTexture(staged, rl, bytes, format != 0
-                        ? new int[]{tex.has("w") ? tex.get("w").getAsInt() : 0,
-                        tex.has("h") ? tex.get("h").getAsInt() : 0, format} : null,
-                        format == 4 || format == 5 || TextureStore.isRiffWebp(bytes) || TextureStore.isFtypAvif(bytes));
+                int[] info = format != 0 ? new int[]{tex.has("w") ? tex.get("w").getAsInt() : 0,
+                        tex.has("h") ? tex.get("h").getAsInt() : 0, format} : null;
+                // Revalidate the cached payload on every restore. Decoder availability may change.
+                boolean decoded = TextureStore.stagePackTexture(staged, rl, bytes, info, false);
+                textures.add(new TextureEntry(texEntry.getKey(), rl, bytes, info,
+                        tex.get("hash").getAsString(), bytes.length, decoded));
             }
             synchronized (YSMMeshLibrary.class) {
                 if (!publishIfCurrent(modelId, generation, staged)) {
                     return true;
                 }
-                if (registerFromCache(modelId, modelEntry, textureBytes)) {
+                if (registerFromCache(modelId, modelEntry, textures)) {
                     if (!originalSignature.equals(modelEntry.get("sig"))) {
                         ManifestStore.update(modelId, modelEntry);
                     }
@@ -737,7 +735,7 @@ public class YSMMeshLibrary {
      * lock, so the render thread never blocks on file I/O while the lock is
      * held by a worker.
      */
-    private static boolean registerFromCache(String modelId, JsonObject modelEntry, Map<String, byte[]> textureBytes) {
+    private static boolean registerFromCache(String modelId, JsonObject modelEntry, List<TextureEntry> textures) {
         try {
             String meshId = modelEntry.get("mesh").getAsString();
             RESIDENCY.estimateBaseBytes(modelId, modelEntry.get("msize").getAsLong() * 4
@@ -748,19 +746,8 @@ public class YSMMeshLibrary {
             // that has already finished and force a synchronous first draw.
             YSMRuntimeModel.invalidate(modelId);
 
-            if (modelEntry.has("textures") && modelEntry.get("textures").isJsonObject()) {
-                for (Map.Entry<String, JsonElement> texEntry : modelEntry.getAsJsonObject("textures").entrySet()) {
-                    JsonObject tex = texEntry.getValue().getAsJsonObject();
-                    ResourceLocation rl = ResourceLocation.parse(tex.get("rl").getAsString());
-                    int format = tex.has("fmt") ? tex.get("fmt").getAsInt() : 0;
-                    byte[] bytes = textureBytes.get(texEntry.getKey());
-                    if (bytes != null) {
-                        TextureStore.registerTexture(modelId, texEntry.getKey(), rl, bytes, format != 0
-                                ? new int[]{tex.has("w") ? tex.get("w").getAsInt() : 0,
-                                tex.has("h") ? tex.get("h").getAsInt() : 0, format} : null);
-                    }
-                }
-            }
+            String defaultRL = textures.isEmpty() ? "" : modelEntry.get("defaultTexture").getAsString();
+            for (TextureEntry texture : textures) texture.register(modelId, defaultRL);
             // The accessor itself is created on the render thread (see
             // PendingMeshRegistration / drainPendingMeshRegistrations): EF's
             // MeshAccessor.create writes its non-thread-safe ACCESSORS map.
@@ -794,7 +781,7 @@ public class YSMMeshLibrary {
         RESIDENCY.estimateBaseBytes(result.modelId(), result.meshSize() * 4 + result.runtimeSize() * 3);
         YSMRuntimeModel.invalidate(result.modelId());
         for (TextureEntry tex : result.textures()) {
-            TextureStore.registerTexture(result.modelId(), tex.textureName(), tex.location(), tex.data(), tex.info());
+            tex.register(result.modelId(), result.defaultTextureRL());
         }
 
         // The accessor is created on the render thread (see

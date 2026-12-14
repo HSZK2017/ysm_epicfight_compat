@@ -606,8 +606,18 @@ class YsmSegmentDeltaTest {
                     // This uses the mesh pipeline directly: D * delta * (bindPivot + bindRest).
                     // No solver radius, query pivot, or probe-composed matrix appears in the oracle.
                     Vector3f centre = new Vector3f(segments[i].bindPivot()).add(segments[i].bindRest());
+                    Vector3f posed = YsmMeshSecondaryMotion.transformPoint(deformation, centre, new Vector3f());
+                    Vector3f hinge = YsmMeshSecondaryMotion.transformPoint(deformation, segments[i].bindAnchor(), new Vector3f());
+                    assertEquals(hinge.distance(posed), state.lastPosedLever[i], 1.0E-5F);
+                    // Carry the unrotated centre by the parent only. Subtracting this from the
+                    // final drawn point isolates the child's own movement, including pose scale.
+                    Vector3f carried = new Vector3f(centre);
+                    if (i > 0) YsmMeshSecondaryMotion.transformPoint(state.deltas[i - 1], carried, carried);
+                    YsmMeshSecondaryMotion.transformPoint(deformation, carried, carried);
                     YsmMeshSecondaryMotion.transformPoint(state.deltas[i], centre, centre);
                     YsmMeshSecondaryMotion.transformPoint(deformation, centre, centre);
+                    assertEquals(carried.distance(centre), state.lastDisplacement[i], 1.0E-4F,
+                            "reported motion differs from drawn centroid at frame " + frame + ", segment " + i);
                     assertEquals(0.0F, centre.distance(question.askedPoint), 1.0E-4F,
                             "collision question differs from the drawn centre at frame " + frame + ", segment " + i);
                     largest = Math.max(largest, state.states[i].lastAngle);

@@ -99,7 +99,14 @@ public final class GeneratedPack {
     public static final class StagedFiles implements AutoCloseable {
         private final Path parent;
         private final Map<Path, Path> files = new LinkedHashMap<>();
+        private final java.util.Set<Path> removals = new java.util.LinkedHashSet<>();
         private Path directory;
+
+        /** A superseded conversion must leave the current generation's file alone. */
+        public void removeOnPublish(Path target) {
+            if (files.containsKey(target)) throw new IllegalStateException("Already staged: " + target);
+            removals.add(target);
+        }
 
         public StagedFiles() {
             this(TextureStore.PACK_ROOT.resolveSibling("staging"));
@@ -110,6 +117,7 @@ public final class GeneratedPack {
         }
 
         public Path stage(Path target) throws IOException {
+            if (removals.contains(target)) throw new IllegalStateException("Already removed: " + target);
             if (directory == null) {
                 Files.createDirectories(parent);
                 directory = Files.createTempDirectory(parent, "model-");
@@ -126,6 +134,7 @@ public final class GeneratedPack {
                     }
                     Files.createDirectories(file.getKey().getParent());
                 }
+                for (Path obsolete : removals) Files.deleteIfExists(obsolete);
                 for (Map.Entry<Path, Path> file : files.entrySet()) {
                     moveIntoPlace(file.getValue(), file.getKey());
                 }
