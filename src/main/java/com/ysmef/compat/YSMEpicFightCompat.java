@@ -15,6 +15,8 @@ public class YSMEpicFightCompat {
     public static final Logger LOGGER = LogManager.getLogger("YSM-EF Compat");
 
     public YSMEpicFightCompat() {
+        com.ysmef.compat.ysm.script.Molang.setErrorReporter((source, error) ->
+                LOGGER.warn("YSM-EF Compat: failed to compile molang '{}': {}", source, error.toString()));
         YSMCompatConfig.register();
         NetworkHandler.init();
         // Align with Epic Fight's own no-warning mechanism: generated wheel

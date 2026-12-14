@@ -4,6 +4,8 @@
 
 ## Build and test
 
+GEO shares geometry, joint binding, Molang and selected rendering utilities with this mod. Run `.\gradlew.bat -p model-core build` to test the Java library and verify the exported source archive against its [versioned checksum](../model-core/versions). The [core](../model-core/README.md) uses independent `model-core/vX.Y.Z` tags. From the GEO checkout, run `.\scripts\Sync-ModelCore.ps1 -MainProject <path-to-this-checkout> -CheckOnly` to compare bundles. Omit `-CheckOnly` to upgrade the pin and run GEO tests.
+
 ### Prerequisites
 
 The project uses a **Java 17 toolchain**. Point `JAVA_HOME` to a JDK 17 installation. Gradle selects the toolchain from that environment variable, so no machine-specific path needs to be edited in the repository.

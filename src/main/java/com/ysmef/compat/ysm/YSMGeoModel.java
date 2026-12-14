@@ -40,71 +40,23 @@ public class YSMGeoModel {
     public int textureWidth = 64;
     public int textureHeight = 64;
 
-    /**
-     * Build from a decrypted .ysm binary package (YsmBinaryReader output).
-     * Binary faces are already in the same bind-ready form as parsed quads:
-     * positions/normals pre-baked with cube rotations, UVs normalized.
-     * Bone pivots are in bedrock units (1/16 block) with x negated; rotations
-     * are radians with x/y negated, matching the JSON path conventions.
-     */
-    public static YSMGeoModel fromBinary(com.ysmef.compat.ysm.YsmBinaryReader.BinaryModel binary) {
-        YSMGeoModel model = new YSMGeoModel();
-        Map<String, Bone> byName = new HashMap<>();
-        for (com.ysmef.compat.ysm.YsmBinaryReader.BinaryBone binaryBone : binary.mainBones) {
-            Bone bone = new Bone();
-            bone.name = binaryBone.name;
-            bone.pivotX = binaryBone.pivotX / 16.0f;
-            bone.pivotY = binaryBone.pivotY / 16.0f;
-            bone.pivotZ = binaryBone.pivotZ / 16.0f;
-            bone.rotX = binaryBone.rotX;
-            bone.rotY = binaryBone.rotY;
-            bone.rotZ = binaryBone.rotZ;
-
-            for (com.ysmef.compat.ysm.YsmBinaryReader.BinaryFace binaryFace : binaryBone.faces) {
-                Vector3f[] positions = new Vector3f[4];
-                float[][] uvs = new float[4][2];
-                for (int i = 0; i < 4; i++) {
-                    positions[i] = new Vector3f(binaryFace.px[i], binaryFace.py[i], binaryFace.pz[i]);
-                    uvs[i] = new float[]{binaryFace.u[i], binaryFace.v[i]};
-                }
-                bone.quads.add(new Quad(positions, uvs, new Vector3f(binaryFace.nx, binaryFace.ny, binaryFace.nz)));
-            }
-            if (byName.containsKey(bone.name)) {
-                throw new IllegalStateException("duplicate bone name in binary geometry: " + bone.name);
-            }
-            byName.put(bone.name, bone);
-            model.bonesByName.put(bone.name, bone);
-        }
-
-        for (com.ysmef.compat.ysm.YsmBinaryReader.BinaryBone binaryBone : binary.mainBones) {
-            Bone bone = byName.get(binaryBone.name);
-            Bone parent = binaryBone.parentName.isEmpty() ? null : byName.get(binaryBone.parentName);
-            if (parent != null) {
-                bone.parent = parent;
-                parent.children.add(bone);
-            } else {
-                model.topLevelBones.add(bone);
-            }
-        }
-
-        // Reject cyclic/deep parent chains before the recursive geometry walkers run.
-        for (Bone bone : model.bonesByName.values()) {
-            int depth = 0;
-            java.util.Set<Bone> seen = java.util.Collections.newSetFromMap(new java.util.IdentityHashMap<>());
-            for (Bone current = bone; current != null; current = current.parent) {
-                if (!seen.add(current)) {
-                    throw new IllegalStateException("cyclic bone hierarchy in binary geometry at '" + current.name + "'");
-                }
-                if (++depth > MAX_BONE_DEPTH) {
-                    throw new IllegalStateException(
-                            "bone hierarchy deeper than " + MAX_BONE_DEPTH + " in binary geometry");
-                }
-            }
-        }
-        return model;
+    /** Input adapter implemented by the host's decoded binary model. */
+    public interface BinaryGeometry {
+        YSMGeoModel toGeometry();
     }
 
-    public static YSMGeoModel parse(String json) {        JsonObject root = JsonParser.parseString(json).getAsJsonObject();
+    public static YSMGeoModel fromBinary(BinaryGeometry binary) {
+        return binary.toGeometry();
+    }
+
+    public static final int DEFAULT_TEXTURE_SIZE = 64;
+
+    public static int sanitizeTextureSize(int declared) {
+        return declared > 0 ? declared : DEFAULT_TEXTURE_SIZE;
+    }
+
+    public static YSMGeoModel parse(String json) {
+        JsonObject root = JsonParser.parseString(json).getAsJsonObject();
         JsonArray geometries = root.getAsJsonArray("minecraft:geometry");
         if (geometries == null || geometries.isEmpty()) {
             return null;
@@ -115,10 +67,10 @@ public class YSMGeoModel {
         JsonObject description = geo.getAsJsonObject("description");
         if (description != null) {
             if (description.has("texture_width")) {
-                model.textureWidth = description.get("texture_width").getAsInt();
+                model.textureWidth = sanitizeTextureSize(description.get("texture_width").getAsInt());
             }
             if (description.has("texture_height")) {
-                model.textureHeight = description.get("texture_height").getAsInt();
+                model.textureHeight = sanitizeTextureSize(description.get("texture_height").getAsInt());
             }
         }
 

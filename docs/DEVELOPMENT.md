@@ -4,6 +4,8 @@
 
 ## 构建与测试
 
+几何、关节绑定、Molang 和部分渲染工具与 GEO 共用源码。修改这些逻辑后，按[共享核心说明](../model-core/README.md)验证并更新 GEO 的源码包。
+
 ### 构建前准备
 
 项目使用 **Java 17 toolchain**。将 `JAVA_HOME` 指向 JDK 17 即可构建；Gradle 从此环境变量选择工具链，无需修改仓库里的机器专属路径。

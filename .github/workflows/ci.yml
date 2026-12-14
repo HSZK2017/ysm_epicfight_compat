@@ -37,6 +37,23 @@ jobs:
         with:
           cache-provider: basic
 
+      - name: Build and verify the shared model core
+        shell: pwsh
+        run: |
+          git fetch --no-tags --depth=1 origin 'refs/tags/model-core/v*:refs/tags/model-core/v*'
+          if ($LASTEXITCODE -ne 0) { throw 'Cannot fetch published model core tags' }
+          $tags = @(git tag --list 'model-core/v*')
+          if ($LASTEXITCODE -ne 0) { throw 'Cannot enumerate published model core tags' }
+          foreach ($tag in $tags) {
+            if ($tag -cnotmatch '^model-core/v(\d+\.\d+\.\d+)$') { throw "Invalid core tag $tag" }
+            $pin = "model-core/versions/$($Matches[1]).sha256"
+            git cat-file -e "${tag}:$pin"
+            if ($LASTEXITCODE -ne 0) { throw "Missing checksum in $tag" }
+            git diff --exit-code $tag HEAD -- $pin
+            if ($LASTEXITCODE -ne 0) { throw "Published checksum changed for $tag" }
+          }
+          .\gradlew.bat -p model-core clean build --no-daemon
+
       - name: Build and run tests
         shell: pwsh
         run: .\gradlew.bat clean build --no-daemon
@@ -67,6 +84,8 @@ jobs:
         with:
           name: test-reports-${{ github.sha }}
           path: |
+            model-core/build/reports/tests/test/**
+            model-core/build/test-results/test/**
             build/reports/tests/test/**
             build/test-results/test/**
           if-no-files-found: ignore

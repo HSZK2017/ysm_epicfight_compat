@@ -1,5 +1,10 @@
 package com.ysmef.compat.ysm;
 
+import com.ysmef.compat.ysm.YSMGeoModel.Bone;
+import com.ysmef.compat.ysm.YSMGeoModel.Quad;
+import org.joml.Vector3f;
+
+import java.util.HashMap;
 import java.nio.ByteBuffer;
 import java.nio.ByteOrder;
 import java.nio.charset.StandardCharsets;
@@ -25,7 +30,76 @@ import java.util.Map;
  */
 public class YsmBinaryReader {
 
-    public static class BinaryModel {
+    /**
+     * Build from a decrypted .ysm binary package (YsmBinaryReader output).
+     * Binary faces are already in the same bind-ready form as parsed quads:
+     * positions/normals pre-baked with cube rotations, UVs normalized.
+     * Bone pivots are in bedrock units (1/16 block) with x negated; rotations
+     * are radians with x/y negated, matching the JSON path conventions.
+     */
+    private static YSMGeoModel convertGeometry(BinaryModel binary) {
+        YSMGeoModel model = new YSMGeoModel();
+        Map<String, Bone> byName = new HashMap<>();
+        for (BinaryBone binaryBone : binary.mainBones) {
+            Bone bone = new Bone();
+            bone.name = binaryBone.name;
+            bone.pivotX = binaryBone.pivotX / 16.0f;
+            bone.pivotY = binaryBone.pivotY / 16.0f;
+            bone.pivotZ = binaryBone.pivotZ / 16.0f;
+            bone.rotX = binaryBone.rotX;
+            bone.rotY = binaryBone.rotY;
+            bone.rotZ = binaryBone.rotZ;
+
+            for (BinaryFace binaryFace : binaryBone.faces) {
+                Vector3f[] positions = new Vector3f[4];
+                float[][] uvs = new float[4][2];
+                for (int i = 0; i < 4; i++) {
+                    positions[i] = new Vector3f(binaryFace.px[i], binaryFace.py[i], binaryFace.pz[i]);
+                    uvs[i] = new float[]{binaryFace.u[i], binaryFace.v[i]};
+                }
+                bone.quads.add(new Quad(positions, uvs, new Vector3f(binaryFace.nx, binaryFace.ny, binaryFace.nz)));
+            }
+            if (byName.containsKey(bone.name)) {
+                throw new IllegalStateException("duplicate bone name in binary geometry: " + bone.name);
+            }
+            byName.put(bone.name, bone);
+            model.bonesByName.put(bone.name, bone);
+        }
+
+        for (BinaryBone binaryBone : binary.mainBones) {
+            Bone bone = byName.get(binaryBone.name);
+            Bone parent = binaryBone.parentName.isEmpty() ? null : byName.get(binaryBone.parentName);
+            if (parent != null) {
+                bone.parent = parent;
+                parent.children.add(bone);
+            } else {
+                model.topLevelBones.add(bone);
+            }
+        }
+
+        // Reject cyclic/deep parent chains before the recursive geometry walkers run.
+        for (Bone bone : model.bonesByName.values()) {
+            int depth = 0;
+            java.util.Set<Bone> seen = java.util.Collections.newSetFromMap(new java.util.IdentityHashMap<>());
+            for (Bone current = bone; current != null; current = current.parent) {
+                if (!seen.add(current)) {
+                    throw new IllegalStateException("cyclic bone hierarchy in binary geometry at '" + current.name + "'");
+                }
+                if (++depth > YSMGeoModel.MAX_BONE_DEPTH) {
+                    throw new IllegalStateException(
+                            "bone hierarchy deeper than " + YSMGeoModel.MAX_BONE_DEPTH + " in binary geometry");
+                }
+            }
+        }
+        return model;
+    }
+
+    public static class BinaryModel implements YSMGeoModel.BinaryGeometry {
+        @Override
+        public YSMGeoModel toGeometry() {
+            return convertGeometry(this);
+        }
+
         public final List<BinaryBone> mainBones = new ArrayList<>();
         public final Map<String, byte[]> textures = new LinkedHashMap<>();
         public final Map<String, int[]> textureInfo = new LinkedHashMap<>();

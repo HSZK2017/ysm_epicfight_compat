@@ -1,0 +1,107 @@
+import java.security.MessageDigest
+import java.util.HexFormat
+
+plugins {
+    id 'java-library'
+}
+
+group = 'com.ysmef'
+version = providers.gradleProperty('model_core_version').get()
+if (!(version ==~ /(?:0|[1-9]\d*)\.(?:0|[1-9]\d*)\.(?:0|[1-9]\d*)/)) {
+    throw new GradleException("Expected model_core_version=X.Y.Z, got ${version}")
+}
+
+repositories { mavenCentral() }
+dependencies {
+    api 'com.google.code.gson:gson:2.10.1'
+    api 'org.joml:joml:1.10.5'
+    testImplementation 'org.junit.jupiter:junit-jupiter:5.10.2'
+    testRuntimeOnly 'org.junit.platform:junit-platform-launcher'
+}
+
+tasks.withType(JavaCompile).configureEach {
+    options.release = 17
+    options.encoding = 'UTF-8'
+}
+test { useJUnitPlatform() }
+
+// The same files are compiled by the Forge mod and hashed by generateWriterFingerprint.
+def root = file('../src/main/java/com/ysmef/compat')
+def core = [
+    'ysm/YSMGeoModel.java', 'ysm/script/Molang.java', 'ysm/script/ScriptAnim.java',
+    'ysm/script/ScriptJson.java', 'model/BipedMapping.java', 'model/BipedJoints.java',
+    'model/BoneAlternateForms.java', 'model/FrameTaskDrain.java',
+    'model/library/DelayedReleaseQueue.java', 'model/runtime/RenderScope.java'
+]
+// Sources used by both Forge clients. These never enter the Java library jar.
+def client = [
+    'gpu/GlRenderState.java', 'gpu/GpuShaderUtil.java', 'cpu/YsmCpuMesh.java',
+    'model/MeshReleaser.java', 'model/YSMJointMapper.java'
+]
+
+sourceSets.main.java {
+    setSrcDirs(['../src/main/java'])
+    include core.collect { "com/ysmef/compat/$it" }
+}
+
+// Reuse the mod's pure-Java regression suite. The host facade is compiled
+// only in tests, so library consumers select the appropriate profile explicitly.
+sourceSets.test.java {
+    setSrcDirs(['../src/test/java', '../src/main/java'])
+    include 'com/ysmef/compat/ysm/script/MolangTest.java'
+    include 'com/ysmef/compat/model/FrameTaskDrainTest.java'
+    include 'com/ysmef/compat/model/library/DelayedReleaseQueueTest.java'
+    include 'com/ysmef/compat/model/runtime/RenderScopeTest.java'
+    include 'com/ysmef/compat/model/JointTable.java'
+    include 'com/ysmef/compat/model/YSMJointMapper.java'
+    include 'com/ysmef/compat/model/JointTableTest.java'
+    include 'com/ysmef/compat/model/JointMapperModelAwareRulesTest.java'
+    include 'com/ysmef/compat/model/BipedMappingProfileTest.java'
+}
+
+tasks.withType(AbstractArchiveTask).configureEach {
+    preserveFileTimestamps = false
+    reproducibleFileOrder = true
+}
+jar {
+    manifest { attributes 'Implementation-Version': project.version }
+    from('../LICENSE') { into 'META-INF' }
+}
+
+// Publish sources for private embedding. Normalize Git LF/CRLF before pinning.
+def embedSources = tasks.register('embedSources', Zip) {
+    dependsOn test
+    archiveFileName = 'ysm-model-core-sources.zip'
+    destinationDirectory = layout.buildDirectory.dir('distributions')
+    filteringCharset = 'UTF-8'
+    from(root) { include(core + client) }
+    from('../LICENSE')
+    filter(eol: org.apache.tools.ant.filters.FixCrLfFilter.CrLf.newInstance('lf'), org.apache.tools.ant.filters.FixCrLfFilter)
+    doFirst {
+        (core + client).each { path ->
+            if (!new File(root, path).isFile()) throw new GradleException("Missing shared source: $path")
+        }
+    }
+}
+
+// Keep embedSources available for generating a candidate before a new pin exists.
+def sourceBundle = embedSources.flatMap { it.archiveFile }
+def versionPin = file("versions/${version}.sha256")
+def verifyModelCore = tasks.register('verifyModelCore') {
+    group = 'verification'
+    description = 'Verify the exact source archive consumed by GEO against its version pin.'
+    inputs.file(sourceBundle)
+    inputs.file(versionPin)
+    doLast {
+        def bytes = sourceBundle.get().asFile.bytes
+        def digest = MessageDigest.getInstance('SHA-256').digest(bytes)
+        def actual = HexFormat.of().formatHex(digest)
+        if (versionPin.getText('UTF-8').trim() != actual) {
+            throw new GradleException("Model core ${project.version} source SHA-256 mismatch: ${actual}. " +
+                "Review shared changes and pin a new version. Do not overwrite a published checksum.")
+        }
+        logger.lifecycle("Verified model-core/v${project.version} sources: ${actual}")
+    }
+}
+assemble.dependsOn verifyModelCore
+check.dependsOn verifyModelCore

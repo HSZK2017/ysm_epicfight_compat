@@ -182,6 +182,23 @@ public final class Molang {
         return compile(src).eval(env);
     }
 
+    /**
+     * Optional sink for compile failures. Molang deliberately stays free of any
+     * Minecraft/Forge/logging dependency (it is a plain expression evaluator and
+     * is unit-testable on its own), so the mod installs the reporter at startup
+     * and everything else keeps working with the no-op default.
+     */
+    public interface ErrorReporter {
+        void onCompileFailure(String source, RuntimeException error);
+    }
+
+    private static volatile ErrorReporter errorReporter = (source, error) -> { };
+
+    /** Install the compile-failure sink (called once at mod init). */
+    public static void setErrorReporter(ErrorReporter reporter) {
+        errorReporter = reporter != null ? reporter : (source, error) -> { };
+    }
+
     private static Expr parse(String src) {
         try {
             Parser parser = new Parser(src);
@@ -202,8 +219,7 @@ public final class Molang {
             // The failure is cached (CACHE.computeIfAbsent) so this logs once per
             // source string; silent zeros made broken molang nearly impossible to
             // diagnose (variant visibility just stopped working).
-            com.ysmef.compat.YSMEpicFightCompat.LOGGER.warn(
-                    "YSM-EF Compat: failed to compile molang '{}': {}", src, e.toString());
+            errorReporter.onCompileFailure(src, e);
             return ZERO;
         }
     }

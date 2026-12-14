@@ -11,8 +11,8 @@ $projectRoot = Split-Path -Parent $PSScriptRoot
 $propertiesPath = Join-Path $projectRoot 'gradle.properties'
 $properties = Get-Content -LiteralPath $propertiesPath
 
-function Get-ProjectProperty([string] $name) {
-    $line = $properties | Where-Object { $_ -match "^$([regex]::Escape($name))=(.*)$" } | Select-Object -First 1
+function Get-ProjectProperty([string] $name, [string[]] $lines = $properties) {
+    $line = $lines | Where-Object { $_ -cmatch "^$([regex]::Escape($name))=(.*)$" } | Select-Object -First 1
     if ($null -eq $line) {
         throw "Missing $name in gradle.properties"
     }
@@ -23,8 +23,14 @@ $modName = Get-ProjectProperty 'mod_name'
 $modId = Get-ProjectProperty 'mod_id'
 $modVersion = Get-ProjectProperty 'mod_version'
 if ($env:GITHUB_REF_TYPE -eq 'tag') {
-    if ($env:GITHUB_REF_NAME -cne "V$modVersion") {
-        throw "GitHub tag '$env:GITHUB_REF_NAME' must match V$modVersion"
+    $expectedTag = "V$modVersion"
+    if ($env:GITHUB_REF_NAME -clike 'model-core/*') {
+        $coreProperties = Get-Content -LiteralPath (Join-Path $projectRoot 'model-core/gradle.properties')
+        $coreVersion = Get-ProjectProperty 'model_core_version' $coreProperties
+        $expectedTag = "model-core/v$coreVersion"
+    }
+    if ($env:GITHUB_REF_NAME -cne $expectedTag) {
+        throw "GitHub tag '$env:GITHUB_REF_NAME' must match $expectedTag"
     }
 }
 if ($PSBoundParameters.ContainsKey('Tag') -and $Tag -cne "V$modVersion") {

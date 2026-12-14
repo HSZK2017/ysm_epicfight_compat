@@ -4,6 +4,8 @@
 
 当前流程由维护者发布。推送代码、建立标签和 CI 成功都不会自动创建 GitHub Release。日常安装请访问[最新稳定版](https://github.com/HSZK2017/ysm_epicfight_compat/releases/latest)。
 
+以下流程针对主模组。[共享核心](../model-core/README.md) 单独使用 `model-core/vX.Y.Z` 标签和源码包校验值。仅登记核心版本时，无需更改主模组版本或发布新的游戏安装包。
+
 ## 1. 选择版本
 
 | 改动 | 版本示例 | GitHub 处理 |
