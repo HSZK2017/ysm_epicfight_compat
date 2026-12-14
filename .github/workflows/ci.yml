@@ -40,16 +40,17 @@ jobs:
       - name: Build and verify the shared model core
         shell: pwsh
         run: |
-          git fetch --no-tags --depth=1 origin 'refs/tags/model-core/v*:refs/tags/model-core/v*'
+          # A wildcard alone exits 1 before the first core tag exists. HEAD always matches.
+          git fetch --no-tags --depth=1 origin HEAD 'refs/tags/model-core/v*:refs/core-history/model-core/v*'
           if ($LASTEXITCODE -ne 0) { throw 'Cannot fetch published model core tags' }
-          $tags = @(git tag --list 'model-core/v*')
+          $tags = @(git for-each-ref '--format=%(refname:strip=2)' refs/core-history/model-core/)
           if ($LASTEXITCODE -ne 0) { throw 'Cannot enumerate published model core tags' }
           foreach ($tag in $tags) {
             if ($tag -cnotmatch '^model-core/v(\d+\.\d+\.\d+)$') { throw "Invalid core tag $tag" }
             $pin = "model-core/versions/$($Matches[1]).sha256"
-            git cat-file -e "${tag}:$pin"
+            git cat-file -e "refs/core-history/${tag}:$pin"
             if ($LASTEXITCODE -ne 0) { throw "Missing checksum in $tag" }
-            git diff --exit-code $tag HEAD -- $pin
+            git diff --exit-code "refs/core-history/$tag" HEAD -- $pin
             if ($LASTEXITCODE -ne 0) { throw "Published checksum changed for $tag" }
           }
           .\gradlew.bat -p model-core clean build --no-daemon
